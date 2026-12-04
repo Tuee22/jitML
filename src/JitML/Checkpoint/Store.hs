@@ -145,6 +145,7 @@ module JitML.Checkpoint.Store
   , writeCompletedCheckpointSnapshot
   , writeCompletedCheckpointSnapshotWithMinIO
   , writeObjectIfAbsent
+  , writeObjectIfAbsentObserved
   )
 where
 
@@ -229,6 +230,7 @@ import JitML.Checkpoint.Format
   , validatedCheckpointCompletedTraining
   )
 import JitML.Checkpoint.WeightCodec (encodeJmw1, jmw1ContentSha)
+import JitML.Generated.Producers (OutputObserver, OutputStage (..), ignoreOutput)
 import JitML.Inference.Decode (DecodedInference, decodeManifestOutput)
 import JitML.Numerics.LayerGraph qualified as LayerGraph
 import JitML.Product.ArsHostReference qualified as ArsReference
@@ -6643,7 +6645,15 @@ writeObjectIfAbsent
   -> Text
   -> LazyByteString.ByteString
   -> IO (Either CheckpointWriteError ObjectWriteResult)
-writeObjectIfAbsent root objectKey payload = do
+writeObjectIfAbsent = writeObjectIfAbsentObserved ignoreOutput
+
+writeObjectIfAbsentObserved
+  :: OutputObserver
+  -> FilePath
+  -> Text
+  -> LazyByteString.ByteString
+  -> IO (Either CheckpointWriteError ObjectWriteResult)
+writeObjectIfAbsentObserved observe root objectKey payload = do
   case objectPathForKey root objectKey of
     Left err -> pure (Left (CheckpointWriteInvalid err))
     Right path -> do
@@ -6675,7 +6685,9 @@ writeObjectIfAbsent root objectKey payload = do
             ( withTempFile (takeDirectory path) ".jitml-object.tmp" $ \tempPath handle -> do
                 LazyByteString.hPut handle payload
                 hFlush handle
+                observe StagedOutput tempPath
                 createLink tempPath path
+                observe PublishedOutput path
             )
             :: IO (Either IOException ())
         case created of

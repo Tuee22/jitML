@@ -64,7 +64,7 @@ Implement and verify campaign lifecycle failures, preserving all earlier complet
 
 ### Deliverables
 
-- Implement reply-cursor transport redesign, source-identical local no-op semantics and consolidate overlapping scripted fakes with explicit ownership.
+- Implement reply-cursor transport redesign, source-identical local no-op semantics and consolidate overlapping scripted fakes with explicit ownership. Exercise finite owned failure fixtures for terminal ordering, retained failed observations and cleanup for each failure class from 282.2.
 - Boundary: Lifecycle transport and fakes.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
@@ -85,8 +85,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 312.2: Per-row assertion registration and selector inventory
 
@@ -124,8 +123,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Required inherited detail
 

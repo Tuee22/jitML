@@ -1,6 +1,7 @@
 # jitML
 
 **Status**: Governed orientation document
+**Canonical contracts**: cli-project-doctrine
 **Supersedes**: N/A
 **Canonical homes**: [documents/README.md](documents/README.md), [documents/documentation_standards.md](documents/documentation_standards.md), [DEVELOPMENT_PLAN/README.md](DEVELOPMENT_PLAN/README.md), [documents/engineering/checkpoint_format.md](documents/engineering/checkpoint_format.md), [documents/engineering/numerical_core.md](documents/engineering/numerical_core.md)
 **Generated sections**: command-tree, command-registry
@@ -140,21 +141,9 @@ Completion is per row, not per category. Every row documented under
 [Canonical reinforcement learning environments](#canonical-reinforcement-learning-environments),
 [Convergence and determinism checks for RL](#convergence-and-determinism-checks-for-rl),
 and [AlphaZero-style self-play and persistent MCTS state](#alphazero-style-self-play-and-persistent-mcts-state)
-must have all of the following:
-
-1. an implementation matching the documented dataset/environment/model/algorithm;
-2. a checked-in or generated Dhall experiment config that runs that row;
-3. product training that verifies dataset bytes at read time before decode,
-   executes the selected substrate device for update-critical work (see
-   [Phase 229](DEVELOPMENT_PLAN/phase-229-phase-specific-product-evidence-payloads.md)
-   — the recorded device cell is presently declaration-derived, not an execution
-   witness), and records
-   that learned state changed from initialization;
-4. a completed checkpoint with `CompletedTraining` and convergence metrics;
-5. inference that accepts only an inference-eligible trained artifact;
-6. demo rendering from that trained artifact, not from a static row name or
-   seeded synthetic checkpoint;
-7. integration and e2e tests named for that exact row.
+must satisfy the [seven per-row completion requirements](documents/engineering/product_completion_contract.md#per-row-completion-requirements),
+including verified data, selected-device training, completed checkpoints,
+inference eligibility, trained-artifact rendering, and row-specific tests.
 
 The DSL may not represent illegal state. Per the
 [typed run-contract doctrine](#typed-run-contracts), product inference accepts
@@ -176,20 +165,12 @@ OS/device set alongside Linux CPU. No phase requires switching between Apple and
 NVIDIA hardware during its validation.
 
 **Exit Definition obligation #29 (STRICT, every-row), owned by the ordered plan's
-NVIDIA qualification phase — not met.** The target is that every one of the 55 product rows' `linux-cuda`
-wall-clock is strictly less than its `linux-cpu` wall-clock, with no per-row
-exemptions. It is currently unmet and the committed timing table behind it is
-withdrawn; see
+NVIDIA qualification phase — not met.** Every one of the 55 product rows must
+have strictly lower `linux-cuda` wall-clock than `linux-cpu`, without exemptions. The
+withdrawn timing evidence, persistent-buffer mechanism and no-equivalence
+boundary are specified in the [product-completion contract](documents/engineering/product_completion_contract.md#cross-substrate-performance-obligation); see also
 [DEVELOPMENT_PLAN/README.md → Exit Definition](DEVELOPMENT_PLAN/README.md#exit-definition)
 and [Phase 268](DEVELOPMENT_PLAN/phase-268-contract-driven-cuda-lane-revalidation.md).
-The mechanism it depends on is persistent
-CUDA device weight buffers (weights upload once per fixed-parameter phase and are
-reused across every batch and vectorized-env step, hoisting the per-call
-`cudaMalloc` + host-to-device weight copy out of the per-batch kernel path) plus
-vectorized environments — and recorded in a committed per-row timing table in the
-`linux-cuda` attestation. This is a cross-substrate *performance* obligation only;
-it asserts no cross-substrate numeric equivalence (see [Substrates and runtime
-modes](#substrates-and-runtime-modes)).
 
 ---
 
@@ -303,21 +284,20 @@ launches no accelerators. Missing the current phase's hardware stops that phase;
 it is not permission to skip to a later phase or count another lane as its pass.
 
 The `linux-cpu` lane can run in the project container on a provisioned Linux
-host, in the explicitly managed Linux VM on a Mac, or in the dedicated WSL2
+host, in the explicitly managed Linux VM on a Mac, or in the dedicated VirtualBox
 venue below. The Apple lane executes host-native Metal on macOS. NVIDIA work
-uses the native Linux NVIDIA venue and is excluded from WSL2 for jitML.
+uses the native Linux NVIDIA venue and is excluded from the VirtualBox VM for jitML.
 
-**Windows through WSL2: Linux CPU only.** Create and explicitly manage a dedicated
-jitML WSL2 distribution/instance, sized for the combined CPU, RAM and storage
-needs of the admitted container, Kind nodes, helpers, build scratch and retained
-data. Install and verify the required Linux dependencies inside it, including
-Docker, Compose, Kind and the substrate toolchain. Bind-mount the Windows-host
-repository into that instance and operate on the mounted worktree; agents may
-not push, so a detached WSL clone is not a synchronization substitute. Use only
-`--linux-cpu`, with no NVIDIA/CUDA workloads or GPU pass-through. Follow
-[AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) for operator rules. A WSL2 Linux
-pass proves its declared Linux CPU scope; it does not prove native Windows
-filesystem semantics or native Windows application behavior.
+**VirtualBox VM: Linux CPU only.** Create and explicitly manage a dedicated jitML
+VirtualBox VM, sized for the combined CPU, RAM and storage needs of the admitted
+container, Kind nodes, helpers, build scratch and retained data. Install and
+verify the required Linux dependencies inside it, including Docker, Compose, Kind
+and the substrate toolchain. Share the host repository into the VM and operate on
+the shared worktree; agents may not push, so a detached guest clone is not a
+synchronization substitute. Use only `--linux-cpu`, with no NVIDIA/CUDA workloads
+or GPU pass-through. Follow [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) for
+operator rules. A VirtualBox Linux pass proves its declared Linux CPU scope; no
+host-filesystem portability proof is required.
 
 ---
 
@@ -330,6 +310,15 @@ Shape:
 - The clustered `jitml-service` Deployment runs on every substrate (stateless; pod anti-affinity = one per node). On Apple Silicon its Dhall sets `inferenceMode = ForwardToHost`, so it **still** performs Pulsar fan-in/fan-out, demo proxying, trial-state persistence to MinIO bucket `jitml-trials`, and placement planning, but it forwards the actual Metal execution to the host daemon. The placement rule is by workload kind plus device capability: Linux CPU/CUDA device work may become in-cluster Jobs, while Apple Metal-backed inference, training, RL, tuning trials, and AlphaZero value/policy work are host-resident.
 - `./.build/jitml service --config ./.build/conf/host/apple-silicon.dhall` runs **host-native** on Apple (Dhall: `residency = Host`, `inferenceMode = SelfInference`; no HTTP listener; Pulsar subscriber only). `./bootstrap/apple-silicon.sh up` performs the stage-0 host gates and builds `./.build/jitml`; it then delegates to `./.build/jitml bootstrap --apple-silicon`, which writes the host and cluster Dhall files, brings up Kind, runs the phased Helm deploy from [Helm chart layout](#helm-chart-layout), and patches the host Dhall once the cluster publication is known.
 - The cluster daemon decodes inference-domain commands and publishes their canonical typed encoding on the internal topic `inference.command.apple-silicon`. The host daemon **subscribes** to that topic, runs the Metal-backed Engine path, and publishes the matching `InferenceResult` / `CheckpointCompareResult` / `AdversarialMoveResult` directly to the request's reply topic, such as `inference.result.apple-silicon`. The same host-resident pattern covers non-inference Metal work through `training.host-command.apple-silicon`, `tune.host-command.apple-silicon`, and `rl.host-command.apple-silicon`; focused live tests and the full Apple lane assert host-command forwarding and no Apple Metal workload Jobs. Current cleanup status lives in [DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md](DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md).
+
+Host workloads require their own admitted CPU, memory and deadline budgets;
+Kubernetes client limits do not constrain a native process. Admission counts heap,
+footprint, output, VM, observer and retirement allocations together, with no negative
+byte counts. A dispatch handle binds the workload/device, source identity, admission
+token, resource policy, exact process identity and issued generation. Its resource
+guard must retire that same owned family on a quota breach or missing/malformed
+resource observation, preserving an unrelated workload. CPU idleness is diagnostic
+and never stops the workload.
 - The host daemon **reads and writes large artifacts directly to MinIO** through the routed `/minio/s3` surface — same protocol the cluster daemon uses. New snapshot weights, optimizer state, and inference outputs go to MinIO straight from the host; the ACK envelope just references the MinIO keys. This keeps Pulsar lean and lets MinIO's optimistic concurrency on HEAD updates serialize concurrent commits (see [Checkpoint snapshot model](#checkpoint-object-layout)).
 - On an Apple cache miss, the host daemon renders MSL plus launch metadata into
   the content-addressed cache, then calls the fixed host Metal bridge. The bridge
@@ -687,6 +676,18 @@ Buckets, provisioned by the Helm `provisioning.buckets` block:
 Endpoints: `minio.platform.svc.cluster.local:9000` (in-cluster); `127.0.0.1:<edge-port>/minio/s3` (routed). Credentials pinned in values for the local demo; the production-deployment posture is intentionally not specified by this README. Bootstrap readiness checks every typed bucket through the Bitnami in-pod MinIO client (`mc`) before continuing to the topic bootstrap. `JitML.Service.MinIOSubprocess` is the subprocess-backed live HTTP S3 `HasMinIO` interpreter; it signs canonical path-style S3 URLs with `curl --aws-sigv4` and sends routed edge requests with `--request-target /minio/s3/...` so Envoy can rewrite to the upstream MinIO path without breaking SigV4.
 
 The MinIO server version is pinned to a release with S3 conditional-write support (`If-None-Match`, `If-Match`) — `RELEASE.2024-08-26T15-33-07Z` or later. The concurrency story below depends on it.
+
+## Explicit lifecycle validation
+
+VM creation, start and stop are explicit operator actions, with a named profile,
+verified context and admitted host/guest budgets. Builds and tests do not start a
+VM. The [Phase 296 lifecycle probe](DEVELOPMENT_PLAN/phase-296-lifecycle-preservation.md)
+requires Docker, Colima, Python 3 and an explicitly running, idle `jitml` profile;
+its current validation status lives in that phase record. Helpers use verified
+cached immutable images and inspected resource limits. Original recovery data
+survives a failed preservation proof. The throwaway probe's publication and
+readback are scoped to that probe; full application-stack restoration requires
+its own validation. See [execution resources](documents/engineering/execution_resources.md#explicit-lifecycle-probe-budgets).
 
 ## Checkpoint object layout
 
@@ -2261,7 +2262,7 @@ let Scheduler =
       >
 ```
 
-`Fifo` runs every trial to its full budget. `SuccessiveHalving` and `ASHA` allocate compute progressively, terminating under-performing trials at measured eta rungs; serial ASHA shares same-rung history across trial arrivals. The current checked-in execution schema does not carry Hyperband's `rBrackets`/start-budget semantics, so selecting `Hyperband` fails refinement instead of approximating it as all trials starting at budget one.
+`Fifo` runs every trial to its full budget. `SuccessiveHalving` and `ASHA` allocate compute progressively, terminating under-performing trials at measured eta rungs; serial ASHA shares same-rung history across trial arrivals. `Hyperband` executes the standard bracket construction (Li et al. 2017) derived from `eta`, `maxBudget` and the plan's total trial budget: with `sMax = floor(log_eta maxBudget)`, bracket `s` (run from `sMax` down to `0`) starts at `ceil(maxBudget / eta^s)` updates and keeps the best `ceil(n/eta)` of its `n` surviving trials at each rung `ceil(maxBudget / eta^(s-i))` until the ceiling, and the plan's trials are split across brackets in proportion to the standard start sizes `ceil((sMax+1) * eta^s / (s+1))` (every active bracket gets at least one trial; with fewer trials than brackets the largest-`s` brackets are used). Each bracket is one checkpointable cohort and brackets never compare trials with each other. The checked-in execution schema derives the bracket structure, so the `rBrackets` field is not consulted.
 
 ### Pruners
 
@@ -2311,7 +2312,7 @@ The `tuning = None Tuning` placeholder in [Concrete Dhall worked example](#concr
     }
 ```
 
-Replacing `sampler` with `Sampler.GA { … }`, `Sampler.NSGA2 { … }`, or `Sampler.PBT { … }` changes the search method without touching any other axis. `Scheduler.Hyperband { … }` remains a target-schema constructor, but exact execution rejects it until bracket count and bracket-specific starting budgets are transported and bound into the plan.
+Replacing `sampler` with `Sampler.GA { … }`, `Sampler.NSGA2 { … }`, or `Sampler.PBT { … }` changes the search method without touching any other axis. `Scheduler.Hyperband { … }` executes with the derived standard brackets described above.
 
 ## Trial storage and resume
 
@@ -2354,7 +2355,7 @@ contract requiring the exact zero-based trial range and exactly one
 duplicates, budget mismatches, and non-finite objectives are typed violations;
 identical semantic redeliveries are idempotent.
 
-**Canonical replay order.** On resume, events are read out of MinIO and sorted by `(teStrategyStep, teIntraStepRank)`. **Not** by `teCreatedAtNs`, **not** by wall-clock arrival, **not** by trial-hash — wall-clock order is non-reproducible under parallelism, and a sort that depends on it would re-introduce the determinism gap. The strategy-emitted `(step, rank)` tuple is the canonical ordering because the strategy itself is the only thing that knows which trials belong to which generation/cursor position.
+**Canonical replay order.** The target orders MinIO events by the strategy-emitted `(teStrategyStep, teIntraStepRank)` tuple; see the [tuning replay contract](documents/engineering/training_workloads.md#trial-storage-and-resume) for the ordering exclusions and current implementation boundary.
 
 **Strategy as a pure state machine.** Each strategy exposes
 
@@ -3759,9 +3760,9 @@ for ad-hoc runs.
   `JITML_SUBSTRATE`.
 - **linux-cpu** runs inside the `jitml` container, where oneDNN (`libdnnl-dev`,
   `oneapi/dnnl/dnnl.hpp`) is present so the generated `kernel.cc` compiles and the
-  primitives load and run. Windows hosts use the dedicated, bounded, host-repo-
-  mounted WSL2 venue in [Substrate-affinity phasing](#substrate-affinity-phasing);
-  jitML's WSL2 scope is Linux CPU only.
+  primitives load and run. Hosts may use the dedicated, bounded, host-repo-
+  shared VirtualBox venue in [Substrate-affinity phasing](#substrate-affinity-phasing);
+  jitML's VirtualBox scope is Linux CPU only.
 - **linux-cuda** runs inside the `jitml-cuda` GPU container built `-fcuda`, where
   the CUDA toolkit (`nvcc`), cuDNN, and an attached GPU are all real so the
   kernels launch for real.
@@ -3777,9 +3778,9 @@ Runtime so the `linux-cuda` kernels launch for real; `-fcuda` additionally links
 the direct cuBLAS/cuDNN bindings (`JitML.Engines.CublasBindings` /
 `CudnnBindings`). The default `jitml` service has no GPU and is for the
 `linux-cpu` lane and headless code-quality. As with code-quality, the only host
-prerequisite on a provisioned Linux venue is Docker. A Windows host first
-provisions the dedicated WSL2 instance and its required Linux dependencies as
-specified above; this does not authorize NVIDIA work in WSL2.
+prerequisite on a provisioned Linux venue is Docker. A host using the VirtualBox
+venue first provisions the dedicated VM and its required Linux dependencies as
+specified above; this does not authorize NVIDIA work in the VM.
 
 The 18 `jitml-integration` `-p Live` cases additionally require a running cluster
 — bring it up with `jitml bootstrap --<substrate>` first, or they fail fast

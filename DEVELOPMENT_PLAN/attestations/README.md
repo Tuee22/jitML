@@ -26,6 +26,12 @@ keep ignored build and data directories outside that traversal.
 | Family | Retention | Reason |
 |---|---|---|
 | `validation/` | Versioned | Structured gate records read by `Product.StatusLoader` and named by `Product.ValidationRecord` |
+| `validation-config/` | Versioned | Record-bound configuration candidates; production input admission remains under development |
+| `validation-device/` | Versioned | Record-bound, unsigned CPU tuning device observation; broader device qualification remains separate |
+| `validation-test-executable/` | Versioned | Record-bound test executable observations; production inventory enforcement remains under development |
+| `validation-repository-scan/` | Versioned | Record-bound convergence source-scan identity; requires an actual full passing convergence record |
+| `validation-filesystem/` | Versioned | Record-bound temporary-filesystem observations; per-assertion admission remains under development |
+| `validation-bootstrap/` | Versioned when admitted | Unsigned, full-unit-record-bound bootstrap script epoch; no binding has been admitted |
 | Per-substrate product lane journals and `product-aggregate.json` | Versioned | Inputs to the evidence-derived product status projection |
 | Admitted journals' sibling `journal.json.qualifications/*.cbor` objects, including canonical lane journal siblings | Versioned | Exact portable qualification objects read and SHA-checked by `Product.QualificationObjects` during journal admission |
 | `product-lane-registrations/` when a generation is admitted | Versioned | Registration, generation and journal identities consumed by `Product.LaneRegistrationData` and the admission reader |

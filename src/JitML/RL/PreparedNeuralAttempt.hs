@@ -870,6 +870,7 @@ forceSnapshot = foldNeuralSnapshot forcePpo forceDqn forceQr forceContinuous for
       , forceMaybe forceParams (Continuous.continuousPreparedTargetCriticA snapshot)
       , forceMaybe forceParams (Continuous.continuousPreparedTargetCriticB snapshot)
       , whnf (Continuous.continuousPreparedLogAlpha snapshot)
+      , whnf (Continuous.continuousPreparedLogStd snapshot)
       , forceAdam (Continuous.continuousPreparedActorAdam snapshot)
       , forceAdam (Continuous.continuousPreparedCriticAAdam snapshot)
       , forceAdam (Continuous.continuousPreparedCriticBAdam snapshot)

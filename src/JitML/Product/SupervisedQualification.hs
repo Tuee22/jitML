@@ -273,16 +273,20 @@ detachSeed raw =
 packEvaluation :: RawQualificationEvaluation -> PackedQualificationEvaluation
 packEvaluation evaluation = case evaluation of
   RawClassificationEvaluation examples ->
-    PackedClassificationEvaluation
-      (VU.fromList (fmap (length . fst) examples))
-      (VU.fromList (concatMap fst examples))
-      (VU.fromList (fmap snd examples))
+    let labels = VU.fromList (fmap snd examples)
+        (lengths, features) = packEvaluationRows (fmap fst examples)
+     in labels `seq` PackedClassificationEvaluation lengths features labels
   RawRegressionEvaluation scale examples ->
-    PackedRegressionEvaluation
-      scale
-      (VU.fromList (fmap (length . fst) examples))
-      (VU.fromList (concatMap fst examples))
-      (VU.fromList (fmap snd examples))
+    let targets = VU.fromList (fmap snd examples)
+        (lengths, features) = packEvaluationRows (fmap fst examples)
+     in targets `seq` PackedRegressionEvaluation scale lengths features targets
+
+-- Compress each row before retaining its length. Two independent passes over
+-- boxed rows would retain every expanded feature until flattening completed.
+packEvaluationRows :: [[Double]] -> (VU.Vector Int, VU.Vector Double)
+packEvaluationRows rows =
+  let packed = fmap VU.fromList rows
+   in (VU.fromList (fmap VU.length packed), VU.concat packed)
 
 unpackEvaluation :: PackedQualificationEvaluation -> RawQualificationEvaluation
 unpackEvaluation packed = case packed of

@@ -1,11 +1,11 @@
-# Phase 335: Final report handoff
+# Phase 335: Pre-bootstrap report and handoff preparation
 
 **Status**: Authoritative source
 **Supersedes**: Current execution ownership for the mapped obligations; historical evidence remains scoped to its original source.
 **Referenced by**: [ordered execution plan](ordered-execution-plan.md), [transfer register](ordered-plan-transfers.md), [README](README.md)
 **Generated sections**: none
 
-> **Purpose**: Frozen-candidate acceptance for final report handoff in the current numerical sequence.
+> **Purpose**: Frozen-candidate report and handoff preparation before the remaining full hardware tests.
 
 ## Phase State
 
@@ -18,7 +18,7 @@ no software, hardware, scientific or qualification pass.
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
-It completes the current execution sequence. Historical source receipts do not close it.
+Its prepared output is an input to the later complete hardware tests and final closure; historical receipts do not close it.
 
 ## Documentation Requirements
 
@@ -52,7 +52,7 @@ remaining scope prospectively before execution; never lower scientific budgets,
 seed counts, assertions or acceptance bars to meet an effort estimate.
 
 
-## Sprint 335.1: Evidence-typed complete report and retained-data operator handoff
+## Sprint 335.1: Prepare evidence-typed report and retained-data handoff
 
 **Status**: Blocked
 **Implementation**: Execute the already-implemented production paths in `src/JitML/Test/Report.hs`, `src/JitML/Product/Completion.hs`, `src/JitML/Product/StatusEvidence.hs`; retain evidence without executable-source, schema, recipe or criterion changes.
@@ -63,18 +63,18 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ### Objective
 
-Execute and admit evidence-typed complete report and retained-data operator handoff, preserving all earlier completed contracts.
+Prepare and validate the evidence-typed report and retained-data handoff from the completed inputs, explicitly leaving the later full hardware tests and final closure pending.
 
 ### Deliverables
 
-- Validate actual final report, audit/status evidence, credential/data retention and restoration/readback, then independently issue the closing receipt.
-- Boundary: Final typed report, independent closure and handoff.
+- Validate the prepared report, audit/status evidence, credential/data retention and restoration/readback. Preserve the unstarted final closing-receipt obligation for Sprint 338.1.
+- Boundary: Prepared typed report and retained-data handoff; final independent closure follows both complete hardware tests.
 - Consume the Phase 320 frozen candidate through existing production APIs; preserve source, schema, recipes, criteria, seed order, served index and execution policy.
 - Retain actual observations, terminal outcomes, source/device bindings and preservation seals. Any discovered implementation defect reopens its earliest engineering owner and invalidates affected downstream evidence.
 
 ### Validation
 
-**Required result:** Completion is derived after the final output passes, never from 335 already marked Done; missing output, circular status, stale source or incomplete handoff refuses.
+**Required result:** The prepared output and handoff validate while the later hardware tests and final closure remain open; missing output, stale source or incomplete handoff refuses this scope.
 
 1. Validate the exact real inputs produced by earlier phases through the pre-freeze production implementation, including refusal controls for absent, stale, foreign, reordered, duplicated and tampered evidence.
 2. Retain complete scoped transcripts and preservation receipts. CPU aggregation consumes hardware records and starts no accelerator or replacement training.
@@ -88,8 +88,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Required inherited detail
 
@@ -97,10 +96,11 @@ Deliver the typed complete report, retained-data/credential ownership, restorati
 
 ## Final completion without self-reference
 
-After actual audit 333 and status 334 inputs exist, validate the final typed
-report/handoff and independently judge all retained acceptance receipts,
-including this sprint's completed output, to issue the final closure decision.
-Neither report generation nor its test requires 335 already to be declared
-Done. The resulting receipt is the evidence used to derive 335 and product
-closure. Missing output/receipt, a false prior Done, a circular gate or a
-post-freeze source change must refuse closure. No 336 phase is required.
+The earlier plan claimed this sprint could issue the final decision without
+later phases. The complete CUDA and Apple bootstrap commands were subsequently
+found to consume the later joined evidence. Their real unfiltered executions now
+belong to 336.1 and 337.1, and the final independent receipt and decision are
+explicitly transferred to 338.1. This unstarted sprint retains report and
+handoff preparation; it cannot assert final closure while those scopes are open.
+The transfer preserves the original requirement and invalidates any proposed
+final decision that omits either command. No prior completed gate is enlarged.

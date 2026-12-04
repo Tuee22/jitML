@@ -1,6 +1,7 @@
 # Code Quality
 
 **Status**: Authoritative source
+**Canonical contracts**: project-code-quality
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 7](../../DEVELOPMENT_PLAN/phase-7-lint-stack-fourmolu-hlint-cabal-format-forbiddenpathregistry.md), [Phase 136](../../DEVELOPMENT_PLAN/phase-136-jitml-lint-purescript-generated-contract-smoke-target.md), [Phase 206](../../DEVELOPMENT_PLAN/phase-206-remove-the-cross-substrate-parity-surface-reframe-the-determ.md)
 **Generated sections**: none
@@ -33,6 +34,12 @@ This doc defers to [../../README.md](../../README.md) for:
   constructors forbidden outside `src/JitML/Sub/Stream.hs`.
 
 ## Current Implementation Status
+
+The [290.1 bootstrap scope](../../DEVELOPMENT_PLAN/phase-290-ordered-plan-and-validation-foundation.md#sprint-2901-catalogue-and-ownership-schema)
+uses selected Linux CPU fixtures and phase-local documentation, generated-source,
+lint and build checks. Those checks passed on the retained source; this scope
+does not waive the full quality gate at its later owner. All lint and code-quality execution remains
+inside the project container.
 
 Sprint `1.1` has landed `jitml.cabal`, `cabal.project`, the app shims, and
 sentinel Cabal test stanzas. Sprint `1.2` has replaced the `jitml-unit` sentinel
@@ -271,6 +278,23 @@ governed Markdown files missing `Status`, `Supersedes`, `Referenced by`,
 `Generated sections`, or `Purpose`, and verifies that `Generated sections`
 agrees with physical generated-region markers and the generated-section
 registry.
+
+The composed checker also validates the explicit canonical-owner registry:
+required keys must have one existing eligible owner, declarations must not
+conflict, and authoritative topic documents must have a registered contract.
+The root CLI/project doctrine guard requires its actual quoted authority
+statement and one command-topology heading; fenced or inline examples cannot
+supply either. This guard does not prove every CLI behavior or detect arbitrary
+unmarked claims of authority. Root-reference inventory uses parsed governed
+Markdown/HTML links; resolving their local paths and fragments is a separate
+check, and source comments and external consumers require separate review.
+
+The same command checks registered generated sections and whole-file outputs,
+local link destinations and anchors, plan-document links, and known orphaned
+generated chart templates. These checks have their own registered scopes: a
+passing documentation check is not a full implementation, hardware or product
+qualification. The [291.1 review](../../DEVELOPMENT_PLAN/phase-291-governed-authority.md#sprint-2911-canonical-owner-registry-and-root-transfers)
+records the owner and reference inventory still required for transfer acceptance.
 
 Phase 288 extends the same command with the evidence-derived status projection:
 each phase document's status, `**Blocked by**:` edges, `### Remaining Work`, and

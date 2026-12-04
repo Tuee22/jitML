@@ -80,6 +80,12 @@ docker --context colima-jitml compose -f compose.yaml -f compose.vm-bounded.yaml
 - Reconcile all original owned obligations and obtain evidence-derived status;
   the historical text supplies no current closure claim.
 
+- A Phase 290.3 CPU selection found the retained CUDA journal report control
+  rejects its pinned version-1 input with `ProductLaneJournalWireStale 3 1`.
+  This blocked sprint owns the report contract; resolve the historical input
+  and reader compatibility before its transferred 328.1 full-unit acceptance.
+  The failed historical read is not current CUDA qualification.
+
 ## Sprint 289.2: Final evidence-typed report and handoff [⏸️ Blocked]
 
 **Status**: Blocked

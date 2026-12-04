@@ -199,6 +199,7 @@ continuousSnapshot actual = do
     VRef
       <$> scalarSequenceWith ScalarCountTriple countValue (Continuous.continuousPreparedCountEntries actual)
   field25 <- intValue (Continuous.continuousPreparedWarmUpdateCount actual)
+  let field26 = bitValue (Continuous.continuousPreparedLogStd actual)
   emit
     NContinuousSnapshot
     [ field0
@@ -227,6 +228,7 @@ continuousSnapshot actual = do
     , field23
     , field24
     , field25
+    , field26
     ]
 
 herSnapshot :: Her.HerPreparedSnapshot -> Build Digest

@@ -1,6 +1,7 @@
 # JIT Codegen Architecture
 
 **Status**: Authoritative source
+**Canonical contracts**: jit-codegen-architecture
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 78](../../DEVELOPMENT_PLAN/phase-78-kernelspec-cache-key-inputs-ffi-loader-surface.md), [Phase 84](../../DEVELOPMENT_PLAN/phase-84-haskell-owned-runtime-jit-source-generation.md), [Phase 88](../../DEVELOPMENT_PLAN/phase-88-fixed-host-metal-bridge-and-source-metadata-apple-cache.md), determinism_contract.md, numerical_core.md
 **Generated sections**: none

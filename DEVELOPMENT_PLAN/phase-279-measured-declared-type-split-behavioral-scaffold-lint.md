@@ -18,7 +18,7 @@ is erased and no historical Done is promoted to current qualification.
 Unfinished scope is **transferred, not completed**:
 
 - Former sprint `279.2` → [314](phase-314-provenance-audit-machinery.md), [326](phase-326-real-provenance-audit.md).
-- Former sprint `279.1` → [300](phase-300-behavioral-realness.md), [314](phase-314-provenance-audit-machinery.md), [318](phase-318-cuda-runtime-engineering.md), [323](phase-323-cuda-qualification.md), [326](phase-326-real-provenance-audit.md).
+- Former sprint `279.1` → [300](phase-300-behavioral-realness.md), [307](phase-307-campaign-report-machinery.md), [314](phase-314-provenance-audit-machinery.md), [318](phase-318-cuda-runtime-engineering.md), [323](phase-323-cuda-qualification.md), [326](phase-326-real-provenance-audit.md), [328](phase-328-complete-standing-engineering.md).
 
 The [transfer register](ordered-plan-transfers.md) assigns implementation and
 real-input acceptance separately. The complete retained contract is inherited;

@@ -277,7 +277,7 @@ tuneCommand =
         Nothing
         "name"
         False
-        "Override the tuning scheduler axis (Fifo, SuccessiveHalving, ASHA; Hyperband is rejected until bracket semantics are configured)."
+        "Override the tuning scheduler axis (Fifo, SuccessiveHalving, Hyperband, ASHA)."
     , value
         "pruner"
         Nothing

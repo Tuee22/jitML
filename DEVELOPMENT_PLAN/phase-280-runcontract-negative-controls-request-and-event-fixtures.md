@@ -18,7 +18,7 @@ is erased and no historical Done is promoted to current qualification.
 Unfinished scope is **transferred, not completed**:
 
 - Former sprint `280.2` → [328](phase-328-complete-standing-engineering.md).
-- Former sprint `280.1` → [310](phase-310-campaign-negative-controls.md), [328](phase-328-complete-standing-engineering.md).
+- Former sprint `280.1` → [310](phase-310-campaign-negative-controls.md), [327](phase-327-real-product-aggregation.md), [328](phase-328-complete-standing-engineering.md).
 
 The [transfer register](ordered-plan-transfers.md) assigns implementation and
 real-input acceptance separately. The complete retained contract is inherited;

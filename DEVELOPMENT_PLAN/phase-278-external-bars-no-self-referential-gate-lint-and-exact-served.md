@@ -19,7 +19,7 @@ Unfinished scope is **transferred, not completed**:
 
 - Former sprint `278.2` → [292](phase-292-generated-output-portability.md), [301](phase-301-prospective-criteria.md), [320](phase-320-qualification-epoch-freeze.md).
 - Former sprint `278.3` → [314](phase-314-provenance-audit-machinery.md), [326](phase-326-real-provenance-audit.md).
-- Former sprint `278.1` → [301](phase-301-prospective-criteria.md), [302](phase-302-tuning-readiness.md), [303](phase-303-supervised-readiness.md), [304](phase-304-rl-readiness.md), [305](phase-305-arena-readiness.md), [318](phase-318-cuda-runtime-engineering.md), [319](phase-319-apple-runtime-engineering.md), [320](phase-320-qualification-epoch-freeze.md), [321](phase-321-cpu-qualification.md), [323](phase-323-cuda-qualification.md), [324](phase-324-apple-qualification.md), [326](phase-326-real-provenance-audit.md).
+- Former sprint `278.1` → [300](phase-300-behavioral-realness.md), [301](phase-301-prospective-criteria.md), [302](phase-302-tuning-readiness.md), [303](phase-303-supervised-readiness.md), [304](phase-304-rl-readiness.md), [305](phase-305-arena-readiness.md), [314](phase-314-provenance-audit-machinery.md), [318](phase-318-cuda-runtime-engineering.md), [319](phase-319-apple-runtime-engineering.md), [320](phase-320-qualification-epoch-freeze.md), [321](phase-321-cpu-qualification.md), [323](phase-323-cuda-qualification.md), [324](phase-324-apple-qualification.md), [326](phase-326-real-provenance-audit.md), [328](phase-328-complete-standing-engineering.md).
 
 The [transfer register](ordered-plan-transfers.md) assigns implementation and
 real-input acceptance separately. The complete retained contract is inherited;

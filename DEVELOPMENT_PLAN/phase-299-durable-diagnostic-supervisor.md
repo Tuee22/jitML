@@ -9,8 +9,91 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
-no software, hardware, scientific or qualification pass.
+**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Retained `be5d2eac…` validation**: On `be5d2eac…`, All three diagnostic-supervisor selections passed with their exact source-bound records. The actual inventory contains 7,433 cases across ten stanzas. The typed report derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged source. Final documentation validation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Historical validation**: On `bac99960…`, two manifest and handoff controls, two observer controls, and six real watchdog safety and preservation controls passed in sprint order. The actual inventory contains 7,418 cases across ten stanzas. Literal generated files remain in the validation home with exact source/selection bindings. The typed report derives this phase Done; the next frontier is 300.1. The full quality gate passed on this unchanged source. Final phase documentation alignment passed. Earlier results retain their exact original scope.
+
+**Historical validation: owned controls passed on the previous source.** On source `bbff9692…`,
+two manifest and handoff controls, two observer controls, and six real watchdog safety and preservation controls passed in sprint order; the actual inventory contains 7,416 cases
+across 10 stanzas. Generated records are retained in the
+validation home. The typed projection derives this phase Done. The full container
+quality gate passed on the same source; documentation alignment is checked before
+execution proceeds to 300.
+
+**Current-source controls.** On `bac99960…`, all two manifest/handoff,
+two observer and six safety/preservation controls passed in sprint order.
+Their six literal source-bound and executable-bound records are retained.
+The separate lifecycle producer and exact receipt digests were reverified
+unchanged. Typed status and final documentation alignment remain pending;
+these controls do not qualify a live daemon or scientific campaign.
+
+### Current source repair
+
+Review found that the safety-loss control manually retired the worker rather
+than detecting the death of a separate authority process. The maintained
+supervisor now starts an independent watchdog bound to an immutable manifest
+and a single monotonic deadline. It checks the kernel ownership of distinct
+owner and safety-reader processes, retires only the selected worker family on
+loss or deadline, and retains the failed readings, actual terminal/capture and
+retirement outcomes in an atomic receipt. Observer cancellation only interrupts
+observation. Persistence errors remain separate from the primary stop reason.
+
+The existing selectable controls now kill the real owner and reader separately,
+check bounded worker retirement and unrelated-family survival, and reconnect
+after observer loss without renewing the deadline. The same review made
+manifest identities unique and length-framed, and tightened complete handoff
+field validation. These executable changes produced source `8dbf2329…`.
+That source passed the direct Cabal repair diagnostic, its ordered predecessor
+replay and all three supported-CLI selections. Its first 4-GiB status-heap
+attempt was incomplete; the 5-GiB retry passed within the same 6-GiB container
+slot with healthy host reserves. The original failure and those passing records
+retain their source scope, as do the earlier `7f4f632f…` records.
+
+The retained `bbff9692…` replay passed Phases 290–298 and the three Phase 299
+CLI selections in sprint order: two manifest/handoff, two observer and six
+safety/preservation controls. Their six fresh source-bound and executable-bound
+records are retained. The full container quality gate passed on this unchanged
+source, and the 5-GiB typed status check derives all three sprints Done within
+the 6-GiB container slot. Final documentation alignment precedes Phase 300.
+
+The historical `66e6032c…` replay passed Phases 290–298 and all three Phase 299
+CLI selections in numerical order: two manifest/handoff, two observer and six
+safety/preservation controls. Its six fresh source-bound and executable-bound
+records are retained. The 5-GiB typed status check derives all three sprints
+Done within the 6-GiB container slot. Earlier records, including the failed
+4-GiB attempt, retain their original source scope. Final documentation
+alignment precedes Phase 300.
+
+**Historical validation, not current-source closure.** `JitML.Sub.Supervisor` supplies
+the durable diagnostic supervisor's building blocks on top of the owned-family
+boundary. An attempt is bound to one immutable manifest of nine identities (data,
+source, executable, image, toolchain, device, criterion, resource, seeds): a missing,
+blank or unknown identity is refused, order does not matter, and any change changes the
+attempt digest. The campaign lock is an atomic directory holding its owner's pid and
+launch token; a second acquirer is refused, and a lock whose owner no longer carries its
+token is reported stale, never silently taken over. A handoff record is written then
+renamed and is authority only when complete, its digest matches, it names the expected
+invocation and it carries an owner token (a guessed session has none). Supervisor and
+safety-reader loss are distinct from, and outrank, observer loss. Original application
+state is a per-file digest summary taken before any action, and a missing before summary
+is incomplete even when an after summary exists. A supervisor is bound to the full row
+deadline (a shorter maintenance watch is refused) and seeds, work, bars and the served
+index must survive unchanged.
+
+The ten planned controls run under their reserved group names with real owned children:
+reconnect after launcher and tool loss keeps the child's identity and result; the lock,
+finite deadline and bounded stream are owned together while an observer disconnects;
+cleanup retires the child, releases the lock and reads the real VM-lifecycle receipt for
+the explicit VM stop; supervisor death, a partial handoff, a wrong identity and a
+duplicate owner each produce their own finite state; missing and stale readers, a silent
+child, a saturated stream and TERM then KILL give exact bounded outcomes; controlled
+failure preserves original state; and the safety loss retires the owned work and
+retains the failed observation. Five consecutive runs passed before the three scoped
+selections (`/Phase 299.1/`, `/Phase 299.2/`, `/Phase 299.3/`) wrote their records and
+receipts on that historical source after its inventory capture. This does not exercise
+a live daemon or qualification campaign.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
@@ -22,8 +105,8 @@ It closes before Phase 300 begins. Historical source receipts do not close it.
 
 ## Documentation Requirements
 
-These are planned acceptance obligations; this planning edit does not mark any
-documentation or implementation requirement complete.
+These requirements define the phase's documentation acceptance. Current
+validation and evidence are recorded in Phase State above.
 
 **Engineering docs to create/update:**
 
@@ -52,8 +135,8 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 299.1: Manifest and exclusive owner
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Test/Command.hs`, `src/JitML/Test/RuntimeState.hs`, `src/JitML/Test/LiveEvidenceBudget.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Sub/Supervisor.hs` and `test/unit/SupervisorControls.hs` implement the manifest, owner/handoff, independent watchdog, reconnect and controlled authority-loss boundary on top of `OwnedFamily`.
 **Docs to update**: `phase-299-durable-diagnostic-supervisor.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `298.2`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -86,13 +169,12 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Sprint 299.2: Observer reconnect and bounded capture
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Test/Command.hs`, `src/JitML/Test/RuntimeState.hs`, `src/JitML/Test/LiveEvidenceBudget.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Sub/Supervisor.hs` and `test/unit/SupervisorControls.hs` implement the manifest, owner/handoff, independent watchdog, reconnect and controlled authority-loss boundary on top of `OwnedFamily`.
 **Docs to update**: `phase-299-durable-diagnostic-supervisor.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `299.1`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -125,13 +207,12 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Sprint 299.3: Safety-owner death and preservation
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Test/Command.hs`, `src/JitML/Test/RuntimeState.hs`, `src/JitML/Test/LiveEvidenceBudget.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Sub/Supervisor.hs` and `test/unit/SupervisorControls.hs` implement the manifest, owner/handoff, independent watchdog, reconnect and controlled authority-loss boundary on top of `OwnedFamily`.
 **Docs to update**: `phase-299-durable-diagnostic-supervisor.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `299.2`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -164,8 +245,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Platform acceptance partition
 

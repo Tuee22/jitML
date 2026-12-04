@@ -14,7 +14,7 @@ no software, hardware, scientific or qualification pass.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Frozen-candidate acceptance.
-**Inherited obligations**: [283.2](phase-283-per-model-measured-convergence.md), [285.1](phase-285-contract-driven-per-model-evidence.md).
+**Inherited obligations**: [254.2](phase-254-arena-convergence-evidence.md), [283.2](phase-283-per-model-measured-convergence.md), [285.1](phase-285-contract-driven-per-model-evidence.md), [284.2](phase-284-inference-performance-determinism.md), [285.2](phase-285-contract-driven-per-model-evidence.md), [289.2](phase-289-evidence-typed-report-measurements.md).
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
@@ -67,7 +67,7 @@ Execute and admit every required row current campaign convergence projection, pr
 
 ### Deliverables
 
-- Own the `every required row current campaign convergence projection` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
+- Own the `every required row current campaign convergence projection` work package from the transferred contracts; preserve the exact requirements and failure history linked above. Pass the complete unfiltered CPU model-convergence stanza using actual admitted lane evidence.
 - Consume the Phase 320 frozen candidate through existing production APIs; preserve source, schema, recipes, criteria, seed order, served index and execution policy.
 - Retain actual observations, terminal outcomes, source/device bindings and preservation seals. Any discovered implementation defect reopens its earliest engineering owner and invalidates affected downstream evidence.
 
@@ -85,5 +85,4 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.

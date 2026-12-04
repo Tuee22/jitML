@@ -14,7 +14,7 @@ no software, hardware, scientific or qualification pass.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
-**Inherited obligations**: [260.2](phase-260-linux-cpu-report-card.md).
+**Inherited obligations**: [260.2](phase-260-linux-cpu-report-card.md), [279.1](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md).
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
@@ -85,13 +85,12 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 307.2: Missing/notrun/refusal rendering on independent protocol fixtures
 
 **Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Test/Report.hs`, `src/JitML/Test/ReportKnobs.hs`, `src/JitML/Test/LiveMeasurements.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Implementation**: Planned targets: `src/JitML/Test/Report.hs`, `src/JitML/Test/ReportKnobs.hs`, `src/JitML/Test/LiveMeasurements.hs`, `src/JitML/Web/Contracts.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-307-campaign-report-machinery.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `307.1`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -104,6 +103,10 @@ Implement and verify Missing/NotRun/refusal rendering on independent protocol fi
 ### Deliverables
 
 - Render exact producer/admission causes and coverage using independently issued earlier protocol fixtures.
+- Preserve 279.1's visible distinction between measured and declared values and
+  between real and approximate architectures in report-card and demo output;
+  independently specified fixtures must exercise both labels without minting
+  measured authority from display text.
 - Boundary: Report refusal rendering.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
@@ -124,5 +127,4 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.

@@ -66,6 +66,8 @@ module JitML.RL.Algorithms.PpoTrainer
   , evaluateOnPolicyOnDeviceWithEnvironment
   , ppoUpdate
   , ppoUpdateDevice
+  , TrpoStageTimes (..)
+  , observeTrpoUpdate
   , rolloutSummary
 
     -- * Internal pieces (re-exported for tests)
@@ -112,6 +114,7 @@ module JitML.RL.Algorithms.PpoTrainer
   )
 where
 
+import Control.Exception (evaluate)
 import Control.Monad (foldM)
 import Data.Either.Combinators (mapLeft)
 import Data.IORef qualified as IORef
@@ -121,6 +124,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector.Unboxed (Vector)
 import Data.Vector.Unboxed qualified as VU
+import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 import System.Random qualified as Random
 
 import JitML.Env.Env (Env)
@@ -740,14 +745,22 @@ ppoUpdate config params0 adam0 batch =
               then
                 let (policyParams, _) =
                       trpoLineSearchUpdate config batch params0 adam0 policyGradient
-                    criticResult =
-                      foldM
-                        runCriticUpdate
-                        (policyParams, adam0)
-                        criticMinibatches
+                    criticResult = trpoCriticPasses config batch (policyParams, adam0)
                  in fromMaybe (params0, adam0) criticResult
               else (params0, adam0)
       else (params0, adam0)
+
+-- | The configured value-head-only critic passes of one TRPO update. This is
+-- the exact computation 'ppoUpdate' performs after the policy step; it is a
+-- named function so the stage observer below runs the identical code.
+trpoCriticPasses
+  :: PpoTrainConfig
+  -> [(RolloutStep, Double, Double)]
+  -> (MlpParams, AdamState)
+  -> Maybe (MlpParams, AdamState)
+trpoCriticPasses config batch start =
+  foldM runCriticUpdate start criticMinibatches
+ where
   criticMinibatches =
     concat
       ( replicate
@@ -764,6 +777,71 @@ ppoUpdate config params0 adam0 batch =
           && adamStep_ nextAdam == adamStep_ criticAdam + 1
           then Just next
           else Nothing
+
+-- | Monotonic wall-clock nanoseconds spent in each stage of one TRPO update.
+-- The line-search stage includes recomputing the natural-gradient step it
+-- evaluates internally, so it is not additive with the natural-step stage.
+data TrpoStageTimes = TrpoStageTimes
+  { trpoStagePolicyGradientNs :: !Word64
+  , trpoStageNaturalStepNs :: !Word64
+  , trpoStageLineSearchNs :: !Word64
+  , trpoStageCriticNs :: !Word64
+  }
+  deriving stock (Eq, Show)
+
+-- | Observe one TRPO update stage by stage. The numerical work is the same
+-- functions 'ppoUpdate' runs; each stage's result is forced under a monotonic
+-- clock and the returned parameters are exactly 'ppoUpdate''s. Observation
+-- never alters budgets, seeds, floors or results. A refused or invalid update
+-- returns the unchanged parameters with the stages that actually ran.
+observeTrpoUpdate
+  :: PpoTrainConfig
+  -> MlpParams
+  -> AdamState
+  -> [(RolloutStep, Double, Double)]
+  -> IO (TrpoStageTimes, (MlpParams, AdamState))
+observeTrpoUpdate config params0 adam0 batch
+  | ppoVariant config /= VariantTRPO =
+      pure (TrpoStageTimes 0 0 0 0, ppoUpdate config params0 adam0 batch)
+  | not admitted = pure (TrpoStageTimes 0 0 0 0, (params0, adam0))
+  | otherwise = do
+      (policyGradient, gradientNs) <-
+        timedNs $ do
+          let gradient = meanTrpoPolicyGradient config params0 batch
+          _ <- evaluate (gradientDot gradient gradient)
+          pure gradient
+      if not (validGradientFor params0 policyGradient && behaviorPolicyMatchesCurrent config params0 batch)
+        then pure (TrpoStageTimes gradientNs 0 0 0, (params0, adam0))
+        else do
+          (_, stepNs) <-
+            timedNs $ do
+              let step = trpoFullStep config batch params0 policyGradient
+              evaluate (gradientDot step step)
+          ((policyParams, _), lineNs) <-
+            timedNs $ do
+              let searched@(accepted, _) = trpoLineSearchUpdate config batch params0 adam0 policyGradient
+              _ <- evaluate (validMlpParamsForConfig config accepted)
+              pure searched
+          (criticResult, criticNs) <-
+            timedNs $ do
+              let result = trpoCriticPasses config batch (policyParams, adam0)
+              _ <- evaluate (maybe False (validMlpParamsForConfig config . fst) result)
+              pure result
+          pure
+            ( TrpoStageTimes gradientNs stepNs lineNs criticNs
+            , fromMaybe (params0, adam0) criticResult
+            )
+ where
+  admitted =
+    validTrpoConfig config
+      && validTrpoBatch config batch
+      && validMlpParamsForConfig config params0
+      && validAdamStateFor params0 adam0
+  timedNs action = do
+    started <- getMonotonicTimeNSec
+    value <- action
+    finished <- getMonotonicTimeNSec
+    pure (value, finished - started)
 
 meanTrpoPolicyGradient
   :: PpoTrainConfig

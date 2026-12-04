@@ -11,6 +11,9 @@ module JitML.Product.NativeRlExecution
   , executeNativeRlPublication
   , nativeRlExecutionReport
   , nativeRlExecutionPublication
+  , nativeExecutionStageDurations
+  , renderNativeStageDurations
+  , renderNativeArenaObservations
   , renderNativeChildPipelineRefusal
   ) where
 
@@ -23,10 +26,13 @@ import Control.Monad.Trans.Class (lift)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 
 import JitML.Checkpoint.NativePhase.Failure qualified as Failure
 import JitML.Env.Env (App)
 import JitML.Product.NativeQualificationPublication qualified as Publication
+import JitML.Product.NativeArenaLearningPolicy qualified as ArenaPolicy
 import JitML.Product.NativeRlAssessment qualified as Assessment
 import JitML.Product.NativeRlCohortPlan qualified as Cohort
 import JitML.Product.NativeRlCompletedServing qualified as Completed
@@ -66,6 +72,10 @@ data NativeRlExecutionReport = NativeRlExecutionReport
   , nativeExecutionPublication :: !(Maybe Publication.NativeQualificationPublicationReport)
   , nativeExecutionRefusedAt :: !(Maybe NativeRlExecutionStage)
   , nativeExecutionDiagnostic :: !(Maybe Failure.NativeDiagnosticData)
+  , nativeExecutionStageStarts :: ![(NativeRlExecutionStage, Word64)]
+  -- ^ Monotonic nanoseconds at each stage entry, in order. Observation only.
+  , nativeExecutionEndedAt :: !(Maybe Word64)
+  -- ^ Monotonic nanoseconds when the execution returned its result.
   }
 
 data NativeRlExecutionResult
@@ -128,6 +138,8 @@ emptyReport =
     Nothing
     Nothing
     Nothing
+    []
+    Nothing
 
 type Program = ExceptT NativeRlExecutionStage App
 
@@ -142,7 +154,8 @@ executeNativeRlPublication
 executeNativeRlPublication batch row context = do
   env <- ask
   liftIO $ do
-    report <- newIORef emptyReport
+    began <- getMonotonicTimeNSec
+    report <- newIORef emptyReport {nativeExecutionStageStarts = [(NativeExecutionInput, began)]}
     attempted <- tryAny (runReaderT (runExceptT (program report batch row context)) env)
     case attempted of
       Left exception -> do
@@ -155,14 +168,14 @@ executeNativeRlPublication batch row context = do
                 , nativeExecutionDiagnostic = Just diagnostic
                 }
           )
-        actual <- readIORef report
+        actual <- finishedReport report
         pure (NativeRlExecutionResult actual Nothing)
       Right (Left refused) -> do
         modifyIORef' report (\actual -> actual {nativeExecutionRefusedAt = Just refused})
-        actual <- readIORef report
+        actual <- finishedReport report
         pure (NativeRlExecutionResult actual Nothing)
       Right (Right publication) -> do
-        actual <- readIORef report
+        actual <- finishedReport report
         pure (NativeRlExecutionResult actual (Just publication))
 
 program
@@ -275,7 +288,65 @@ program report batch row context = do
   pure publication
 
 stage :: IORef NativeRlExecutionReport -> NativeRlExecutionStage -> Program ()
-stage report value = update report (\actual -> actual {nativeExecutionStage = value})
+stage report value = do
+  entered <- liftIO getMonotonicTimeNSec
+  update
+    report
+    ( \actual ->
+        actual
+          { nativeExecutionStage = value
+          , nativeExecutionStageStarts = nativeExecutionStageStarts actual <> [(value, entered)]
+          }
+    )
+
+-- | Stamp the monotonic return time and read the final report.
+finishedReport :: IORef NativeRlExecutionReport -> IO NativeRlExecutionReport
+finishedReport report = do
+  ended <- getMonotonicTimeNSec
+  modifyIORef' report (\actual -> actual {nativeExecutionEndedAt = Just ended})
+  readIORef report
+
+-- | Per-stage elapsed monotonic nanoseconds, each from a stage's entry to the
+-- next entry (the last to the result). Missing or non-monotonic observations
+-- are refused rather than repaired; this is a timing diagnosis, never a
+-- learning or qualification result.
+nativeExecutionStageDurations
+  :: NativeRlExecutionReport -> Either Text.Text [(NativeRlExecutionStage, Word64)]
+nativeExecutionStageDurations report = case (nativeExecutionStageStarts report, nativeExecutionEndedAt report) of
+  ([], _) -> Left "no stage entry was observed"
+  (_, Nothing) -> Left "the execution result time was not observed"
+  (starts, Just ended)
+    | all (uncurry (<=)) intervals ->
+        Right (zip (fmap fst starts) [next - entered | (entered, next) <- intervals])
+    | otherwise -> Left "stage times are not monotonic"
+   where
+    entries = fmap snd starts
+    followers = case entries of
+      [] -> [ended]
+      _ : rest -> rest <> [ended]
+    intervals = zip entries followers
+
+-- | Bounded one-line rendering of the exact arena counts, when an arena
+-- assessment was observed; empty otherwise. Diagnosis only.
+renderNativeArenaObservations :: NativeRlExecutionReport -> Text.Text
+renderNativeArenaObservations report = case nativeExecutionAssessment report of
+  Just assessment -> case Assessment.nativeAssessmentComparison assessment of
+    Assessment.NativeArenaLearningComparison comparison ->
+      ArenaPolicy.renderNativeArenaCohortObservations comparison
+    _ -> ""
+  Nothing -> ""
+
+-- | Bounded one-line rendering of the observed stage seconds.
+renderNativeStageDurations :: NativeRlExecutionReport -> Text.Text
+renderNativeStageDurations report = case nativeExecutionStageDurations report of
+  Left reason -> "stage seconds unavailable: " <> reason
+  Right durations ->
+    "stage seconds: "
+      <> Text.intercalate
+        "; "
+        [ Text.pack (show stageName) <> "=" <> Text.pack (show (fromIntegral nanoseconds / (1.0e9 :: Double)))
+        | (stageName, nanoseconds) <- durations
+        ]
 
 update
   :: IORef NativeRlExecutionReport -> (NativeRlExecutionReport -> NativeRlExecutionReport) -> Program ()

@@ -184,7 +184,9 @@ workspaceFingerprintExcludedDirectories =
 
 workspaceFingerprintExcludedRelativeDirectories :: [FilePath]
 workspaceFingerprintExcludedRelativeDirectories =
-  ["web/output"]
+  [ "web/output"
+  , ".jitml-pv-lifecycle.claim.lock"
+  ]
 
 data WorkspaceEntry
   = WorkspaceRegularFile FilePath ByteString

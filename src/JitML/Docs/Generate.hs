@@ -3,6 +3,7 @@
 module JitML.Docs.Generate
   ( GenerateResult (..)
   , generateDocs
+  , generateTrackedGeneratedPathObserved
   )
 where
 
@@ -17,6 +18,7 @@ import System.IO.Error (isDoesNotExistError)
 
 import JitML.Docs.Check (DocsDrift (..), replaceGeneratedSection)
 import JitML.Generated.Paths (TrackedGeneratedPath (..), trackingGeneratedPaths)
+import JitML.Generated.Producers (OutputObserver, OutputStage (..), ignoreOutput)
 import JitML.Generated.Registry (GeneratedSectionRule (..), generatedSectionRules)
 
 data GenerateResult
@@ -64,11 +66,20 @@ generateSection rule = do
           Right <$> writeTextFileIfChanged (rulePath rule) expected
 
 generateTrackedGeneratedPath :: TrackedGeneratedPath -> IO Bool
-generateTrackedGeneratedPath tracked =
-  writeTextFileIfChanged (trackedPath tracked) (ensureFinalNewline (trackedRendered tracked))
+generateTrackedGeneratedPath = generateTrackedGeneratedPathObserved ignoreOutput
+
+generateTrackedGeneratedPathObserved :: OutputObserver -> TrackedGeneratedPath -> IO Bool
+generateTrackedGeneratedPathObserved observe tracked =
+  writeTextFileIfChangedObserved
+    observe
+    (trackedPath tracked)
+    (ensureFinalNewline (trackedRendered tracked))
 
 writeTextFileIfChanged :: FilePath -> Text -> IO Bool
-writeTextFileIfChanged path expected = do
+writeTextFileIfChanged = writeTextFileIfChangedObserved ignoreOutput
+
+writeTextFileIfChangedObserved :: OutputObserver -> FilePath -> Text -> IO Bool
+writeTextFileIfChangedObserved observe path expected = do
   exists <- doesFileExist path
   current <-
     if exists
@@ -80,7 +91,9 @@ writeTextFileIfChanged path expected = do
       createDirectoryIfMissing True (takeDirectory path)
       let tmpPath = path <> ".tmp"
       Text.IO.writeFile tmpPath expected
+      observe StagedOutput tmpPath
       renameFile tmpPath path
+      observe PublishedOutput path
       pure True
 
 tryReadTextFile :: FilePath -> IO (Either Text Text)

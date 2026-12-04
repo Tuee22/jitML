@@ -9,12 +9,80 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
-no software, hardware, scientific or qualification pass.
+**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Retained `be5d2eac…` validation**: On `be5d2eac…`, Both behavioral-realness selections passed with their exact source-bound records. The actual inventory contains 7,433 cases across ten stanzas. The typed report derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged source. Final documentation validation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Historical validation**: On `bac99960…`, eight behavioral realness controls and nine production-observation authority controls passed in sprint order. The actual inventory contains 7,418 cases across ten stanzas. Literal generated files remain in the validation home with exact source/selection bindings. The typed report derives this phase Done; the next frontier is 301.1. The full quality gate passed on this unchanged source. Final phase documentation alignment passed. Earlier results retain their exact original scope.
+
+**Historical validation: owned controls passed on the previous source.** On source `bbff9692…`,
+eight behavioral realness controls and nine production-observation authority controls passed in sprint order; the actual inventory contains 7,416 cases
+across 10 stanzas. Generated records are retained in the
+validation home. The typed projection derives this phase Done. The full container
+quality gate passed on the same source; documentation alignment is checked before
+execution proceeds to 301.
+
+**Current-source controls.** On `bac99960…`, eight behavioral realness
+controls and nine production-observation authority controls passed in sprint
+order. Their four literal source-bound and executable-bound records are
+retained. Typed status and final documentation alignment remain pending.
+The bounded trained-weight and Store-admitted serving observations establish
+their engineering contracts; scientific convergence remains separately owned.
+
+### Current source repair
+
+Review found that the prior helper accepted a caller-supplied metric after
+checking a self-computed hash. Its witness helper also used a logical row
+coordinate in place of the production physical artifact coordinate and did
+not check all six production witness fields. Those helpers could not establish
+the promised completion authority.
+
+The maintained boundary now requires an opaque observation produced by
+using production Store admission and recomputing the metric through the
+checkpoint's actual serving graph and admitted physical-weight snapshot. Raw report DTOs, including
+coherently rehashed scripted values, cannot mint qualification. Admission binds
+the exact checkpoint, architecture, measured value, physical artifact path and
+all six production device-witness fields. The qualified value retains its
+checkpoint origin. This proves measurement provenance, not scientific
+convergence or a complete ProductRow. The behavioral positives now run actual
+bounded Adam updates rather than using initialization alone.
+
+The seventeen selectable identities are preserved and strengthened. The repair
+produced frozen source `bbff9692…`: the full warning-clean build and container
+quality gate passed, followed by the fresh 290–299 owned prefix in numerical
+order. Both Phase 300 supported-CLI selections then passed: eight behavioral
+controls and nine authority controls. Their four actual source-bound and
+executable-bound records are retained, and typed status derives both sprints
+Done. Final documentation alignment precedes Phase 301. The earlier 290–299
+prefix on `8dbf2329…` keeps its original source scope.
+
+The historical `66e6032c…` replay passed the fresh 290–299 owned prefix and
+both Phase 300 CLI selections in numerical order: eight behavioral controls
+and nine production-observation authority controls. Its four fresh source-bound
+and executable-bound records are retained. The full container quality gate
+passed on this source, and typed status derives both sprints Done. Earlier
+records keep their original source scope. Final documentation alignment
+precedes Phase 301.
+
+**Historical validation, not current-source closure.** `JitML.Product.Realness` judges a
+candidate by behavior, never by name: it is run over several weight sets and inputs and a
+constant, weight-independent, input-independent or non-finite implementation is rejected
+however it is named, aliased, wrapped or imported, while the repository's real MLP forward
+pass and its aliased/wrapped forms are accepted. A genuine verdict claims weight
+dependence only, never learning correctness. Admission keeps measured and declared
+metrics distinct (a declaration, a forged or transplanted measurement witness, a
+non-finite metric, or an approximation claiming the real architecture is refused) and an
+execution witness must carry a well-formed canonical coordinate, six identities and
+agreement between them. Seventeen controls run under the reserved group names and ran
+five consecutive times without a failure before the scoped selections (`/Phase 300.1/`,
+`/Phase 300.2/`) recorded their evidence on that historical source after its inventory
+capture. The detector is a behavioral oracle over supplied implementations; it does not
+by itself rescan repository source, and backend and scientific evidence stay with their
+own phases.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
-**Inherited obligations**: [225.2](phase-225-scaffold-lint-reachability.md), [279.1](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md).
+**Inherited obligations**: [225.2](phase-225-scaffold-lint-reachability.md), [278.1](phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [279.1](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md).
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
@@ -22,8 +90,8 @@ It closes before Phase 301 begins. Historical source receipts do not close it.
 
 ## Documentation Requirements
 
-These are planned acceptance obligations; this planning edit does not mark any
-documentation or implementation requirement complete.
+These requirements define the phase's documentation acceptance. Current
+validation and evidence are recorded in Phase State above.
 
 **Engineering docs to create/update:**
 
@@ -50,8 +118,8 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 300.1: Renamed fake negatives and weight-dependent positives
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Lint/Stack.hs`, `src/JitML/Product/DeviceWitness.hs`, `src/JitML/Test/RowAssertions.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Product/Realness.hs` and `test/unit/RealnessControls.hs`, using the production Store, served-metric and device-witness boundaries.
 **Docs to update**: `phase-300-behavioral-realness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `299.3`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -84,13 +152,12 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Sprint 300.2: Indirection/alias/import and completion authority controls
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Lint/Stack.hs`, `src/JitML/Product/DeviceWitness.hs`, `src/JitML/Test/RowAssertions.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Product/Realness.hs` and `test/unit/RealnessControls.hs`, using the production Store, served-metric and device-witness boundaries.
 **Docs to update**: `phase-300-behavioral-realness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `300.1`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -103,6 +170,9 @@ Implement and verify indirection/alias/import and completion authority controls,
 ### Deliverables
 
 - Keep measured and declared objects distinct and require authenticated production admission at completion boundaries.
+- Preserve the canonical physical artifact coordinate and all six witness
+  identity fields, with independent malformed-coordinate and substitution
+  controls. Actual cross-process device observations remain lane-owned.
 - Boundary: Provenance and completion authority.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
@@ -123,8 +193,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Required inherited detail
 

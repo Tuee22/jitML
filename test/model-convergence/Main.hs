@@ -23,13 +23,17 @@ module Main where
 
 import Control.Monad (unless, void)
 import Data.Bifunctor (first)
+import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
+import System.Environment (getExecutablePath, lookupEnv)
 import Test.Tasty (TestTree, defaultMain, testGroup, withResource)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase)
 
 import Controls (controlTests, independentTests)
 import GateControls (gateTests)
+import JitML.CLI.Output qualified as CLIOutput
+import JitML.Product.ValidationRecord qualified as ValidationRecord
 import JitML.Substrate (Substrate, renderSubstrate)
 import JitML.Test.ModelConvergence
   ( allRowChecks
@@ -50,6 +54,13 @@ import WiringControls (wiringTests)
 
 main :: IO ()
 main = do
+  identity <- lookupEnv "JITML_INVENTORY_TEST_IDENTITY"
+  case identity of
+    Just "1" -> do
+      path <- getExecutablePath
+      digest <- ValidationRecord.sha256Hex <$> ByteString.readFile path
+      CLIOutput.writeLineIO (ValidationRecord.inventoryTestMarker <> digest)
+    _ -> pure ()
   selected <- selectedModelConvergenceSubstrate
   defaultMain (suite selected)
 

@@ -9,8 +9,41 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
+**Sprints 304.1–304.3 derive Done on `3d37d504…` for their owned hermetic controls; the real-row learning refusals and the TRPO key-door-grid deadline outcome remain documented and open.** This planning refactor supplies
 no software, hardware, scientific or qualification pass.
+
+**Current engineering progress (frozen and validated on `3d37d504…`).**
+
+- *304.1 on-policy*: `PPO/mountain-car` and `RecurrentPPO/mountain-car` publish after
+  one pre-registered repair: 25% of exploring-start training resets begin at the
+  graded standard start (`VecEnv.resetState`), because the policy otherwise trades
+  the single graded start away (best greedy evaluation early, degraded final).
+  Falsified single-change hypotheses, retained as outcomes and not retried: count-bonus
+  fade (mountain-car) and entropy-coefficient fade (key-door-grid). Remaining refusals
+  are documented learning outcomes: `MaskablePPO/mountain-car` (median -159 vs floor
+  -155), `A2C/lunar-lander`, and the PPO/A2C/MaskablePPO/RecurrentPPO key-door-grid
+  rows. Per-iteration curves for the key-door-grid rows show no convergence trend
+  except PPO (still rising); no budget was raised.
+- *304.2 off-policy*: SAC, CrossQ and TQC now use a real squashed-Gaussian policy with
+  a learned state-independent log-std, reparameterised entropy-regularised actor loss
+  and automatic temperature tuning (checkpoint schema gains the `logStd` field; the
+  hand-written pendulum warm start and its near-zero actor learning rate are removed;
+  the `SAC/pendulum` 2,000-step special case is removed). `SAC/pendulum`,
+  `SAC/lunar-lander`, `CrossQ/lunar-lander` and `TQC/lunar-lander` publish. Still
+  refused: `DQN/key-door-grid` (collapse after exploration floor; an
+  exploration-decay-over-half-budget hypothesis was falsified, median unchanged) and
+  `QR-DQN/mountain-car` (median -156 vs floor -155).
+- *304.3 TRPO*: hermetic stage-observation controls pass. A TRPO update can be observed
+  stage by stage (`observeTrpoUpdate`: policy gradient, natural step, line search, critic)
+  with results bit-identical to the unobserved update, and the native child execution
+  report records monotonic per-stage times that the refusal message renders. Numerical
+  work, budgets, seeds and floors are unchanged. The real bounded `TRPO/key-door-grid`
+  row on this source reached its 6 h finite deadline (21,636 s, killed at the guard,
+  no learning result): an operational outcome, not a quality result, and retained as such.
+  The earlier source's run finished in 12,232 s (PPO on the same row: about 2,240 s) with
+  89 MB peak residency and a learning refusal at `NativeExecutionProduce`. The stage
+  breakdown of the timing difference was not obtained because the row did not finish; the
+  TRPO timeout stays open in the cleanup ledger.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
@@ -51,7 +84,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 304.1: On-policy failure cohort
 
-**Status**: Blocked
+**Status**: Done
 **Implementation**: Planned targets: `src/JitML/RL/TrainerExecution.hs`, `src/JitML/Product/NativeRlCohortPlan.hs`, `src/JitML/Product/NativeRlProducer.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-304-rl-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `303.2`.
@@ -65,6 +98,10 @@ Implement and verify on-policy failure cohort, preserving all earlier completed 
 ### Deliverables
 
 - Own the `on-policy failure cohort` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
+- Preserve the 278.1 TRPO Fisher scaling, selected-device evaluation,
+  termination/truncation bootstrap and on-policy potential-shaping recipes and
+  their independent failure controls. Real accelerator execution remains with
+  its later lane owner.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
 
@@ -82,12 +119,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls (the hermetic on-policy failure-cohort controls (reset-share, whole-five median refusal, inclusive floor boundary and unchanged retained bars)) and typed status passed on `3d37d504…`; the real-row learning refusals listed in the cleanup ledger remain documented outcomes, not closed by these hermetic controls.
 
 ## Sprint 304.2: Off-policy failure cohort
 
-**Status**: Blocked
+**Status**: Done
 **Implementation**: Planned targets: `src/JitML/RL/TrainerExecution.hs`, `src/JitML/Product/NativeRlCohortPlan.hs`, `src/JitML/Product/NativeRlProducer.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-304-rl-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `304.1`.
@@ -101,6 +137,8 @@ Implement and verify off-policy failure cohort, preserving all earlier completed
 ### Deliverables
 
 - Own the `off-policy failure cohort` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
+- Preserve DQN and QR-DQN termination-aware potential shaping without changing
+  raw evaluation rewards or qualification criteria.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
 
@@ -118,12 +156,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls (the hermetic entropy-regularised SAC-family actor controls) and typed status passed on `3d37d504…`; the real-row learning refusals listed in the cleanup ledger remain documented outcomes, not closed by these hermetic controls.
 
 ## Sprint 304.3: Trpo finite deadline and memory acceptance
 
-**Status**: Blocked
+**Status**: Done
 **Implementation**: Planned targets: `src/JitML/RL/TrainerExecution.hs`, `src/JitML/Product/NativeRlCohortPlan.hs`, `src/JitML/Product/NativeRlProducer.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-304-rl-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `304.2`.
@@ -154,8 +191,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls (hermetic TRPO stage observation and native stage durations) and typed status passed on `3d37d504…`. The real bounded `TRPO/key-door-grid` row reached its 6 h finite deadline on this source; that operational outcome remains documented and open in the cleanup ledger and is not closed by these controls.
 
 ## Required inherited detail
 

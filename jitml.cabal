@@ -14,10 +14,14 @@ description:
 
 build-type:         Simple
 extra-source-files:
+    bootstrap/capture-path-controls.py
     bootstrap/check-generated-paths.py
     bootstrap/check-path-lengths.sh
     bootstrap/generate-github-slug-data.mjs
+    bootstrap/plan-clause-inventory.py
+    bootstrap/test-plan-clause-inventory.py
     test/unit/generated_path_guard_test.py
+    test/unit/path_capture_test.py
     test/fixtures/compact-supervised-before-identities.txt
     test/fixtures/compact-supervised-46a-identities.txt
     test/fixtures/compact-supervised-current-rl-isolation-identities.txt
@@ -109,7 +113,10 @@ library
         JitML.Coordinator.Topology
         JitML.Work.Envelope
         JitML.Cluster.Readiness
+        JitML.Cluster.HelperAdmission
+        JitML.Cluster.KindObservationReceipt
         JitML.Cluster.Resources
+        JitML.Cluster.VmLifecycleReceipt
         JitML.Cluster.ResourceBudget
         JitML.Cluster.ResourceRuntime
         JitML.Cluster.ResourceNodes
@@ -146,6 +153,7 @@ library
         JitML.Experiment.Overrides
         JitML.Experiment.Product
         JitML.Generated.Paths
+        JitML.Generated.Producers
         JitML.Generated.Registry
         JitML.Lint.Chart
         JitML.Lint.DhallNumerics
@@ -177,6 +185,7 @@ library
         JitML.Observability.TbSidecar
         JitML.Observability.TensorBoard
         JitML.Plan.Apply
+        JitML.Plan.NativeDispatch
         JitML.Plan.Plan
         JitML.Plan.Render
         JitML.Plan.Command
@@ -194,6 +203,9 @@ library
         JitML.Product.SupervisedQualification
         JitML.Product.SupervisedQualificationReceipt
         JitML.Product.QualificationObjects
+        JitML.Product.ChangeImpact
+        JitML.Product.Prospective
+        JitML.Product.Realness
         JitML.Product.Matrix
         JitML.Product.NativeArenaLearningPolicy
         JitML.Product.NativeHerLearningPolicy
@@ -359,6 +371,10 @@ library
         JitML.Sub.Outcome
         JitML.Sub.Render
         JitML.Sub.Stream
+        JitML.Resources.Admission
+        JitML.Sub.OwnedFamily
+        JitML.Sub.Supervisor
+        JitML.Sub.TerminalOutcome
         JitML.Sub.Subprocess
         JitML.Substrate
         JitML.Test.BrowserEvidenceJournal
@@ -415,6 +431,9 @@ library
         JitML.Training.Budget
         JitML.Tune.Catalog
         JitML.Tune.Command
+        JitML.Tune.EventLog
+        JitML.Tune.GridEvidence
+        JitML.Tune.Provenance
         JitML.Tune.Resume
         JitML.Web.AdminPortals
         JitML.Web.Bundle
@@ -621,6 +640,25 @@ test-suite jitml-unit
         OnPolicyHorizon
         DurableStateTopology
         JournalDerivedStatus
+        OwnedFamilyControls
+        AdmissionControls
+        HelperAdmissionControls
+        VmLifecycleControls
+        NodePodFitControls
+        ClusterObservationControls
+        DispatchControls
+        CancellationControls
+        SupervisorControls
+        RealnessControls
+        ProspectiveControls
+        TuningFixture
+        SupervisedMemoryControls
+        ScopedReadinessControls
+        TuningMemoryControls
+        GeneratedProducerControls
+        TuningReplayControls
+        TuningRowControls
+        TerminalOutcomeControls
         LearningSignal
         SupervisedQualificationPolicy
         SupervisedCohortPlan
@@ -694,6 +732,9 @@ test-suite jitml-unit
         NativeParentAttemptRetention
         NativeQualificationGc
         NativeRlExecution
+        OnPolicyFailureCohort
+        SacPolicyGradient
+        TrpoStageObservation
         NativeRlReplayRetention
         NativeQualificationPublication
         NativeQualificationReference
@@ -738,6 +779,7 @@ test-suite jitml-unit
         tasty,
         tasty-hunit,
         tasty-quickcheck,
+        typed-process,
         temporary,
         text,
         unix,
@@ -753,6 +795,10 @@ test-suite jitml-integration
         GenericArsLiveControls
         GenericRlLiveControls
         GenericRlPhysicalProof
+        TuningExactResumeControls
+        TuningFixture
+        TuningLiveControls
+        SupervisedReadinessControls
 
     default-language: GHC2024
     ghc-options:
@@ -769,6 +815,7 @@ test-suite jitml-integration
         bytestring,
         containers,
         cryptohash-sha256,
+        dhall,
         directory,
         filepath,
         jitml,
@@ -852,6 +899,7 @@ test-suite jitml-hyperparameter
 
     build-depends:
         base >=4.21 && <4.22,
+        bytestring,
         jitml,
         tasty,
         tasty-hunit,
@@ -983,6 +1031,8 @@ test-suite jitml-negative-controls
         InitialComparison
         InitialSnapshotOwnership
         SupervisedQualification
+        SupervisedMemoryControls
+        TuningFixture
         QualificationObjects
         SupervisedCohortExecution
         SupervisedQualificationReceipt

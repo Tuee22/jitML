@@ -3,6 +3,8 @@
 module JitML.Service.FilesystemMinIO
   ( FilesystemMinIO (..)
   , runFilesystemMinIO
+  , putFilesystemBytesObserved
+  , casFilesystemPointerObserved
   )
 where
 
@@ -42,6 +44,7 @@ import System.Posix.IO
   , waitToSetLock
   )
 
+import JitML.Generated.Producers (OutputObserver, OutputStage (..), ignoreOutput)
 import JitML.Service.Capabilities
   ( BucketName (..)
   , ETag (..)
@@ -189,14 +192,24 @@ sha256BytesHex =
 
 createBytesIfAbsent
   :: FilePath -> ByteString.ByteString -> IO (Either ServiceError ())
-createBytesIfAbsent path payload = do
+createBytesIfAbsent = createBytesIfAbsentObserved ignoreOutput
+
+putFilesystemBytesObserved
+  :: OutputObserver -> FilePath -> ObjectRef -> ByteString.ByteString -> IO (Either ServiceError ())
+putFilesystemBytesObserved observe root ref = createBytesIfAbsentObserved observe (objectPath root ref)
+
+createBytesIfAbsentObserved
+  :: OutputObserver -> FilePath -> ByteString.ByteString -> IO (Either ServiceError ())
+createBytesIfAbsentObserved observe path payload = do
   createDirectoryIfMissing True (takeDirectory' path)
   created <-
     try
       ( withTempFile (takeDirectory' path) ".jitml-minio-object.tmp" $ \tempPath handle -> do
           ByteString.hPut handle payload
           hFlush handle
+          observe StagedOutput tempPath
           createLink tempPath path
+          observe PublishedOutput path
       )
       :: IO (Either IOException ())
   pure $
@@ -206,7 +219,15 @@ createBytesIfAbsent path payload = do
 
 casPointerBytes
   :: FilePath -> Maybe ETag -> Text -> IO (Either ServiceError ETag)
-casPointerBytes path expected payload = do
+casPointerBytes = casPointerBytesObserved ignoreOutput
+
+casFilesystemPointerObserved
+  :: OutputObserver -> FilePath -> ObjectRef -> Maybe ETag -> Text -> IO (Either ServiceError ETag)
+casFilesystemPointerObserved observe root ref = casPointerBytesObserved observe (objectPath root ref)
+
+casPointerBytesObserved
+  :: OutputObserver -> FilePath -> Maybe ETag -> Text -> IO (Either ServiceError ETag)
+casPointerBytesObserved observe path expected payload = do
   withMVar filesystemPointerCasProcessLock $ \() -> do
     createDirectoryIfMissing True (takeDirectory' path)
     let lockPath = path <> ".lock"
@@ -230,7 +251,9 @@ casPointerBytes path expected payload = do
                     withTempFile (takeDirectory' path) ".jitml-minio-pointer.tmp" $ \tempPath handle -> do
                       ByteString.hPut handle (Text.Encoding.encodeUtf8 payload)
                       hFlush handle
+                      observe StagedOutput tempPath
                       renameFile tempPath path
+                      observe PublishedOutput path
                     pure (Right (ETag (sha256Hex payload)))
             )
       )

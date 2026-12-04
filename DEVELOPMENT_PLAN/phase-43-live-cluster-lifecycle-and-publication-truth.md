@@ -9,8 +9,9 @@
 
 ## Current execution ownership
 
-**Historical record; no current execution gate.** Phases 1–289 retain their
-original contracts, statuses and receipts below. Their former order, dependencies
+**Revalidated owner.** Sprint 43.1 was reopened after the 2026-11-16 status-truth
+regression below and revalidated on Linux CPU. Other
+historical phases retain their original contracts, statuses and receipts below. Their former order, dependencies
 and current-sounding statements are historical. They do not gate the new
 [numerical execution sequence](ordered-execution-plan.md). No historical failure
 is erased and no historical Done is promoted to current qualification.
@@ -28,8 +29,8 @@ examples or wrappers do not replace its detailed unmet requirements.
 ## Phase State
 
 ⏸️ **Blocked** for the expanded validation foundation in Sprint `43.2`.
-The earlier Sprint `43.1` record below is retained on its original source and
-scope; it does not validate this target or a current hardware lane. The execution
+Sprint `43.1` was reopened because the source violated its status-truth
+contract and has since been revalidated as recorded below. The execution
 order and transition authority are [the validation-foundation refactor](README.md#validation-foundation-refactor).
 
 The new source/catalogue, runner and hardware controls remain unimplemented.
@@ -112,7 +113,7 @@ adds no backward dependency and does not make the current failed runtime ready.
 
 ## Sprint 43.1: Live Cluster Lifecycle and Publication Truth [✅ Done]
 
-**Status**: Done (reopened and re-closed 2026-07-15)
+**Status**: Done (reopened and revalidated 2026-11-16; prior re-closure 2026-07-15)
 **Implementation**: `src/JitML/App.hs`, `src/JitML/Bootstrap.hs`,
 `src/JitML/Cluster/Publication.hs`, `src/JitML/Cluster/ReconcileStamp.hs`,
 `src/JitML/Cluster/PulsarBootstrap.hs`, `chart/values/pulsar.yaml`,
@@ -121,6 +122,16 @@ adds no backward dependency and does not make the current failed runtime ready.
 **Docs to update**: `README.md`, `documents/engineering/cluster_topology.md`,
 `documents/engineering/daemon_architecture.md`, `system-components.md`,
 `legacy-tracking-for-deletion.md`
+
+### Reopened finding
+
+A Phase 290.3 Linux CPU integration selection found `cluster status` returned
+ready with exit 0 for a default publication lacking live readiness evidence.
+This disproves the earlier status contract. The command now rejects that input;
+the spawned-binary regression and the live owner validation below passed on
+Linux CPU after the fix. Later lifecycle and full-integration evidence that
+relies on status truth must be revalidated against the corrected source epoch
+by its own owner.
 
 ### Objective
 
@@ -189,9 +200,104 @@ missing, corrupt, or default-local publication data.
   Haskell lint, `jitml check-code`, the warning-clean build, and the immutable
   container build all passed.
 
+### Current Revalidation
+
+- The corrected status command, live reconcile/no-op pair, canonical bootstrap
+  and tested application-data restore passed on the explicitly sized Linux CPU
+  environment described below.
+- With the cluster stopped, the canonical `jitml:local` image was rebuilt on
+  2026-11-16 with a 2-CPU / 10-GiB / no-swap BuildKit container. Its image ID
+  is `sha256:86dc7e15f9dc50051dbcc0380fd47cf90ff06ef0e731a01a4205a34248897a75`;
+  the 618-file application-source comparison matched the worktree digest
+  `cda57237c334082193fe015f7212eebfbda0e68fe4157d81dddb0921af8b693f`.
+  That first image predates the fingerprint fix. A subsequent canonical rebuild
+  passed its image-local quality and frontend stages and produced
+  `sha256:da2624df80aaea3c235958a03efc78837d1708e55e0782a03830054d733061d3`;
+  its 618-file application-source digest matched
+  `70451c837c9b9854f50332b99fd4c07cc0043e547d2352f523097bf8dc9054df`.
+  This comparison does not cover the complete image context.
+- A guarded Linux CPU live reconcile on the two-node Mac profile completed
+  118 steps and published live readiness. An identical repeat instead exited 0
+  after 100 steps, rather than the required exit 3: publication bytes matched,
+  but the desired-input fingerprint changed. The lifecycle claim directory
+  contains a newly generated owner token per invocation and was included in
+  that fingerprint. The root claim directory is now excluded, while a nested
+  namesake remains an input; all nine focused stamp controls passed. This is a
+  candidate fix. A source-matched rebuild then restored the retained state and
+  completed 117 live steps on Linux CPU; the identical repeat returned exit 3
+  and both publication and stamp bytes remained unchanged. Two capped nodes,
+  the required publication components, application pods and deployed releases
+  were observed. Guarded `cluster down` preserved stateful data before deleting
+  the owned cluster, and the dedicated VM was stopped.
+- On 2026-11-16, a known object was written and read through the live MinIO
+  route, retained through guarded cluster teardown and snapshot restoration,
+  and read back byte-for-byte after the restored cluster reached readiness.
+  Both reads matched SHA-256
+  `30cc53528d1fb2d26e2a25054e6a36eca72dca5519be05784a9a1e57ddc975ab`.
+  A second guarded teardown completed and the dedicated VM was stopped. This
+  proves the tested object, not every retained volume or historical dataset;
+  review the remaining original acceptance evidence before re-closure.
+- A subsequent guarded Linux CPU run retained exact `pulsar-admin topics stats`
+  JSON objects for all **34 / 34** topology addresses in each of two sweeps,
+  whose starts were 711.684 seconds apart. On the admitted two-node profile,
+  the one live broker's ConfigMap and effective `broker.conf` disabled inactive
+  topic deletion; its restart count was zero before and after the sweeps, and
+  the final broker log contained no expected-topic inactivity-deletion lines.
+  The raw individual responses, inventory, broker observations and resource
+  samples remain under ignored `.build/phase43/topic-audit/`. Guarded teardown
+  completed and the dedicated VM was stopped. This observation covers one
+  broker, not the three brokers in the historical topology.
+- With the cluster stopped, scoped Linux CPU controls on the corrected source
+  passed **10 / 10** integration cases covering the spawned status matrix,
+  retained Kind recovery and selection, node/app image evidence, and Pulsar
+  values; **5 / 5** unit cases covered topic scheduling, failure handling and
+  transport framing. The job used 1 CPU / 6 GiB / no swap and a 3-GiB GHC
+  heap; its exact selectors and transcripts remain in ignored `.build/phase43/`.
+  These are scoped results, not full-stanza passes.
+- A further guarded Linux CPU reconcile and identical repeat returned **0**
+  and **3**, respectively. Before and after the repeat, the same two node UIDs,
+  four bound PVC identities and volumes, eight Helm release revisions and
+  statuses, three ready application pod identities and image IDs, one ready
+  broker identity, and four node/tag image target and config rows were retained.
+  Each node target matched its stamped host OCI descriptor and each app image
+  ID matched the corresponding node config ID. Publication and stamp hashes
+  were unchanged. The normalized before/after snapshots matched byte-for-byte;
+  raw local evidence is in ignored `.build/phase43/identity-audit/`. Guarded
+  teardown completed and the dedicated VM stopped.
+- The canonical `jitml bootstrap --linux-cpu` entrypoint subsequently exited
+  **0** after 117 live steps on the same two-node profile, with the verified
+  cached image explicitly selected by `JITML_BOOTSTRAP_SKIP_IMAGE_BUILD=1`.
+  `jitml cluster status` then reported Linux CPU live-readiness and all eight
+  publication components ready. The guarded state-preserving teardown exited
+  **0** and the dedicated VM was stopped; local command and resource receipts
+  remain under ignored `.build/phase43/`.
+- The source-matched canonical container build ran `jitml check-code`
+  successfully. A subsequent bounded container `jitml docs check` exited **0**
+  with `docs check: ok`; the dedicated VM was stopped afterwards.
+- Reissue downstream lifecycle and full-integration evidence that relied on the
+  old status behavior under the downstream owners; it is not an additional
+  prerequisite for this earlier owner.
+- The retained no-op executes the source's serial, fail-closed topic and image
+  convergence checks. The separate audit above closes the individual topic and
+  single-broker observation gaps for the current profile. The current two-node
+  profile is not evidence of the historical four-node topology, three brokers,
+  or 20 PVC identities. Those counts describe the earlier measured deployment;
+  the deliverables require the selected profile's complete expected identity
+  sets, observed before and after the no-op as above.
+- The dedicated `jitml` Colima profile was explicitly resized and observed at
+  4 CPUs, approximately 19.5 GiB guest RAM (20 GiB configured), and a 200-GiB
+  data disk, then stopped. The expanded guest filesystem had 129 GiB free;
+  the host had 914 GiB free. Docker reports the application image at 26.9 GB
+  unpacked, distinct from its 7.2-GB compressed size. The Mac profile's hard envelope is two 5-GiB node caps, a 4-GiB
+  client slot and 1.5 GiB system reserve; the default 12-GiB-per-node profile
+  does not fit. The prior receipt used four nodes, but the deliverables above do
+  not explicitly require that count. Verify source-matched cached image,
+  storage, live resource reserves and all original acceptance criteria before
+  a live run; profile sizing alone does not establish readiness or validation.
+
 ### Remaining Work
 
-- None.
+None within Sprint 43.1. Downstream evidence is reissued by its owning phases.
 
 ## Documentation Requirements
 

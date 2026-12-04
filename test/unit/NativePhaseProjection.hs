@@ -359,11 +359,11 @@ nativePhaseProjectionTests =
           let snapshot = Continuous.preparedContinuousSnapshot effective
           (after, pool) <- projected (projectContinuousSnapshotData Graph.emptyNodePool snapshot)
           field after "stage" >>= (@?= VWord 1)
-          field after "warmUpdateCount"
-            >>= (@?= VInt (fromIntegral (Continuous.continuousPreparedWarmUpdateCount snapshot)))
-          Continuous.continuousPreparedWarmUpdateCount snapshot @?= 340000
-          warm <- child pool after "warmAdam"
-          field warm "step" >>= (@?= VInt 340000)
+          field after "warmUpdateCount" >>= (@?= VInt 0)
+          Continuous.continuousPreparedWarmUpdateCount snapshot @?= 0
+          field after "warmAdam" >>= (@?= VNull)
+          field after "logStd"
+            >>= (@?= VBits (castDoubleToWord64 (Continuous.continuousPreparedLogStd snapshot)))
           assertParams pool after "coldActor" (Continuous.continuousPreparedColdActor snapshot)
           assertParams pool after "actor" (Continuous.continuousPreparedActor snapshot)
     , testCase "actual HER prepared replay and optimizer state are retained before goal sampling" $ do

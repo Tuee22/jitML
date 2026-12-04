@@ -5,11 +5,16 @@ module JitML.Tune.Resume
   , ResumeReadFailure (..)
   , persistTrialTranscript
   , replaySweep
+  , CheckpointRestoreFailure (..)
+  , persistCohortCheckpoint
+  , restoreCohortCheckpoints
+  , renderCheckpointRestoreFailure
   )
 where
 
 import Data.Either (rights)
 import Data.Text (Text)
+import Data.Text qualified as Text
 
 import JitML.Service.Capabilities
   ( BucketName (..)
@@ -18,10 +23,14 @@ import JitML.Service.Capabilities
   , ObjectKey (..)
   , ObjectRef (..)
   )
-import JitML.Service.Retry (ServiceError)
+import JitML.Service.Retry (ServiceError (..))
 import JitML.Tune.Catalog
-  ( TrialTranscript
+  ( ExactCohortCheckpoint (..)
+  , TrialTranscript
+  , cohortCheckpointKey
+  , decodeCohortCheckpoint
   , decodeTrialTranscript
+  , encodeCohortCheckpoint
   , encodeTrialTranscript
   , transcriptExperimentHash
   , transcriptTrialSeed
@@ -94,3 +103,74 @@ replaySweep experimentHash seeds = do
         case decodeTrialTranscript bytes of
           Left decodeErr -> pure (Left (ResumeDecodeFailure decodeErr))
           Right transcript -> pure (Right transcript)
+
+-- | Persist one cohort checkpoint under its durable key. Writing identical bytes
+-- again is idempotent (a retried or redelivered write); different bytes for the
+-- same cohort are a conflict and are refused, never overwritten.
+persistCohortCheckpoint
+  :: (HasMinIO m)
+  => Text
+  -> ExactCohortCheckpoint
+  -> m (Either ServiceError ())
+persistCohortCheckpoint experimentHash checkpoint = do
+  let ref =
+        ObjectRef
+          (BucketName "jitml-trials")
+          (ObjectKey (cohortCheckpointKey experimentHash (checkpointCohort checkpoint)))
+      payload = encodeCohortCheckpoint checkpoint
+  written <- putBlobBytesIfAbsent ref payload
+  case written of
+    Right _ -> pure (Right ())
+    Left (SEConflict _) -> do
+      existing <- minioReadBytes ref
+      pure $ case existing of
+        Right bytes
+          | bytes == payload -> Right ()
+          | otherwise ->
+              Left
+                ( SEConflict
+                    ( "cohort "
+                        <> Text.pack (show (checkpointCohort checkpoint))
+                        <> " already holds a different checkpoint"
+                    )
+                )
+        Left err -> Left err
+    Left err -> pure (Left err)
+
+data CheckpointRestoreFailure
+  = RestoreServiceFailure Int ServiceError
+  | RestoreDecodeFailure Int Text
+  | RestoreCohortMismatch Int Int
+  deriving stock (Eq, Show)
+
+renderCheckpointRestoreFailure :: CheckpointRestoreFailure -> Text
+renderCheckpointRestoreFailure failure = case failure of
+  RestoreServiceFailure cohort err ->
+    "cohort " <> Text.pack (show cohort) <> " checkpoint read failed: " <> Text.pack (show err)
+  RestoreDecodeFailure cohort message ->
+    "cohort " <> Text.pack (show cohort) <> " checkpoint is corrupt: " <> message
+  RestoreCohortMismatch expected found ->
+    "checkpoint for cohort " <> Text.pack (show expected) <> " claims cohort " <> Text.pack (show found)
+
+-- | Read the leading cohort checkpoints of a sweep in order, stopping at the first
+-- absent one. An unreadable or corrupt checkpoint is a failure, never an absence:
+-- a restart must not silently redo (or skip) completed work.
+restoreCohortCheckpoints
+  :: (HasMinIO m)
+  => Text
+  -> m (Either CheckpointRestoreFailure [ExactCohortCheckpoint])
+restoreCohortCheckpoints experimentHash = go 0 []
+ where
+  go cohort acc = do
+    payload <-
+      minioReadBytes
+        (ObjectRef (BucketName "jitml-trials") (ObjectKey (cohortCheckpointKey experimentHash cohort)))
+    case payload of
+      Left (SENotFound _) -> pure (Right (reverse acc))
+      Left err -> pure (Left (RestoreServiceFailure cohort err))
+      Right bytes -> case decodeCohortCheckpoint bytes of
+        Left message -> pure (Left (RestoreDecodeFailure cohort message))
+        Right checkpoint
+          | checkpointCohort checkpoint /= cohort ->
+              pure (Left (RestoreCohortMismatch cohort (checkpointCohort checkpoint)))
+          | otherwise -> go (cohort + 1) (checkpoint : acc)

@@ -50,7 +50,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 305.1: Connect4 authentic learning controls
 
-**Status**: Blocked
+**Status**: Planned
 **Implementation**: Planned targets: `src/JitML/RL/AlphaZero.hs`, `src/JitML/Product/NativeArenaLearningPolicy.hs`, `src/JitML/RL/AlphaZero/NativeArenaEvaluation.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-305-arena-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `304.3`.
@@ -81,8 +81,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 305.2: Hex authentic learning controls
 
@@ -99,7 +98,7 @@ Implement and verify Hex authentic learning controls, preserving all earlier com
 
 ### Deliverables
 
-- Own the `Hex authentic learning controls` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
+- Own the `Hex authentic learning controls` work package from the transferred contracts; preserve the exact requirements and failure history linked above. After individual arena readiness, run the full unfiltered CPU RL canonical stanza with its actual selected-device runtime, local inputs and explicitly admitted ALE/ROM environment; retain the complete transcript. The data-dependent full model-convergence stanza remains owned by 329.1.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
 
@@ -117,8 +116,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Required inherited detail
 

@@ -166,7 +166,7 @@ nativePhaseCodecTests =
               , 15
               , 18
               , 18
-              , 27
+              , 28
               , 12
               , 5
               , 12
@@ -930,6 +930,7 @@ snapshotFixtures frame pool = do
              , VRef frame
              , VRef counts
              , VInt 0
+             , VBits 0
              ]
       )
       p23

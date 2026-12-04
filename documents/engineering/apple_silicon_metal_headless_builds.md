@@ -1,6 +1,7 @@
 # Apple Silicon Metal Headless Builds
 
 **Status**: Authoritative source
+**Canonical contracts**: apple-metal-headless-builds
 **Supersedes**: N/A
 **Referenced by**: README.md
 **Generated sections**: none

@@ -1,6 +1,7 @@
 # Numerical Core
 
 **Status**: Authoritative source
+**Canonical contracts**: numerical-core
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 72](../../DEVELOPMENT_PLAN/phase-72-layer-catalog.md), [Phase 75](../../DEVELOPMENT_PLAN/phase-75-optimizers-and-schedulers.md), [Phase 76](../../DEVELOPMENT_PLAN/phase-76-loss-functions.md), [Phase 233](../../DEVELOPMENT_PLAN/phase-233-typed-layer-ir-reverse-mode-autodiff.md), [Phase 241](../../DEVELOPMENT_PLAN/phase-241-onednn-device-training-kernels-for-correct-operators.md), training_workloads.md, training_metrics_and_splits.md, run_contract.md
 **Generated sections**: numerics.layers, numerics.activations, numerics.spectral, numerics.optimizers, numerics.schedulers, numerics.losses
@@ -15,6 +16,18 @@ Phase state, remaining work, blockers, and validation evidence live only in
 This document owns the numerical representation and execution boundary; it does
 not infer product or substrate-lane closure from catalog coverage or dated pass
 counts.
+
+Supervised evaluation uses strict, input-ordered scalar reductions in
+`JitML.SL.Architecture`; Store-loaded classification keeps scalar counts and
+checks every output width, label and finite value. The current memory and
+affected-pass validation owner is [Phase 303](../../DEVELOPMENT_PLAN/phase-303-supervised-readiness.md).
+[Sprint 303.1](../../DEVELOPMENT_PLAN/phase-303-supervised-readiness.md#sprint-3031-working-set-and-allocation-controls)
+retains full input dimensions, exact binary64 values and row boundaries through
+its evaluation, codec and cohort-accumulation controls.
+[Sprint 303.2](../../DEVELOPMENT_PLAN/phase-303-supervised-readiness.md#sprint-3032-targeted-learning-correction-and-affected-pass-checks)
+owns authentic affected-row training and Store/qualification replay. Synthetic
+full-input-shape probes do not establish literal graph training or scientific
+qualification.
 
 ## Current Status
 

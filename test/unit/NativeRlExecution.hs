@@ -3,14 +3,14 @@
 -- Actual public-entry preflight only. No producer, private stage result or
 -- positive publication is fabricated and no environment action is permitted.
 -- Diagnostic-rendering fixtures below are ordinary report DATA only.
-module NativeRlExecution (nativeRlExecutionTests) where
+module NativeRlExecution (nativeRlExecutionTests, nativeStageDurationTests) where
 
 import Control.Exception (AsyncException (ThreadKilled), Exception (displayException), throw, try)
 import Control.Monad.Reader (runReaderT)
 import Data.Text (Text)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (Assertion, assertEqual, assertFailure, testCase, (@?=))
 
 import JitML.Checkpoint.NativePhase.Failure qualified as Failure
 import JitML.Checkpoint.NativePhase.Types (Resource (DiagnosticTextBytes), nativePhaseLimit)
@@ -130,6 +130,53 @@ nativeRlExecutionTests =
             )
             :: IO (Either AsyncException Text)
         assertAsync result
+    ]
+
+-- | Phase 304.3: per-stage monotonic durations are timing diagnosis only.
+nativeStageDurationTests :: TestTree
+nativeStageDurationTests =
+  testGroup
+    "Phase 304.3 native stage durations"
+    [ testCase "stage durations span each entry to the next and the last to the result" $ do
+        report <- diagnosticFixture
+        let observed =
+              report
+                { Execution.nativeExecutionStageStarts =
+                    [ (Execution.NativeExecutionInput, 10)
+                    , (Execution.NativeExecutionProduce, 15)
+                    , (Execution.NativeExecutionReplay, 40)
+                    ]
+                , Execution.nativeExecutionEndedAt = Just 100
+                }
+        Execution.nativeExecutionStageDurations observed
+          @?= Right
+            [ (Execution.NativeExecutionInput, 5)
+            , (Execution.NativeExecutionProduce, 25)
+            , (Execution.NativeExecutionReplay, 60)
+            ]
+    , testCase "missing or non-monotonic stage observations are refused not repaired" $ do
+        report <- diagnosticFixture
+        let withStarts starts ended =
+              report {Execution.nativeExecutionStageStarts = starts, Execution.nativeExecutionEndedAt = ended}
+            refused value = case value of
+              Left _ -> pure ()
+              Right _ -> assertFailure "unsound stage timing became a duration"
+        refused (Execution.nativeExecutionStageDurations (withStarts [] (Just 5)))
+        refused
+          (Execution.nativeExecutionStageDurations (withStarts [(Execution.NativeExecutionInput, 3)] Nothing))
+        refused
+          ( Execution.nativeExecutionStageDurations
+              (withStarts [(Execution.NativeExecutionInput, 9), (Execution.NativeExecutionProduce, 4)] (Just 20))
+          )
+        refused
+          ( Execution.nativeExecutionStageDurations
+              (withStarts [(Execution.NativeExecutionInput, 30)] (Just 20))
+          )
+    , testCase "an actual preflight refusal records its stage entries and result time in order" $ do
+        report <- diagnosticFixture
+        case Execution.nativeExecutionStageDurations report of
+          Right ((Execution.NativeExecutionInput, _) : _) -> pure ()
+          other -> assertFailure ("actual execution lacked ordered stage timing: " <> show (fmap length other))
     ]
 
 -- Ordinary diagnostic-only record update: never a child result/publication.

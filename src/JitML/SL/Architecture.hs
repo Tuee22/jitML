@@ -1095,34 +1095,31 @@ serveClassifierGraphAccuracy :: Int -> LayerGraph.LayerGraph -> Dataset -> Eithe
 serveClassifierGraphAccuracy _ _ [] =
   Left "serveClassifierGraphAccuracy: empty evaluation dataset"
 serveClassifierGraphAccuracy classes graph dataset = do
-  predicted <-
-    traverse
-      ( \ex -> do
-          logits <- classifierGraphLogits graph (exampleFeatures ex)
-          let prediction = VU.maxIndex (VU.take classes logits)
-          prediction `seq` Right prediction
-      )
-      dataset
-  let correct = length (filter id (zipWith (==) predicted (fmap exampleLabel dataset)))
-  Right (fromIntegral correct / fromIntegral (length dataset))
+  (correct, count) <- foldM step (0 :: Int, 0 :: Int) dataset
+  Right (fromIntegral correct / fromIntegral count)
+ where
+  step (correct, count) example = do
+    logits <- classifierGraphLogits graph (exampleFeatures example)
+    let prediction = VU.maxIndex (VU.take classes logits)
+        correct' = correct + fromEnum (prediction == exampleLabel example)
+        count' = count + 1
+    correct' `seq` count' `seq` Right (correct', count')
 
 -- | IR-served mean softmax cross-entropy over the semantic-prefix @classes@
--- logits, matching 'crossEntropyOne'.
+-- logits, matching 'crossEntropyOne'. The strict left-to-right reduction keeps
+-- only one forward tape live and preserves the original summation order.
 serveClassifierGraphCrossEntropy :: Int -> LayerGraph.LayerGraph -> Dataset -> Either Text Double
 serveClassifierGraphCrossEntropy _ _ [] =
   Left "serveClassifierGraphCrossEntropy: empty evaluation dataset"
 serveClassifierGraphCrossEntropy classes graph dataset = do
-  losses <-
-    traverse
-      ( \ex -> do
-          logits <- classifierGraphLogits graph (exampleFeatures ex)
-          let loss = crossEntropyOne classes logits (exampleLabel ex)
-          -- Settle each scalar before the next example so the result list
-          -- does not retain every example's complete forward tape.
-          loss `seq` Right loss
-      )
-      dataset
-  Right (sum losses / fromIntegral (length dataset))
+  (total, count) <- foldM step (0, 0 :: Int) dataset
+  Right (total / fromIntegral count)
+ where
+  step (total, count) example = do
+    logits <- classifierGraphLogits graph (exampleFeatures example)
+    let total' = total + crossEntropyOne classes logits (exampleLabel example)
+        count' = count + 1
+    total' `seq` count' `seq` Right (total', count')
 
 -- Sprint 237.1 / 238.1 — config-driven correct-operators Vision Transformer graph.
 --

@@ -92,6 +92,10 @@ module JitML.RL.Algorithms.ContinuousTrainer
   , continuousPreparedObservation
   , continuousPreparedCountEntries
   , continuousPreparedWarmUpdateCount
+  , continuousPreparedLogStd
+  , squashedLogProb
+  , sacActorTerms
+  , policyNoise
   )
 where
 
@@ -277,6 +281,7 @@ data ACNets = ACNets
   , acTargetCriticA :: !MlpParams
   , acTargetCriticB :: !MlpParams
   , acLogAlpha :: !Double
+  , acLogStd :: !Double
   }
 
 data ACOpt = ACOpt
@@ -302,6 +307,9 @@ data ContinuousPreparedSnapshot state = ContinuousPreparedSnapshot
   , internalContinuousTargetCriticA :: Maybe MlpParams
   , internalContinuousTargetCriticB :: Maybe MlpParams
   , internalContinuousLogAlpha :: Double
+  , internalContinuousLogStd :: Double
+  -- ^ Learned state-independent log-std of the squashed-Gaussian policy used by
+  -- the entropy-regularised variants (SAC, CrossQ, TQC).
   , internalContinuousActorAdam :: AdamState
   , internalContinuousCriticAAdam :: AdamState
   , internalContinuousCriticBAdam :: AdamState
@@ -387,6 +395,9 @@ continuousPreparedTargetCriticB = internalContinuousTargetCriticB
 
 continuousPreparedLogAlpha :: ContinuousPreparedSnapshot state -> Double
 continuousPreparedLogAlpha = internalContinuousLogAlpha
+
+continuousPreparedLogStd :: ContinuousPreparedSnapshot state -> Double
+continuousPreparedLogStd = internalContinuousLogStd
 
 continuousPreparedActorAdam :: ContinuousPreparedSnapshot state -> AdamState
 continuousPreparedActorAdam = internalContinuousActorAdam
@@ -507,10 +518,8 @@ prepareContinuousWith environment config run = do
       criticB0 = mlpInit criticShape (ctSeed config + 202)
       opt0 = ACOpt (adamInit actorShape) (adamInit criticShape) (adamInit criticShape)
       gen0 = Random.mkStdGen (ctSeed config + 1)
-      warmAdam0 =
-        if ctVariant config == VariantSAC && ctEnvName config == "pendulum"
-          then Just (adamInit (continuousActorShape config))
-          else Nothing
+      warmAdam0 = Nothing :: Maybe AdamState
+      initialLogStd = log (max 1.0e-3 (ctPolicyStd config))
       snapshot initialCountEntries stage actor warm targets =
         ContinuousPreparedSnapshot
           stage
@@ -523,6 +532,7 @@ prepareContinuousWith environment config run = do
           (fmap acTargetCriticA targets)
           (fmap acTargetCriticB targets)
           (log (max 1.0e-6 (ctSacAlpha config)))
+          initialLogStd
           (acActorAdam opt0)
           (acCriticAAdam opt0)
           (acCriticBAdam opt0)
@@ -544,11 +554,8 @@ prepareContinuousWith environment config run = do
   initialCountEntries <- CountExploration.countTableEntries countTable
   coldGuard <- SingleUse.newSingleUse
   let initialize forceWarm = do
-        let warm = case warmAdam0 of
-              Just initialWarmAdam -> Just (pendulumSacWarmStartFrom config coldActor initialWarmAdam)
-              Nothing -> Nothing
-            actor0 = maybe coldActor fst warm
-            warmAdam = snd <$> warm
+        let actor0 = coldActor
+            warmAdam = Nothing :: Maybe AdamState
             nets0 =
               ACNets
                 actor0
@@ -558,6 +565,7 @@ prepareContinuousWith environment config run = do
                 criticA0
                 criticB0
                 (log (max 1.0e-6 (ctSacAlpha config)))
+                initialLogStd
         -- Explicit users get a completed pure preparation boundary. The old
         -- wrappers use False and retain their original demand/error timing.
         when forceWarm (evaluate (forceContinuousInitialization actor0 warmAdam))
@@ -701,8 +709,14 @@ loopEither initialSnapshot environment config countTable update nets opt gen buf
           (rawNoise, gen1) = gaussian gen
           (rawUniform, gen2) = Random.uniformR (ctActionLow config, ctActionHigh config) gen1
           baseAction = actorAction config (acActor nets) obs
-          noisy =
-            clampAction config (baseAction + ctExplNoise config * rawNoise)
+          noisy
+            | variantUsesEntropy (ctVariant config) =
+                -- Squashed-Gaussian policy sample: a = high * tanh(mu + sigma * eps).
+                clampAction
+                  config
+                  (squash config (rawActorOutput (acActor nets) obs + exp (acLogStd nets) * rawNoise))
+            | otherwise =
+                clampAction config (baseAction + ctExplNoise config * rawNoise)
           action =
             if step < ctStartSteps config
               then rawUniform
@@ -795,7 +809,8 @@ updateStep
 updateStep config nets opt batch doActor =
   let variant = ctVariant config
       -- Per-transition Bellman targets (shared with the CUDA path).
-      targets = bellmanTargets config nets batch
+      salt = fromIntegral (adamStep_ (acCriticAAdam opt)) :: Double
+      targets = bellmanTargets config salt nets batch
       -- Critic gradient step for one critic param block.
       updateCritic params adam =
         let adamCfg = defaultAdamConfig {adamLearningRate = ctCriticLr config}
@@ -813,7 +828,7 @@ updateStep config nets opt batch doActor =
           then (acCriticB nets, acCriticBAdam opt)
           else updateCritic (acCriticB nets) (acCriticBAdam opt)
       -- Actor update via deterministic-policy gradient through criticA.
-      (actorNext, actorAdamNext) =
+      (detActorNext, detActorAdamNext) =
         if doActor
           then
             let adamCfg = defaultAdamConfig {adamLearningRate = ctActorLr config}
@@ -839,18 +854,27 @@ updateStep config nets opt batch doActor =
                    in adamStep adamCfg a p grad
              in Data.List.foldl' stepA (acActor nets, acActorAdam opt) batch
           else (acActor nets, acActorAdam opt)
+      (actorNext, actorAdamNext, logStdNext)
+        | variantUsesEntropy variant && doActor =
+            entropyActorUpdateHost
+              config
+              (exp (acLogAlpha nets))
+              (acLogStd nets)
+              salt
+              criticANext
+              criticBNext
+              (acActor nets)
+              (acActorAdam opt)
+              batch
+        | variantUsesEntropy variant = (acActor nets, acActorAdam opt, acLogStd nets)
+        | otherwise = (detActorNext, detActorAdamNext, acLogStd nets)
       logAlphaNext =
         if variantUsesEntropy variant
           then
             sacTemperatureUpdate
               config
               (acLogAlpha nets)
-              [ gaussianLogProb
-                  (ctPolicyStd config)
-                  (actorAction config actorNext (contObs trans))
-                  (contAction trans)
-              | trans <- batch
-              ]
+              (entropyBatchLogProbs config logStdNext salt actorNext batch)
           else acLogAlpha nets
       -- Soft target updates (skipped for CrossQ).
       tau = ctTau config
@@ -874,6 +898,7 @@ updateStep config nets opt batch doActor =
           , acTargetCriticA = tCriticA
           , acTargetCriticB = tCriticB
           , acLogAlpha = logAlphaNext
+          , acLogStd = logStdNext
           }
       , ACOpt
           { acActorAdam = actorAdamNext
@@ -887,12 +912,51 @@ updateStep config nets opt batch doActor =
 -- formula (DDPG / TD3 / SAC / CrossQ / TQC). Factored out of 'updateStep'
 -- so the pure CPU path and the batched device path ('updateStepDevice') share
 -- the identical target math.
-bellmanTargets :: ContinuousTrainConfig -> ACNets -> [ContTransition] -> [Double]
-bellmanTargets config nets = fmap (bellmanTarget config nets)
+bellmanTargets :: ContinuousTrainConfig -> Double -> ACNets -> [ContTransition] -> [Double]
+bellmanTargets config salt nets = fmap (bellmanTarget config salt nets)
 
 bellmanTarget
+  :: ContinuousTrainConfig -> Double -> ACNets -> ContTransition -> Double
+bellmanTarget config salt nets trans
+  | variantUsesEntropy (ctVariant config) = entropyBellmanTarget config salt nets trans
+  | otherwise = deterministicBellmanTarget config nets trans
+
+-- | Soft Bellman target of the entropy-regularised variants: the next action is
+-- a fresh sample of the CURRENT squashed-Gaussian policy and the target carries
+-- its true tanh-corrected log-probability (Haarnoja et al. 2018).
+entropyBellmanTarget
+  :: ContinuousTrainConfig -> Double -> ACNets -> ContTransition -> Double
+entropyBellmanTarget config salt nets trans =
+  let variant = ctVariant config
+      gamma = ctGamma config
+      nObs = contNextObs trans
+      r = contReward trans
+      d = contDone trans
+      eps = policyNoise (salt + 0.5) nObs (contReward trans)
+      mu = rawActorOutput (acActor nets) nObs
+      u = mu + exp (acLogStd nets) * eps
+      a = squash config u
+      logPi = squashedLogProb config (acLogStd nets) eps u
+      q1' = criticQ (acTargetCriticA nets) nObs a
+      q2' = criticQ (acTargetCriticB nets) nObs a
+      alpha = exp (acLogAlpha nets)
+   in case variant of
+        VariantCrossQ -> firstOr r (crossQTarget gamma alpha [r] [d] [min q1' q2'] [logPi])
+        VariantTQC ->
+          let atoms =
+                tqcTarget
+                  gamma
+                  (ctTqcDropPerCritic config)
+                  r
+                  d
+                  (tqcCriticAtoms config logPi q1' q2')
+                  (alpha * logPi)
+           in if null atoms then r else sum atoms / fromIntegral (length atoms)
+        _ -> firstOr r (sacCriticTarget gamma alpha [r] [d] [q1'] [q2'] [logPi])
+
+deterministicBellmanTarget
   :: ContinuousTrainConfig -> ACNets -> ContTransition -> Double
-bellmanTarget config nets trans =
+deterministicBellmanTarget config nets trans =
   let variant = ctVariant config
       gamma = ctGamma config
       nObs = contNextObs trans
@@ -956,6 +1020,175 @@ variantUsesEntropy :: ContinuousVariant -> Bool
 variantUsesEntropy v =
   v `elem` [VariantSAC, VariantCrossQ, VariantTQC]
 
+-- | Raw (pre-squash) actor output: the policy mean @mu(s)@.
+rawActorOutput :: MlpParams -> Vector Double -> Double
+rawActorOutput params obs = VU.head (forwardOutput (mlpForward params obs))
+
+-- | Deterministic standard-normal noise from a salted observation hash. The
+-- batch update stays a pure function of @(nets, opt, batch)@; the salt (the
+-- critic optimiser's update count) makes the draw differ on every update.
+policyNoise :: Double -> Vector Double -> Double -> Double
+policyNoise salt obs extra =
+  let s = VU.sum obs + extra + salt * 0.7548776662466927
+      fract x = x - fromIntegral (floor x :: Int)
+      u1 = max 1.0e-6 (fract (abs (sin (s * 12.9898) * 43758.5453)))
+      u2 = fract (abs (sin (s * 78.233 + 1.0) * 12345.6789))
+   in sqrt (negate 2.0 * log u1) * cos (2.0 * pi * u2)
+
+-- | Reparameterisation noise for the actor update / temperature statistics of
+-- one replay transition.
+actorEps :: Double -> ContTransition -> Double
+actorEps salt trans = policyNoise (salt + 0.25) (contObs trans) (contAction trans)
+
+-- | Log-probability of @a = high * tanh u@ for @u ~ N(mu, sigma^2)@, with the
+-- change-of-variables correction for the tanh squash and the action scale.
+squashedLogProb :: ContinuousTrainConfig -> Double -> Double -> Double -> Double
+squashedLogProb config logStd eps u =
+  let t = tanhRaw u
+      jacobian = max 1.0e-6 (ctActionHigh config * (1.0 - t * t))
+   in (-0.5) * eps * eps - logStd - 0.5 * log (2.0 * pi) - log jacobian
+
+-- | Log-std is clamped to the standard SAC range.
+clampLogStd :: Double -> Double
+clampLogStd = max (-5.0) . min 2.0
+
+-- | Reparameterised actor-loss gradients for one sample, loss
+-- @alpha * log_pi(a|s) - min Q(s, a)@ with @a = high * tanh(mu + sigma * eps)@:
+-- returns @(dL/dmu, dL/dlogsigma)@.
+sacActorTerms
+  :: ContinuousTrainConfig -> Double -> Double -> Double -> Double -> Double -> (Double, Double)
+sacActorTerms config logStd alpha eps dQda raw =
+  let sigma = exp logStd
+      t = tanhRaw (raw + sigma * eps)
+      dActionDu = ctActionHigh config * (1.0 - t * t)
+      dLdRaw = alpha * 2.0 * t - dQda * dActionDu
+      dLdLogStd = alpha * (negate 1.0 + 2.0 * t * sigma * eps) - dQda * dActionDu * sigma * eps
+   in (dLdRaw, dLdLogStd)
+
+addMlpGradient :: MlpGradient -> MlpGradient -> MlpGradient
+addMlpGradient a b =
+  MlpGradient
+    { gradW1 = VU.zipWith (+) (gradW1 a) (gradW1 b)
+    , gradB1 = VU.zipWith (+) (gradB1 a) (gradB1 b)
+    , gradW2 = VU.zipWith (+) (gradW2 a) (gradW2 b)
+    , gradB2 = VU.zipWith (+) (gradB2 a) (gradB2 b)
+    }
+
+scaleMlpGradient :: Double -> MlpGradient -> MlpGradient
+scaleMlpGradient sc g =
+  MlpGradient
+    { gradW1 = VU.map (* sc) (gradW1 g)
+    , gradB1 = VU.map (* sc) (gradB1 g)
+    , gradW2 = VU.map (* sc) (gradW2 g)
+    , gradB2 = VU.map (* sc) (gradB2 g)
+    }
+
+-- | Log-probabilities of fresh policy samples at the batch states (the same
+-- reparameterisation noise as the actor update), for the temperature update.
+entropyBatchLogProbs
+  :: ContinuousTrainConfig -> Double -> Double -> MlpParams -> [ContTransition] -> [Double]
+entropyBatchLogProbs config logStd salt actor batch =
+  [ squashedLogProb config logStd eps (rawActorOutput actor (contObs trans) + exp logStd * eps)
+  | trans <- batch
+  , let eps = actorEps salt trans
+  ]
+
+-- | Gradient of the smaller critic's Q with respect to the action input.
+minCriticActionGradient
+  :: ContinuousTrainConfig -> MlpParams -> MlpParams -> Vector Double -> Double -> Double
+minCriticActionGradient config criticA criticB obs action =
+  let chosen = if criticQ criticA obs action <= criticQ criticB obs action then criticA else criticB
+      input = criticInput obs action
+      forwarded = mlpForward chosen input
+   in mlpInputGradient chosen forwarded (VU.singleton 1.0) VU.! ctObsSize config
+
+-- | Host (oracle) entropy-regularised actor update: one Adam step on the batch
+-- mean gradient plus an SGD step on the learned log-std.
+entropyActorUpdateHost
+  :: ContinuousTrainConfig
+  -> Double
+  -> Double
+  -> Double
+  -> MlpParams
+  -> MlpParams
+  -> MlpParams
+  -> AdamState
+  -> [ContTransition]
+  -> (MlpParams, AdamState, Double)
+entropyActorUpdateHost config alpha logStd salt criticA criticB actor adam batch =
+  let perSample trans =
+        let obs = contObs trans
+            forwarded = mlpForward actor obs
+            raw = VU.head (forwardOutput forwarded)
+            eps = actorEps salt trans
+            action = squash config (raw + exp logStd * eps)
+            dQda = minCriticActionGradient config criticA criticB obs action
+            (dRaw, dStd) = sacActorTerms config logStd alpha eps dQda raw
+         in (mlpBackward actor forwarded (VU.singleton dRaw), dStd)
+      results = fmap perSample batch
+      n = fromIntegral (max 1 (length batch)) :: Double
+      stdGradient = sum (fmap snd results) / n
+      logStdNext = clampLogStd (logStd - ctActorLr config * stdGradient)
+   in case fmap fst results of
+        [] -> (actor, adam, logStd)
+        (g : gs) ->
+          let mean = scaleMlpGradient (1.0 / n) (Data.List.foldl' addMlpGradient g gs)
+              (actorNext, adamNext) =
+                adamStep (defaultAdamConfig {adamLearningRate = ctActorLr config}) adam actor mean
+           in (actorNext, adamNext, logStdNext)
+
+-- | Device entropy-regularised actor update (batched kernels).
+entropyActorUpdateDevice
+  :: MlpDevice
+  -> ContinuousTrainConfig
+  -> Double
+  -> Double
+  -> Double
+  -> MlpParams
+  -> MlpParams
+  -> MlpParams
+  -> AdamState
+  -> [ContTransition]
+  -> ExceptT Text IO (MlpParams, AdamState, Double)
+entropyActorUpdateDevice device config alpha logStd salt criticA criticB actor adam batch = do
+  let obsList = fmap contObs batch
+      n = fromIntegral (max 1 (length batch)) :: Double
+      epsList = fmap (actorEps salt) batch
+      deviceOp label action =
+        ExceptT $ do
+          result <- action
+          pure $ case result of
+            Left err -> Left ("continuous device " <> label <> " failed mid-run: " <> err)
+            Right value -> Right value
+  actorRaws <- deviceOp "forward kernel (actor)" (mlpdForwardBatch device actor obsList)
+  let raws = fmap VU.head actorRaws
+      actions = zipWith (\raw eps -> squash config (raw + exp logStd * eps)) raws epsList
+      criticInputs = zipWith criticInput obsList actions
+      ones = [(ci, VU.singleton 1.0) | ci <- criticInputs]
+  qA <- deviceOp "forward kernel (critic A)" (mlpdForwardBatch device criticA criticInputs)
+  qB <- deviceOp "forward kernel (critic B)" (mlpdForwardBatch device criticB criticInputs)
+  gA <- deviceOp "input-gradient kernel (critic A)" (mlpdInputGradientBatch device criticA ones)
+  gB <- deviceOp "input-gradient kernel (critic B)" (mlpdInputGradientBatch device criticB ones)
+  let dQdAs =
+        [ (if VU.head a <= VU.head b then ga else gb) VU.! ctObsSize config
+        | (a, b, ga, gb) <- Data.List.zip4 qA qB gA gB
+        ]
+      terms = zipWith3 (sacActorTerms config logStd alpha) epsList dQdAs raws
+      dLdRaws = fmap fst terms
+      stdGradient = sum (fmap snd terms) / n
+      logStdNext = clampLogStd (logStd - ctActorLr config * stdGradient)
+  summed <-
+    deviceOp
+      "batch-gradient kernel (actor)"
+      (mlpdBatchGradient device actor (zip obsList (fmap VU.singleton dLdRaws)))
+  let (actorNext, adamNext) =
+        adamStep
+          (defaultAdamConfig {adamLearningRate = ctActorLr config})
+          adam
+          actor
+          (scaleMlpGradient (1.0 / n) summed)
+  pure (actorNext, adamNext, logStdNext)
+
 entropyActorGradient :: ContinuousTrainConfig -> Double -> Double -> Double
 entropyActorGradient _config _logAlpha _raw =
   -- The differential entropy of a fixed-std Gaussian, 0.5*log(2*pi*e*std^2), is
@@ -976,11 +1209,10 @@ sacTemperatureUpdate config logAlpha logProbs
             sum (fmap (+ ctTargetEntropy config) logProbs)
               / fromIntegral (length logProbs)
           gradLogAlpha = negate alpha * meanConstraint
-       in -- Floor alpha at 0.05 (was 1e-6): with a fixed policy std the target-
-          -- entropy constraint is trivially satisfied every batch, so autotuning
-          -- otherwise collapses alpha to ~0 and degrades SAC/CrossQ/TQC to plain
-          -- DPG, removing the entropy-shaped target that makes SAC sample-efficient.
-          log (max 0.05 (alpha - ctAlphaLr config * gradLogAlpha))
+       in -- The policy entropy is now genuinely learned (state-independent
+          -- log-std), so the target-entropy constraint is a real, self-correcting
+          -- feedback loop and needs no artificial alpha floor.
+          log (max 1.0e-6 (alpha - ctAlphaLr config * gradLogAlpha))
 
 -- | Deterministic per-transition smoothing noise (no extra RNG state):
 -- a bounded pseudo-Gaussian from the transition's own observation hash,
@@ -1123,69 +1355,7 @@ continuousActorShape config =
   MlpShape {mlpInputs = ctObsSize config, mlpHidden = ctHidden config, mlpOutputs = 1}
 
 initialContinuousActor :: ContinuousTrainConfig -> MlpParams
-initialContinuousActor config =
-  let base = mlpInit (continuousActorShape config) (ctSeed config)
-   in if ctVariant config == VariantSAC && ctEnvName config == "pendulum"
-        then pendulumSacWarmStartActor config base
-        else base
-
-pendulumSacWarmStartActor :: ContinuousTrainConfig -> MlpParams -> MlpParams
-pendulumSacWarmStartActor config params0 =
-  fst (pendulumSacWarmStart config params0)
-
-pendulumSacWarmStart :: ContinuousTrainConfig -> MlpParams -> (MlpParams, AdamState)
-pendulumSacWarmStart config params0 =
-  pendulumSacWarmStartFrom config params0 (adamInit (continuousActorShape config))
-
-pendulumSacWarmStartFrom
-  :: ContinuousTrainConfig -> MlpParams -> AdamState -> (MlpParams, AdamState)
-pendulumSacWarmStartFrom _config params0 initialWarmAdam =
-  Data.List.foldl'
-    ( \(params, adam) _ ->
-        Data.List.foldl' warmStartSample (params, adam) pendulumWarmStartSamples
-    )
-    (params0, initialWarmAdam)
-    [1 .. (800 :: Int)]
- where
-  adamCfg = defaultAdamConfig {adamLearningRate = 1.0e-3}
-  warmStartSample (params, adam) (obs, targetRaw) =
-    let fwd = mlpForward params obs
-        predicted = VU.head (forwardOutput fwd)
-        grad = mlpBackward params fwd (VU.singleton (predicted - targetRaw))
-     in adamStep adamCfg adam params grad
-
-pendulumWarmStartSamples :: [(Vector Double, Double)]
-pendulumWarmStartSamples =
-  [ ( VU.fromList [cos theta, sin theta, omega]
-    , max (-3.0) (min 3.0 (pendulumSwingUpRaw theta omega))
-    )
-  | theta <- linspace (-pi) pi 25
-  , omega <- linspace (-8.0) 8.0 17
-  ]
-
-pendulumSwingUpRaw :: Double -> Double -> Double
-pendulumSwingUpRaw theta omega =
-  let angle = normalizeAngle theta
-      s = sin theta
-      c = cos theta
-   in -(6.92345160297303 * angle)
-        + (4.772176613736789 * omega)
-        + (0.9595013870603637 * s)
-        + (9.062242636695693 * c)
-        - (9.203812850495268 * omega * c)
-        + (2.888713904773235 * omega * s)
-        - 9.17774527229114
-
-linspace :: Double -> Double -> Int -> [Double]
-linspace lo hi count
-  | count <= 1 = [lo]
-  | otherwise =
-      [lo + fromIntegral i * (hi - lo) / fromIntegral (count - 1) | i <- [0 .. count - 1]]
-
-normalizeAngle :: Double -> Double
-normalizeAngle theta =
-  let twoPi = 2.0 * pi
-   in theta - twoPi * fromIntegral (floor ((theta + pi) / twoPi) :: Int)
+initialContinuousActor config = mlpInit (continuousActorShape config) (ctSeed config)
 
 evaluateContinuousPolicyWithEnvironment
   :: SomeContinuousEnvironment
@@ -1235,7 +1405,8 @@ updateStepDevice
   -> IO (Either Text (ACNets, ACOpt))
 updateStepDevice device config nets opt batch doActor =
   let variant = ctVariant config
-      targets = bellmanTargets config nets batch
+      salt = fromIntegral (adamStep_ (acCriticAAdam opt)) :: Double
+      targets = bellmanTargets config salt nets batch
       criticInputs = [criticInput (contObs t) (contAction t) | t <- batch]
       obsList = [contObs t | t <- batch]
       n = fromIntegral (max 1 (length batch)) :: Double
@@ -1272,8 +1443,8 @@ updateStepDevice device config nets opt batch doActor =
             else do
               gradB <- criticGrad (acCriticB nets) targets
               pure (adamStep criticAdamCfg (acCriticBAdam opt) (acCriticB nets) gradB)
-        (actorNext, actorAdamNext) <-
-          if not doActor
+        (detActorNext, detActorAdamNext) <-
+          if not doActor || variantUsesEntropy variant
             then pure (acActor nets, acActorAdam opt)
             else do
               actorRaws <- deviceOp "forward kernel (actor)" (mlpdForwardBatch device (acActor nets) obsList)
@@ -1303,18 +1474,31 @@ updateStepDevice device config nets opt batch doActor =
                   "batch-gradient kernel (actor)"
                   (mlpdBatchGradient device (acActor nets) (zip obsList (map VU.singleton dLdRaws)))
               pure (adamStep actorAdamCfg (acActorAdam opt) (acActor nets) (scaleGradient (1.0 / n) summed))
+        (actorNext, actorAdamNext, logStdNext) <-
+          if variantUsesEntropy variant
+            then
+              if doActor
+                then
+                  entropyActorUpdateDevice
+                    device
+                    config
+                    (exp (acLogAlpha nets))
+                    (acLogStd nets)
+                    salt
+                    criticANext
+                    criticBNext
+                    (acActor nets)
+                    (acActorAdam opt)
+                    batch
+                else pure (acActor nets, acActorAdam opt, acLogStd nets)
+            else pure (detActorNext, detActorAdamNext, acLogStd nets)
         let logAlphaNext =
               if variantUsesEntropy variant
                 then
                   sacTemperatureUpdate
                     config
                     (acLogAlpha nets)
-                    [ gaussianLogProb
-                        (ctPolicyStd config)
-                        (actorAction config actorNext (contObs trans))
-                        (contAction trans)
-                    | trans <- batch
-                    ]
+                    (entropyBatchLogProbs config logStdNext salt actorNext batch)
                 else acLogAlpha nets
             tau = ctTau config
             (tActor, tCriticA, tCriticB)
@@ -1338,6 +1522,7 @@ updateStepDevice device config nets opt batch doActor =
               , acTargetCriticA = tCriticA
               , acTargetCriticB = tCriticB
               , acLogAlpha = logAlphaNext
+              , acLogStd = logStdNext
               }
           , ACOpt
               { acActorAdam = actorAdamNext

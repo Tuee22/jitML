@@ -54,8 +54,26 @@ runCheckCode = do
     else do
       lintFindings <- runLintUnchecked LintAll LintCheck
       generatedPathControlFindings <- checkGeneratedPathGuardControls
+      pathCaptureControlFindings <-
+        runCommandFinding
+          "test/unit/path_capture_test.py"
+          "generated-output.capture.controls"
+          "generated-output capture controls failed"
+          (subprocess "python3" ["-I", "test/unit/path_capture_test.py"])
+      clauseInventoryFindings <-
+        runCommandFinding
+          "bootstrap/test-plan-clause-inventory.py"
+          "plan-clause-inventory.controls"
+          "plan clause inventory controls failed"
+          (subprocess "python3" ["bootstrap/test-plan-clause-inventory.py"])
       buildFindings <- checkWarningCleanBuild
-      pure (lintFindings <> generatedPathControlFindings <> buildFindings)
+      pure
+        ( lintFindings
+            <> generatedPathControlFindings
+            <> pathCaptureControlFindings
+            <> clauseInventoryFindings
+            <> buildFindings
+        )
 
 -- | These controls exercise the standalone guard in the container-only quality
 -- lane; they do not add a Python prerequisite to native substrate tests.
@@ -590,7 +608,7 @@ isHaskellSource path =
 
 checkForbiddenPrimitive :: FilePath -> IO [LintFinding]
 checkForbiddenPrimitive path
-  | path `elem` ["src/JitML/Sub/Stream.hs", "src/JitML/Sub/Piped.hs"] =
+  | path `elem` ["src/JitML/Sub/Stream.hs", "src/JitML/Sub/Piped.hs", "src/JitML/Sub/OwnedFamily.hs"] =
       checkForbiddenTerminalPrimitive path
   | path == "src/JitML/CLI/Output.hs" = checkForbiddenSubprocessPrimitive path
   | otherwise = do
@@ -606,7 +624,7 @@ checkForbiddenSubprocessPrimitive path = do
         path
         key
         "forbidden subprocess primitive outside typed interpreter"
-        "move subprocess execution through `src/JitML/Sub/Stream.hs` or the scoped `src/JitML/Sub/Piped.hs` interpreter"
+        "move subprocess execution through `src/JitML/Sub/Stream.hs`, the scoped `src/JitML/Sub/Piped.hs` interpreter or the owned-family boundary `src/JitML/Sub/OwnedFamily.hs`"
     | (key, needle) <- forbiddenSubprocessNeedles
     , needle `Text.isInfixOf` content
     ]

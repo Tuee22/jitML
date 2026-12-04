@@ -1,6 +1,7 @@
 # Daemon Architecture
 
 **Status**: Authoritative source
+**Canonical contracts**: daemon-architecture
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 60](../../DEVELOPMENT_PLAN/phase-60-typed-dhall-runconfig-and-bootconfig-mounted-worker-dispatch.md), [Phase 67](../../DEVELOPMENT_PLAN/phase-67-one-binary-engine-coordinator-webapp-role-model.md), [Phase 69](../../DEVELOPMENT_PLAN/phase-69-one-numerical-worker-per-kubernetes-node.md), [Phase 71](../../DEVELOPMENT_PLAN/phase-71-receipt-bound-delivery-and-total-settlement.md), ../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md, ../../DEVELOPMENT_PLAN/phase-272-apple-integration-e2e-and-attestation.md, cluster_topology.md, haskell_code_guide.md, jit_codegen_architecture.md, purescript_frontend.md, training_workloads.md, durable_state_dsl.md, run_contract.md
 **Generated sections**: daemon.surface
@@ -262,6 +263,18 @@ status-publication failure can Nack and redeliver the same Stop without losing
 the receipt; a distinct Stop still observes the terminal tombstone and fails
 closed. Unknown, already-stopping, already-terminal, duplicate-Start, and
 completion-race cases fail closed.
+
+The portable owned-process dispatch API is a separate engineering boundary in
+`JitML.Plan.NativeDispatch`, owned by
+[Phase 298](../../DEVELOPMENT_PLAN/phase-298-portable-workload-placement.md).
+Its registry binds admitted request scope and source to one exact process
+identity and issued generation. Resource guarding and cancellation both resolve
+the supplied owned family against that binding and verify its current kernel
+ownership before acting. A quota breach or missing/malformed resource reader
+retires the selected family through `OwnedFamily`; an unowned or stale handle
+cannot signal another family. This API's Linux controls do not qualify the
+Pulsar delivery and Apple host runtime described above.
+
 `jitml
 service --consume-once <n>` runs bounded persistent consumption through the
 Engine's BootConfig-derived minimal client and renders dispatch / dedup /

@@ -1,6 +1,7 @@
 # Typed Run Contract
 
 **Status**: Authoritative source
+**Canonical contracts**: typed-run-contract
 **Supersedes**: N/A
 **Referenced by**: ../../README.md, ../documentation_standards.md, README.md, haskell_code_guide.md, daemon_architecture.md, training_workloads.md, training_metrics_and_splits.md, product_completion_contract.md, checkpoint_format.md, numerical_core.md, unit_testing_policy.md, purescript_frontend.md, pulsar_ml_workflow.md, cluster_topology.md, determinism_contract.md, ../../DEVELOPMENT_PLAN/README.md, ../../DEVELOPMENT_PLAN/00-overview.md, ../../DEVELOPMENT_PLAN/system-components.md, ../../DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 104](../../DEVELOPMENT_PLAN/phase-104-validated-runplan-and-pure-contract-algebra.md), [Phase 229](../../DEVELOPMENT_PLAN/phase-229-phase-specific-product-evidence-payloads.md), [Phase 251](../../DEVELOPMENT_PLAN/phase-251-trainingplan-evaluationplan-compiler-and-trainer-migration.md), [Phase 278](../../DEVELOPMENT_PLAN/phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [Phase 285](../../DEVELOPMENT_PLAN/phase-285-contract-driven-per-model-evidence.md), [Phase 288](../../DEVELOPMENT_PLAN/phase-288-journal-derived-status-registry.md), [Phase 289](../../DEVELOPMENT_PLAN/phase-289-evidence-typed-report-measurements.md), ../../DEVELOPMENT_PLAN/phase-261-contract-driven-live-execution-integration-journal.md, ../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md
 **Generated sections**: none
@@ -11,12 +12,24 @@
 
 ## Current Status
 
+The controlled diagnostic supervisor binds one immutable, uniquely keyed and
+length-framed attempt manifest to its fixed row deadline. Owner/reader kernel
+loss, actual family retirement and terminal capture are retained separately;
+observer loss cannot renew the deadline. See the
+[Phase 299 runtime boundary](validation_execution.md#diagnostic-supervision-boundary)
+for its scope and retained receipt.
+
 **Refactor boundary.** The campaign/resource contracts below are targets. Current
 implementation does not acquire their safety or qualification authority from
 this documentation change. The [ordered execution plan](../../DEVELOPMENT_PLAN/README.md#validation-foundation-refactor)
 resolves current owners and transfers from superseded phase IDs. Historical
 phase references below retain their original scope; they are not an alternate
 execution order or future prerequisites of an earlier phase.
+
+The [290.1 catalogue](../../DEVELOPMENT_PLAN/phase-290-ordered-plan-and-validation-foundation.md#sprint-2901-catalogue-and-ownership-schema)
+separates current sprint identities from historical attestations and leaves
+unregistered sprint evidence obligations open. Its production-status integration
+passed its scoped Linux validation.
 
 
 **Implemented today.** Provenance is bound to one self-describing checkpoint
@@ -764,6 +777,12 @@ together, and a deletion-only failure cannot be discarded as best effort.
 Asynchronous cancellation is rethrown with its original identity after cleanup;
 any simultaneous fixture-cleanup issues are emitted through the cleanup
 diagnostic observer rather than replacing or wrapping cancellation.
+
+For a Linux child process family, ownership proof is the exact launch PID plus
+the private launch token actually read from that live process. A bare PID or
+numerical PlanId does not confer ownership. The bounded empty-environment
+observation used across `exec`, and its refusal behavior, are defined in
+[execution resources](execution_resources.md#enforcement-and-retirement).
 
 ## Evidence Journals and Reporting
 

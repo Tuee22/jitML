@@ -609,8 +609,8 @@ nativePreparedNeuralAttemptTests = withResource resources (const (pure ())) $ \g
             (Low.neuralReturnedPlan (High.nativeReturnedLowData (fixtureRaw value)))
             @?= Budget.renderCompiledRlPlanTransport (High.nativeNeuralChildCompiledPlan selected)
           pure target
-        units @?= [1228800, 50000, 50000, 4000, 2004]
-        sum (map toInteger units) @?= 1334804
+        units @?= [1228800, 50000, 50000, 50000, 2004]
+        sum (map toInteger units) @?= 1380804
     , testCase "motionless raw policies and nonimproving scores remain data after the full schedules" $ do
         values <- fixtures get
         forM_ values $ \value -> do
@@ -666,7 +666,7 @@ nativePreparedNeuralAttemptTests = withResource resources (const (pure ())) $ \g
         case view (fixtureEffective value) of
           Just (stage, warm, Just target, scheduled) -> do
             stage @?= Continuous.ContinuousEffective
-            warm @?= 340000
+            warm @?= 0
             scheduled @?= 0
             target @?= bits (Low.neuralSnapshotInitialParams (fixtureEffective value))
           _ -> assertFailure "actual effective SAC targets or warm state absent"

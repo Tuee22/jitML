@@ -154,6 +154,21 @@ DEVELOPMENT_PLAN/attestations/**
 !DEVELOPMENT_PLAN/attestations/validation/jitml-daemon-lifecycle.linux-cpu.json
 !DEVELOPMENT_PLAN/attestations/validation/jitml-negative-controls.linux-cpu.json
 !DEVELOPMENT_PLAN/attestations/validation/jitml-unit.linux-cpu.json
+!DEVELOPMENT_PLAN/attestations/validation/jitml-hyperparameter.linux-cpu.json
+!DEVELOPMENT_PLAN/attestations/validation/observed-linux-cpu-inventory.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-3-inventory.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-3-selection.json
+!DEVELOPMENT_PLAN/attestations/validation-config/jitml-hyperparameter.linux-cpu.json.config.json
+!DEVELOPMENT_PLAN/attestations/validation-device/jitml-hyperparameter.linux-cpu.device.json
+!DEVELOPMENT_PLAN/attestations/validation-bootstrap/jitml-unit.linux-cpu.bootstrap.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-1-backend.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-1-bootstrap.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-1-loader.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-1-missing-index.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-1-writer.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-2-backend.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-2-evidence.json
+!DEVELOPMENT_PLAN/attestations/validation/scoped-290-2-numeric.json
 
 # Do not send local compiler output, caches, or diagnostics to the builder.
 **/.build/

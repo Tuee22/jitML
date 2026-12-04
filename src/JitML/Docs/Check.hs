@@ -6,10 +6,22 @@ module JitML.Docs.Check
   , catalogueProblemDrifts
   , checkDocs
   , checkDocsWith
+  , checkCurrentPlanBootstrap
+  , checkCurrentNumericalPlan
   , checkDocumentClosureClaimsText
   , checkDocumentMetadataText
   , checkCanonicalOwners
   , checkCanonicalDeclarations
+  , checkAuthoritativeTopicCoverage
+  , checkOwnerTransferAcceptance
+  , checkMetadataAcceptance
+  , checkLinkAcceptance
+  , checkPortabilityBoundary
+  , checkRootCliDoctrine
+  , rootReferenceInventory
+  , checkRootReferenceInventory
+  , checkRootSectionInventory
+  , loadRootReferenceInventoryIn
   , checkPinnedGeneratedSource
   , checkExecutionTargetBoundary
   , checkRegisteredTargetBoundary
@@ -33,7 +45,8 @@ where
 
 import CMarkGFM (Node (..), NodeType (..), PosInfo (..), commonmarkToNode, extTable)
 import Control.Exception (IOException, try)
-import Control.Monad (filterM)
+import Control.Monad (filterM, foldM, guard)
+import Data.Bool (bool)
 import Data.ByteString qualified as ByteString
 import Data.Char
   ( digitToInt
@@ -53,7 +66,15 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as Text.Encoding
 import Data.Text.IO qualified as Text.IO
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
-import System.FilePath (isAbsolute, takeBaseName, takeDirectory, takeExtension, takeFileName, (</>))
+import System.FilePath
+  ( isAbsolute
+  , splitDirectories
+  , takeBaseName
+  , takeDirectory
+  , takeExtension
+  , takeFileName
+  , (</>)
+  )
 import Text.HTML.TagSoup (Tag (..), parseTags)
 
 import JitML.Docs.GithubSlugData qualified as GithubSlugData
@@ -72,8 +93,14 @@ import JitML.Lint.Docs
 import JitML.Product.PhaseStatus qualified as PhaseStatus
 import JitML.Product.PlanDoc
   ( PlanIssue (..)
+  , bootstrapCurrentPlan
+  , bootstrapOwnStatusProblems
   , closureStatusLengthIssue
   , closureStatusLineCap
+  , currentDeclarationProblems
+  , currentNumericalProblems
+  , currentPlanDocumentIssues
+  , phaseDocumentNumber
   , planDocumentIssues
   , unregisteredPhaseDocuments
   )
@@ -90,6 +117,7 @@ import JitML.Product.StatusEvidence
 import JitML.Product.StatusLoader
   ( listCommittedValidationFilesIn
   , loadProductStatusReport
+  , loadProductStatusReportIn
   , underRoot
   , unexpectedValidationFiles
   )
@@ -116,6 +144,8 @@ data DocsCheckEnvironment = DocsCheckEnvironment
   -- ^ the cap on the plan README's Closure Status section, if it is enforced
   , docsCatalogueProblems :: [Text]
   -- ^ the status catalogue's own structural problems, each reported as a drift
+  , docsStatusCatalogue :: [PhaseEntry]
+  -- ^ phase documents owned by this projection
   , docsStatusReport :: IO StatusReport
   -- ^ the projection every status and closure check consumes
   }
@@ -129,12 +159,69 @@ productionDocsEnvironment =
   DocsCheckEnvironment
     { docsRoot = "."
     , docsClosureStatusLineCap = closureStatusLineCap
-    , docsCatalogueProblems = PhaseStatus.validateProductStatusCatalogue
+    , docsCatalogueProblems = PhaseStatus.validateCurrentStatusCatalogue
+    , docsStatusCatalogue = PhaseStatus.currentStatusCatalogue
     , docsStatusReport = loadProductStatusReport
     }
 
 checkDocs :: IO [DocsDrift]
 checkDocs = checkDocsWith productionDocsEnvironment
+
+-- | The 290.1 structural bootstrap reads only the selected phase documents;
+-- it does not read future journals or treat structural agreement as closure.
+checkCurrentPlanBootstrap :: FilePath -> [FilePath] -> IO [Text]
+checkCurrentPlanBootstrap root selected = do
+  let indexPath = planDirectory </> "ordered-execution-plan.md"
+  indexExists <- doesFileExist (underRoot root indexPath)
+  if not indexExists
+    then pure ["missing current plan index"]
+    else do
+      index <- Text.IO.readFile (underRoot root indexPath)
+      documents <- traverse readSelected selected
+      projections <- reportProjections <$> loadProductStatusReportIn root
+      pure
+        ( bootstrapCurrentPlan PhaseStatus.currentPhaseOwners index documents
+            <> concat
+              [ bootstrapOwnStatusProblems projections body
+              | (path, Just body) <- documents
+              , path == "phase-290-ordered-plan-and-validation-foundation.md"
+              ]
+        )
+ where
+  readSelected path =
+    if path `notElem` [ownerPath | (_, ownerPath, _) <- PhaseStatus.currentPhaseOwners]
+      then pure (path, Nothing)
+      else do
+        let fullPath = underRoot root (planDirectory </> path)
+        exists <- doesFileExist fullPath
+        content <- bool (pure Nothing) (Just <$> Text.IO.readFile fullPath) exists
+        pure (path, content)
+
+-- | The later numeric/hardware verifier is a separate check from 290.1's
+-- selected-document bootstrap. It reads the plan index and current catalogue,
+-- not future implementations or lane evidence.
+checkCurrentNumericalPlan :: FilePath -> IO [Text]
+checkCurrentNumericalPlan root = do
+  let path = underRoot root (planDirectory </> "ordered-execution-plan.md")
+  exists <- doesFileExist path
+  if exists
+    then do
+      index <- Text.IO.readFile path
+      documents <- traverse readDeclaration PhaseStatus.currentPhaseOwners
+      pure $
+        currentNumericalProblems PhaseStatus.currentPhaseOwners PhaseStatus.currentStatusCatalogue index
+          <> currentDeclarationProblems
+            PhaseStatus.currentPhaseOwners
+            PhaseStatus.currentStatusCatalogue
+            index
+            documents
+    else pure [] -- The independent bootstrap reports the missing index.
+ where
+  readDeclaration (_, name, _) = do
+    let path = underRoot root (planDirectory </> name)
+    exists <- doesFileExist path
+    content <- bool (pure Nothing) (Just <$> Text.IO.readFile path) exists
+    pure (name, content)
 
 -- | The composed check. The status projection is read once; the closure-claim
 -- scan and the phase-document comparison consume the same report.
@@ -151,13 +238,26 @@ checkDocsWith environment = do
   governedContents <-
     traverse (\path -> (,) path <$> Text.IO.readFile (underRoot root path)) governedPaths
   let declarationDrifts = checkCanonicalDeclarations canonicalOwners governedContents
+      authorityCoverageDrifts = checkAuthoritativeTopicCoverage canonicalOwners governedContents
       targetBoundaryDrifts = concatMap checkRegisteredTargetBoundary governedContents
+      rootDoctrineDrifts = maybe [] checkRootCliDoctrine (lookup "README.md" governedContents)
+      rootInventoryDrifts =
+        checkRootReferenceInventory
+          governedContents
+          (lookup "DEVELOPMENT_PLAN/phase-291-governed-authority.md" governedContents)
+      rootSectionDrifts =
+        checkRootSectionInventory
+          (lookup "README.md" governedContents)
+          (lookup "DEVELOPMENT_PLAN/phase-291-governed-authority.md" governedContents)
   report <- docsStatusReport environment
   closureClaimDrifts <-
     concat <$> traverse (checkDocumentClosureClaims root (reportVerdict report)) governedPaths
   let catalogueDrifts = catalogueProblemDrifts (docsCatalogueProblems environment)
-  projectionDrifts <- checkStatusProjection root report
+  projectionDrifts <- checkStatusProjection root (docsStatusCatalogue environment) report
   coverageDrifts <- checkPhaseDocumentCoverage root
+  bootstrapProblems <-
+    checkCurrentPlanBootstrap root ["phase-290-ordered-plan-and-validation-foundation.md"]
+  numericProblems <- checkCurrentNumericalPlan root
   validationFileDrifts <- checkValidationDirectory root
   thinStatusDrifts <- checkClosureStatusThin root (docsClosureStatusLineCap environment)
   phaseLinkDrifts <- concat <$> traverse (checkDocumentPhaseLinks root) governedPaths
@@ -173,11 +273,29 @@ checkDocsWith environment = do
         <> metadataDrifts
         <> ownerDrifts
         <> declarationDrifts
+        <> authorityCoverageDrifts
+        <> rootDoctrineDrifts
+        <> rootInventoryDrifts
+        <> rootSectionDrifts
         <> targetBoundaryDrifts
         <> closureClaimDrifts
         <> catalogueDrifts
         <> projectionDrifts
         <> coverageDrifts
+        <> [ DocsDrift
+               { driftPath = planDirectory </> "ordered-execution-plan.md"
+               , driftKey = "current-plan.bootstrap"
+               , driftReason = problem
+               }
+           | problem <- bootstrapProblems
+           ]
+        <> [ DocsDrift
+               { driftPath = planDirectory </> "ordered-execution-plan.md"
+               , driftKey = "current-plan.numeric-hardware"
+               , driftReason = problem
+               }
+           | problem <- numericProblems
+           ]
         <> validationFileDrifts
         <> thinStatusDrifts
         <> phaseLinkDrifts
@@ -189,6 +307,103 @@ checkDocsWith environment = do
     )
  where
   root = docsRoot environment
+
+-- | The 291.1 transfer-acceptance projection of the documentation check: owner
+-- registry, declarations, authoritative-topic coverage, the binding root CLI
+-- doctrine, the reviewed root section and reference inventories, and
+-- resolution of every governed link and anchor. It reads only governed
+-- documents below the root and never retires or rewrites an anchor.
+checkOwnerTransferAcceptance :: FilePath -> IO [DocsDrift]
+checkOwnerTransferAcceptance root = do
+  governedPaths <- governedMarkdownPaths root
+  ownerDrifts <- checkCanonicalOwners root requiredCanonicalContracts canonicalOwners
+  governedContents <-
+    traverse (\path -> (,) path <$> Text.IO.readFile (underRoot root path)) governedPaths
+  localLinkDrifts <- concat <$> traverse (checkDocumentLocalLinks root) governedPaths
+  anchorDrifts <- checkLocalLinkAnchorsBatch root governedContents
+  let plan = lookup "DEVELOPMENT_PLAN/phase-291-governed-authority.md" governedContents
+  pure
+    ( ownerDrifts
+        <> checkCanonicalDeclarations canonicalOwners governedContents
+        <> checkAuthoritativeTopicCoverage canonicalOwners governedContents
+        <> maybe [] checkRootCliDoctrine (lookup "README.md" governedContents)
+        <> checkRootReferenceInventory governedContents plan
+        <> checkRootSectionInventory (lookup "README.md" governedContents) plan
+        <> localLinkDrifts
+        <> anchorDrifts
+    )
+
+-- | The 291.2 acceptance projection: required headers and generated-section
+-- markers of every governed document, plus the labeled execution-target
+-- boundary of every registered document. Nothing is rewritten.
+checkMetadataAcceptance :: FilePath -> IO [DocsDrift]
+checkMetadataAcceptance root = do
+  governedPaths <- governedMarkdownPaths root
+  metadataDrifts <- concat <$> traverse (checkDocumentMetadata root) governedPaths
+  governedContents <-
+    traverse (\path -> (,) path <$> Text.IO.readFile (underRoot root path)) governedPaths
+  pure (metadataDrifts <> concatMap checkRegisteredTargetBoundary governedContents)
+
+-- | The 291.3 acceptance projection: registered generated regions, pinned
+-- generated sources, and resolution of every governed link target and anchor.
+checkLinkAcceptance :: FilePath -> IO [DocsDrift]
+checkLinkAcceptance root = do
+  governedPaths <- governedMarkdownPaths root
+  sectionDrifts <- concat <$> traverse (checkGeneratedSection root) generatedSectionRules
+  sourceDrifts <-
+    concat <$> traverse (uncurry (checkPinnedGeneratedSource root)) pinnedGeneratedSources
+  governedContents <-
+    traverse (\path -> (,) path <$> Text.IO.readFile (underRoot root path)) governedPaths
+  localLinkDrifts <- concat <$> traverse (checkDocumentLocalLinks root) governedPaths
+  anchorDrifts <- checkLocalLinkAnchorsBatch root governedContents
+  pure (sectionDrifts <> sourceDrifts <> localLinkDrifts <> anchorDrifts)
+
+-- | The 292.3 acceptance projection: the retired Windows host-filesystem proof
+-- stays retired. AGENTS and CLAUDE carry the same VirtualBox Linux CPU section
+-- and no WSL2 venue, and no governed phase document declares Windows validation
+-- hardware.
+checkPortabilityBoundary :: FilePath -> IO [DocsDrift]
+checkPortabilityBoundary root = do
+  governedPaths <- governedMarkdownPaths root
+  governedContents <-
+    traverse (\path -> (,) path <$> Text.IO.readFile (underRoot root path)) governedPaths
+  let operatorDocs = [(path, content) | (path, content) <- governedContents, path `elem` ["AGENTS.md", "CLAUDE.md"]]
+      sections = [(path, venueSection content) | (path, content) <- operatorDocs]
+      venueDrifts =
+        concat
+          [ [ portabilityDrift path "VirtualBox Linux CPU validation section is missing"
+            | Nothing <- [section]
+            ]
+              <> [ portabilityDrift path "operator document still declares a WSL2 venue"
+                 | "WSL2" `Text.isInfixOf` content
+                 ]
+          | ((path, section), (_, content)) <- zip sections operatorDocs
+          ]
+      mismatchDrifts =
+        [ portabilityDrift "CLAUDE.md" "AGENTS and CLAUDE VirtualBox sections differ"
+        | [Just first, Just second] <- [fmap snd sections]
+        , first /= second
+        ]
+      hardwareDrifts =
+        [ portabilityDrift path "a phase declares Windows validation hardware"
+        | (path, content) <- governedContents
+        , "DEVELOPMENT_PLAN/phase-" `isPrefixOf` path
+        , any
+            (\line -> "**Validation hardware**:" `Text.isPrefixOf` line && "Windows" `Text.isInfixOf` line)
+            (Text.lines content)
+        ]
+  pure (venueDrifts <> mismatchDrifts <> hardwareDrifts)
+ where
+  venueSection content = case Text.breakOn "## VirtualBox Linux CPU validation" content of
+    (_, rest)
+      | Text.null rest -> Nothing
+      | otherwise -> Just (fst (Text.breakOn "\n## " (Text.drop 1 rest)))
+  portabilityDrift path reason =
+    DocsDrift
+      { driftPath = path
+      , driftKey = "portability.boundary"
+      , driftReason = reason
+      }
 
 renderDocsDrift :: DocsDrift -> Text
 renderDocsDrift drift =
@@ -386,6 +601,161 @@ phaseLinkTargets contents =
 
 markdownLinkDestinations :: Text -> [Text]
 markdownLinkDestinations = markdownNodeDestinations . commonmarkToNode [] [extTable]
+
+-- | Keep the current root authority and its command-topology entry visible in
+-- real prose and a real heading. Examples, fenced code and inline code do not
+-- establish either requirement; authority transfer requires an explicit change.
+checkRootCliDoctrine :: Text -> [DocsDrift]
+checkRootCliDoctrine contents =
+  [ ownerDrift "README.md" "cli-project-doctrine" "binding root doctrine statement is missing"
+  | not (any (Text.isInfixOf doctrine) (quotedParagraphs document))
+  ]
+    <> [ ownerDrift "README.md" "cli-project-doctrine" "root CLI topology heading is missing or duplicated"
+       | length (filter (== "CLI command topology, typed") (headingTexts document)) /= 1
+       ]
+ where
+  document = commonmarkToNode [] [extTable] contents
+  doctrine = "This README is the authoritative project and CLI doctrine."
+  quotedParagraphs (Node _ BLOCK_QUOTE children) = concatMap paragraphs children
+  quotedParagraphs (Node _ _ children) = concatMap quotedParagraphs children
+  paragraphs (Node _ PARAGRAPH children) = [Text.concat (fmap proseText children)]
+  paragraphs (Node _ _ children) = concatMap paragraphs children
+  proseText (Node _ nodeType children) = case nodeType of
+    TEXT value -> value
+    SOFTBREAK -> " "
+    LINEBREAK -> " "
+    CODE _ -> ""
+    HTML_INLINE _ -> ""
+    HTML_BLOCK _ -> ""
+    _ -> Text.concat (fmap proseText children)
+
+-- | Enumerate distinct actual Markdown/HTML references to the root README.
+-- Callers supply the governed document set; examples in code blocks and
+-- external URLs are not references. This inventory does not itself validate
+-- the target or its fragment; the existing link checks do that separately.
+rootReferenceInventory :: [(FilePath, Text)] -> [(FilePath, Text)]
+rootReferenceInventory documents =
+  Set.toAscList . Set.fromList $
+    [ (path, destination)
+    | (path, contents) <- documents
+    , destination <- markdownLinkDestinations contents
+    , refersToRoot path destination
+    ]
+ where
+  refersToRoot path destination = case relativeLinkPath destination of
+    Right (Just target) -> resolveComponents (splitDirectories (takeDirectory path </> target)) == Just ["README.md"]
+    Right Nothing -> path == "README.md" && "#" `Text.isPrefixOf` destination
+    Left _ -> False
+  resolveComponents = foldM step []
+  step parts "." = Just parts
+  step [] ".." = Nothing
+  step (_ : parts) ".." = Just parts
+  step parts component = Just (component : parts)
+
+-- | Refuse a stale or structurally invalid inventory of root level-one sections.
+checkRootSectionInventory :: Maybe Text -> Maybe Text -> [DocsDrift]
+checkRootSectionInventory root plan = case (root >>= rootSections, plan >>= reviewedSections) of
+  (Just actual, Just reviewed) ->
+    [ rootSectionDrift "reviewed root sections differ from the README headings"
+    | reviewed /= actual
+    ]
+  _ -> [rootSectionDrift "reviewed root-section inventory is missing or malformed"]
+ where
+  rootSectionDrift = ownerDrift "DEVELOPMENT_PLAN/phase-291-governed-authority.md" "root-section-inventory"
+  rootSections content =
+    let Node _ _ nodes = commonmarkToNode [] [extTable] content
+        names = [Text.concat (fmap headingText children) | Node _ (HEADING 1) children <- nodes]
+        unique = Set.fromList names
+     in if null names || Set.size unique /= length names || any Text.null names
+          then Nothing
+          else Just unique
+  reviewedSections content = do
+    let Node _ _ nodes = commonmarkToNode [] [extTable] content
+        sections =
+          [ takeWhile (not . closesSection) rest
+          | Node _ (HEADING 3) children : rest <- tails nodes
+          , Text.concat (fmap headingText children) == "Root top-level authority inventory"
+          ]
+    section <- case sections of
+      [one] -> Just one
+      _ -> Nothing
+    rows <- case [ body
+                 | Node _ (TABLE _) (header : body) <- section
+                 , headerCells header == ["Boundary", "Root sections inventoried"]
+                 ] of
+      [one] -> Just one
+      _ -> Nothing
+    names <- concat <$> traverse rowNames rows
+    let unique = Set.fromList names
+    if null names || Set.size unique /= length names || any Text.null names
+      then Nothing
+      else Just unique
+  closesSection (Node _ (HEADING level) _) = level <= 3
+  closesSection _ = False
+  headerCells (Node _ TABLE_ROW cells) = fmap cellText cells
+  headerCells _ = []
+  cellText (Node _ _ children) = Text.concat (fmap headingText children)
+  rowNames (Node _ TABLE_ROW [Node _ TABLE_CELL _, sections@(Node _ TABLE_CELL _)]) =
+    Just (fmap Text.strip (Text.splitOn ";" (cellText sections)))
+  rowNames _ = Nothing
+
+-- | Compare the reviewed source/fragment groups with actual governed links.
+-- This does not inspect non-Markdown consumers or approve authority transfers.
+checkRootReferenceInventory :: [(FilePath, Text)] -> Maybe Text -> [DocsDrift]
+checkRootReferenceInventory documents plan = case plan >>= parseInventory of
+  Nothing -> [inventoryDrift "reviewed root-reference inventory is missing or malformed"]
+  Just reviewed ->
+    [ inventoryDrift "reviewed root-reference inventory differs from governed links"
+    | reviewed /= observed
+    ]
+ where
+  observed =
+    Set.fromList
+      [ (fragment destination, Text.pack source)
+      | (source, destination) <- rootReferenceInventory documents
+      ]
+  fragment destination = case Text.breakOn "#" destination of
+    (_, value) | Text.null value -> "(whole file)"
+    (_, value) -> Text.drop 1 value
+  inventoryDrift = ownerDrift "DEVELOPMENT_PLAN/phase-291-governed-authority.md" "root-reference-inventory"
+  parseInventory content = do
+    let Node _ _ nodes = commonmarkToNode [] [extTable] content
+        sections =
+          [ takeWhile (not . closesSection) rest
+          | Node _ (HEADING 3) children : rest <- tails nodes
+          , Text.concat (fmap headingText children) == "Governed root-reference consumers"
+          ]
+    section <- case sections of
+      [one] -> Just one
+      _ -> Nothing
+    rows <- case [children | Node _ (TABLE _) children <- section] of
+      [header : body] | headerCells header == ["Root destination", "Governed sources"] -> Just body
+      _ -> Nothing
+    guard (not (null rows))
+    entries <- concat <$> traverse parseRow rows
+    let unique = Set.fromList entries
+    if Set.size unique == length entries then Just unique else Nothing
+  closesSection (Node _ (HEADING level) _) = level <= 3
+  closesSection _ = False
+  headerCells (Node _ TABLE_ROW cells) = fmap (Text.concat . fmap headingText . nodeChildren) cells
+  headerCells _ = []
+  nodeChildren (Node _ _ children) = children
+  parseRow (Node _ TABLE_ROW [Node _ TABLE_CELL [Node _ (CODE key) []], Node _ TABLE_CELL sources]) = do
+    guard (not (Text.null key))
+    names <- parseSources sources
+    pure [(key, name) | name <- names]
+  parseRow _ = Nothing
+  parseSources [Node _ (CODE value) []] | not (Text.null value) = Just [value]
+  parseSources (Node _ (CODE value) [] : Node _ (TEXT ", ") [] : rest)
+    | not (Text.null value) = (value :) <$> parseSources rest
+  parseSources _ = Nothing
+
+-- | Inventory the same governed documents used by the production docs check.
+loadRootReferenceInventoryIn :: FilePath -> IO [(FilePath, Text)]
+loadRootReferenceInventoryIn root = do
+  paths <- governedMarkdownPaths root
+  documents <- traverse (\path -> (,) path <$> Text.IO.readFile (underRoot root path)) paths
+  pure (rootReferenceInventory documents)
 
 markdownNodeDestinations :: Node -> [Text]
 markdownNodeDestinations = linkDestinations
@@ -790,9 +1160,9 @@ checkDocumentClosureClaimsText verdict path =
 
 -- | Compare every phase document with the status the evidence derives, and
 -- apply the plan-structure rules to each sprint block.
-checkStatusProjection :: FilePath -> StatusReport -> IO [DocsDrift]
-checkStatusProjection root report = do
-  documents <- traverse readPhaseDocument PhaseStatus.productStatusCatalogue
+checkStatusProjection :: FilePath -> [PhaseEntry] -> StatusReport -> IO [DocsDrift]
+checkStatusProjection root catalogue report = do
+  documents <- traverse readPhaseDocument catalogue
   pure (statusProjectionDrifts report documents)
  where
   readPhaseDocument phase = do
@@ -822,12 +1192,19 @@ phaseCoverageDrifts names =
       , driftKey = issueKey issue
       , driftReason = issueMessage issue
       }
-  | (name, issue) <-
-      unregisteredPhaseDocuments
-        PhaseStatus.firstProductPhase
-        PhaseStatus.productPhaseNumbers
-        names
+  | (name, issue) <- historicalProblems <> currentProblems
   ]
+ where
+  historicalProblems =
+    unregisteredPhaseDocuments
+      PhaseStatus.firstHistoricalPhase
+      PhaseStatus.historicalPhaseNumbers
+      [name | name <- names, maybe False (< 290) (phaseDocumentNumber name)]
+  currentProblems =
+    unregisteredPhaseDocuments
+      290
+      []
+      [name | name <- names, name `notElem` [path | (_, path, _) <- PhaseStatus.currentPhaseOwners]]
 
 -- | A file in the committed validation directory that is not a record name is
 -- misplaced evidence: the projection would read it as absent.
@@ -877,7 +1254,12 @@ statusProjectionDrifts report =
   phaseDrifts (phase, Just content) =
     fmap
       (planIssueDrift (entryPhaseDocument phase))
-      (planDocumentIssues (projectionsOf phase) content)
+      ( if (entryPhaseNumber phase, entryPhaseDocument phase) `elem` currentDocuments
+          then currentPlanDocumentIssues (projectionsOf phase) content
+          else planDocumentIssues (projectionsOf phase) content
+      )
+  currentDocuments =
+    [(number, planDirectory </> path) | (number, path, _) <- PhaseStatus.currentPhaseOwners]
   projectionsOf phase =
     [ projection
     | projection <- reportProjections report
@@ -928,6 +1310,20 @@ requiredCanonicalContracts =
   , "product-completion-proof"
   , "training-metrics-and-splits"
   , "validation-execution"
+  , "cli-project-doctrine"
+  , "daemon-architecture"
+  , "project-code-quality"
+  , "typed-run-contract"
+  , "project-training-workloads"
+  , "project-unit-testing-policy"
+  , "purescript-frontend"
+  , "apple-metal-headless-builds"
+  , "numerical-core"
+  , "determinism-contract"
+  , "pulsar-ml-workflow"
+  , "jit-codegen-architecture"
+  , "cluster-topology"
+  , "haskell-code-guide"
   ]
 
 canonicalOwners :: [(Text, FilePath)]
@@ -940,6 +1336,20 @@ canonicalOwners =
   , ("product-completion-proof", "documents/engineering/product_completion_contract.md")
   , ("training-metrics-and-splits", "documents/engineering/training_metrics_and_splits.md")
   , ("validation-execution", "documents/engineering/validation_execution.md")
+  , ("cli-project-doctrine", "README.md")
+  , ("daemon-architecture", "documents/engineering/daemon_architecture.md")
+  , ("project-code-quality", "documents/engineering/code_quality.md")
+  , ("typed-run-contract", "documents/engineering/run_contract.md")
+  , ("project-training-workloads", "documents/engineering/training_workloads.md")
+  , ("project-unit-testing-policy", "documents/engineering/unit_testing_policy.md")
+  , ("purescript-frontend", "documents/engineering/purescript_frontend.md")
+  , ("apple-metal-headless-builds", "documents/engineering/apple_silicon_metal_headless_builds.md")
+  , ("numerical-core", "documents/engineering/numerical_core.md")
+  , ("determinism-contract", "documents/engineering/determinism_contract.md")
+  , ("pulsar-ml-workflow", "documents/engineering/pulsar_ml_workflow.md")
+  , ("jit-codegen-architecture", "documents/engineering/jit_codegen_architecture.md")
+  , ("cluster-topology", "documents/engineering/cluster_topology.md")
+  , ("haskell-code-guide", "documents/engineering/haskell_code_guide.md")
   ]
 
 checkRegisteredTargetBoundary :: (FilePath, Text) -> [DocsDrift]
@@ -1037,8 +1447,12 @@ checkCanonicalOwners root required owners = do
       Left _ -> [ownerDrift path key "registered canonical owner cannot be read"]
       Right document ->
         [ ownerDrift path key "registered canonical owner is not an authoritative source"
-        | headerField document "**Status**:" /= Just "Authoritative source"
+        | headerField document "**Status**:" /= Just (ownerStatus key path)
         ]
+  -- The root README already owns this doctrine under its governed status.
+  -- Other keys and paths still require an authoritative topic document.
+  ownerStatus "cli-project-doctrine" "README.md" = "Governed orientation document"
+  ownerStatus _ _ = "Authoritative source"
 
 ownerDrift :: FilePath -> Text -> Text -> DocsDrift
 ownerDrift path key reason =
@@ -1077,6 +1491,19 @@ checkCanonicalDeclarations owners documents =
     , let fields = fromMaybe [] (lookup path declarations)
     , key `notElem` concatMap (fmap Text.strip . Text.splitOn ",") fields
     ]
+
+-- | Every authoritative topic document must have a registered contract owner.
+-- This does not classify unmarked prose claims or transfer root doctrine.
+checkAuthoritativeTopicCoverage :: [(Text, FilePath)] -> [(FilePath, Text)] -> [DocsDrift]
+checkAuthoritativeTopicCoverage owners documents =
+  [ ownerDrift path "topic-coverage" "authoritative topic has no registered contract"
+  | (path, content) <- documents
+  , case splitDirectories path of
+      "documents" : _ -> True
+      _ -> False
+  , headerField content "**Status**:" == Just "Authoritative source"
+  , path `notElem` fmap snd owners
+  ]
 
 declarationFields :: Text -> [Text]
 declarationFields content =
@@ -1308,7 +1735,7 @@ closureClaimDrift verdict claim =
           <> closureClaimLine claim
     }
  where
-  (first, final) = PhaseStatus.productPhaseRange
+  (first, final) = PhaseStatus.currentPhaseRange
 
 parseGeneratedSectionsMetadata :: Text -> Either Text [Text]
 parseGeneratedSectionsMetadata value

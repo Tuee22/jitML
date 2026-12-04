@@ -20,12 +20,13 @@ maintenance rules that govern this plan suite.
 
 ## Closure Status
 
-**Planning refactor; implementation and qualification remain open.** Current
-execution is phases **290–335**, in numerical order, beginning at **290.1**.
-The [ordered execution plan](ordered-execution-plan.md) is the complete sequence;
-the [transfer register](ordered-plan-transfers.md) preserves all 39 reopened
-sprints and eight unfinished original .1 scopes. No phase is marked Done by this
-edit. Source-catalogue migration and independent earlier gates are Phase 290 work.
+**Implementation and qualification remain open.** The status-truth defect
+reopened [Sprint 43.1](phase-43-live-cluster-lifecycle-and-publication-truth.md#reopened-finding),
+which was corrected and revalidated on Linux CPU. Execute **290–338** in numerical
+order. **Current candidate validation**: Frozen `3d37d504…` passed the full warning-as-error build, both projection/ownership controls and lossless executable inventory capture (7,454 cases across ten stanzas). Phases 290–304.3 passed owned controls, typed status, full unchanged-source quality and final documentation. The typed frontier is 305.1. All earlier `be5d2eac…`, `c27b0e7c…` and other-source receipts retain their actual scopes; no historical result is relabelled as current.
+The [ordered plan](ordered-execution-plan.md) defines the complete sequence and the
+[transfer register](ordered-plan-transfers.md) preserves original ownership.
+Earlier prefixes remain source-bound; current candidate validation resumes at the derived frontier.
 
 ## Validation Foundation Refactor
 
@@ -50,24 +51,26 @@ explicit source/reference-verified transfer completes.
 | 290–300 | Gate/catalogue, doctrine, portability, processes/resources and realness | Owned hermetic controls plus bounded real observations; no future campaign inputs |
 | 301–305 | Prospective criteria, tuning, SL/RL and arena readiness | All known failures and affected shared paths; no threshold fitting or hidden retries |
 | 306–317 | Campaign, report/browser/issuer, adversarial and all final consumer machinery | Independent authenticated fixtures and actual observation producers; all schema/source edits before freeze |
-| 318 | NVIDIA engineering/readiness | Real NVIDIA Linux + CPU; WSL2 CPU cannot satisfy it |
+| 318 | NVIDIA engineering/readiness | Real NVIDIA Linux + CPU; a VirtualBox CPU VM cannot satisfy it |
 | 319 | Apple engineering/readiness | Real host Metal/macOS + CPU |
 | 320 | Common immutable candidate freeze | All previous engineering, hardware readiness and independent source/criterion review |
 | 321–322 | CPU complete cohorts and issued fragment | Actual oneDNN, all 55 rows, browser, Store/replay and preservation |
 | 323 | NVIDIA complete cohorts and fragment | Actual CUDA + CPU support, frozen source |
 | 324 | Apple complete cohorts and fragment | Actual Metal + CPU support, same frozen source |
-| 325–335 | Real joins, independent audits, full suites, measurements, closure/status/report/handoff | Consume retained exact real lane records; no source edits, accelerator reruns or retroactive gate dependencies |
+| 325–335 | Real joins, independent audits, CPU full suites, measurements and report preparation | Consume retained exact real lane records without accelerator reruns or retroactive gate dependencies |
+| 336–337 | Complete CUDA and Apple bootstrap tests | Run each original unfiltered command on its own admitted hardware after real aggregate inputs exist |
+| 338 | Final closure and handoff | Consume the retained complete hardware results on CPU and independently issue final closure |
 
-Phase 292 separately requires a Windows host for the promised host-filesystem
-portability proof. Linux CPU work otherwise selects one admitted Linux venue;
-WSL2 eligibility and its dedicated-distro/dependency/host-bind-mount/CPU-only
-conditions are binding in [AGENTS](../AGENTS.md) and [CLAUDE](../CLAUDE.md).
+No Windows host-filesystem portability proof is required (retired 2026-11-19).
+Linux CPU work selects one admitted Linux venue; VirtualBox eligibility and its
+dedicated-VM/dependency/shared-repository/CPU-only conditions are binding in
+[AGENTS](../AGENTS.md) and [CLAUDE](../CLAUDE.md).
 Every phase has at most one specific OS/device set in addition to CPU. Missing
 hardware stops numerical execution at its owner rather than manufacturing a pass.
 
 ### Bounded work and validation
 
-The sequence contains **46 phases and 136 sprints**, targeting 2–4 engineer-days
+The sequence contains **49 phases and 141 sprints**, targeting 2–4 engineer-days
 per reviewable package with compute time budgeted separately. All three real
 lane acquisitions use fixed canonical groups of at most four complete row cohorts;
 all prescribed seeds and all 55 rows remain mandatory. Excessive scope is split
@@ -92,7 +95,7 @@ encode the earlier product catalogue; implementing the new projection and scoped
 gates is the first current phase. Structural graph, scope coverage, links,
 metadata, fences and portable new paths are checked as documentation. Such
 checks do not claim software completion, full `docs check`/`check-code`, real
-Windows/WSL2/Metal/CUDA operation or scientific qualification. Raw local
+Metal/CUDA operation or scientific qualification. Raw local
 receipts, original data and recovery disks are preserved. The existing 516
 criterion-review path violations are transferred to 292.2 for mechanical source/data/layout
 remediation before qualification.
@@ -111,15 +114,15 @@ A bounded Linux diagnostic used the actual Markdown/checker functions over
 target boundaries, local links and anchors reported **0** findings after one
 historical heading redirect was restored. The redirect and its removal owner
 are recorded in the cleanup ledger. The independent structural verifier and
-`git diff --check` pass. WSL2 condition sections match in AGENTS and CLAUDE.
+`git diff --check` pass. VirtualBox condition sections match in AGENTS and CLAUDE.
 
 The full tracked/unignored path guard still exits 1 with **516** pre-existing
 criterion-review violations across **1,835** paths; no new path violates the
 limits. Mechanical migration is 292.2, including the human-only index operation.
-These are documentation/structure results, not a full source `docs check`,
-`check-code`, hardware validation or qualifying campaign. No new phase is Done;
-290.1 is Planned and ready for implementation. The explicitly used named VM
-was stopped after the scoped check. Raw inspection output remains ignored in
+These were documentation/structure results at that cutoff, not a full source
+`docs check`, `check-code`, hardware validation or qualifying campaign. Phase
+290 was subsequently validated as recorded in its phase record. The previously
+used named VM was stopped after the scoped check. Raw inspection output remains ignored in
 `.build/`; retained data and recovery artifacts are unchanged.
 
 ## Historical Current-Status Diary
@@ -2721,7 +2724,7 @@ for Metal), and item 18 (empty legacy ledger) was then met after the final
 
 ## Execution Roadmap
 
-Current execution is [phases290–335](ordered-execution-plan.md). The material
+Current execution is [phases290–338](ordered-execution-plan.md). The material
 below retains historical numbering, scope and cutoff; it is not current launch
 or dependency authority.
 
@@ -2919,7 +2922,7 @@ obligation exists.
 
 ## Phase Overview
 
-Current execution is [phases290–335](ordered-execution-plan.md). The material
+Current execution is [phases290–338](ordered-execution-plan.md). The material
 below retains historical numbering, scope and cutoff; it is not current launch
 or dependency authority.
 

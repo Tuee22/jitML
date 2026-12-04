@@ -14,7 +14,7 @@ no software, hardware, scientific or qualification pass.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Frozen-candidate acceptance.
-**Inherited obligations**: [277.2](phase-277-negative-control-suite.md), [280.1](phase-280-runcontract-negative-controls-request-and-event-fixtures.md), [280.2](phase-280-runcontract-negative-controls-request-and-event-fixtures.md), [281.1](phase-281-runcontract-negative-controls-journal-fixtures-and-reducer-p.md), [281.2](phase-281-runcontract-negative-controls-journal-fixtures-and-reducer-p.md), [282.1](phase-282-runcontract-negative-controls-lifecycle-and-per-row-registra.md), [282.2](phase-282-runcontract-negative-controls-lifecycle-and-per-row-registra.md).
+**Inherited obligations**: [278.1](phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [278.3](phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [279.1](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md), [263.3](phase-263-contract-driven-live-execution-fragment-issuance.md), [277.2](phase-277-negative-control-suite.md), [280.1](phase-280-runcontract-negative-controls-request-and-event-fixtures.md), [280.2](phase-280-runcontract-negative-controls-request-and-event-fixtures.md), [281.1](phase-281-runcontract-negative-controls-journal-fixtures-and-reducer-p.md), [281.2](phase-281-runcontract-negative-controls-journal-fixtures-and-reducer-p.md), [282.1](phase-282-runcontract-negative-controls-lifecycle-and-per-row-registra.md), [282.2](phase-282-runcontract-negative-controls-lifecycle-and-per-row-registra.md), [285.2](phase-285-contract-driven-per-model-evidence.md), [286.2](phase-286-evidence-derived-closure-guard.md), [288.2](phase-288-journal-derived-status-registry.md), [289.2](phase-289-evidence-typed-report-measurements.md).
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
@@ -85,8 +85,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 328.2: Full negative-control transcript
 
@@ -121,8 +120,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 328.3: Remaining owned data-dependent assertion coverage
 
@@ -139,7 +137,12 @@ Execute and admit remaining owned data-dependent assertion coverage, preserving 
 
 ### Deliverables
 
-- Own the `remaining owned data-dependent assertion coverage` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
+- Own the `remaining owned data-dependent assertion coverage` work package from the transferred contracts; preserve the exact requirements and failure history linked above. Run the complete CPU supervised-canonical stanza with its actual live cluster and Store prerequisites, including the Store-loaded parity case without a `Live` label and the prescribed bounded training cases. Admit the cluster, client and any lifecycle helpers together under the applicable cluster/lifecycle resource profile before launch. These tests are explicit validation workloads and do not replace, rebind or silently rerun the qualified campaign cohorts.
+- Preserve 278.1's complete unfiltered CPU daemon gate, including the real
+  GenericRL CLI/daemon workflow, physical checkpoint/readback and current
+  image/source/executable proof before cleanup. Its real live inputs and
+  lifecycle limits must be admitted independently; a selected fixture is not
+  the full daemon transcript.
 - Consume the Phase 320 frozen candidate through existing production APIs; preserve source, schema, recipes, criteria, seed order, served index and execution policy.
 - Retain actual observations, terminal outcomes, source/device bindings and preservation seals. Any discovered implementation defect reopens its earliest engineering owner and invalidates affected downstream evidence.
 
@@ -157,9 +160,8 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Required inherited detail
 
-Complete every original applicable CPU test stanza and assertion at its real-data boundary, with an exact nonempty inventory and full transcripts. No original negative, lifecycle, unit, integration, model or browser case is omitted because it was previously fixture-dependent; selected-device stanzas were already exercised by their hardware owners.
+Complete the unfiltered CPU integration obligation transferred from 263.3 after its real catalogue and live prerequisites exist, and the complete live CPU E2E stanza transferred from 289.2. Complete every original applicable CPU test stanza and assertion at its real-data boundary, with an exact nonempty inventory and full transcripts. No original negative, lifecycle, unit, integration, model or browser case is omitted because it was previously fixture-dependent; selected-device stanzas were already exercised by their hardware owners.

@@ -269,7 +269,7 @@ jitml tune <tune-dhall> [--resume <sweep-id>] [--sampler <name>] [--scheduler <n
 | `<tune-dhall>` | positional | yes | Tuning Dhall file. |
 | `--resume <sweep-id>` | value | no | Sweep identifier to resume. |
 | `--sampler <name>` | value | no | Override the tuning sampler axis (Grid, Sobol, Random, TPE, GPBO, GeneticAlgorithm, NSGA2, MuLambdaES, CMAES, EvolutionStrategies, PBT). |
-| `--scheduler <name>` | value | no | Override the tuning scheduler axis (Fifo, SuccessiveHalving, ASHA; Hyperband is rejected until bracket semantics are configured). |
+| `--scheduler <name>` | value | no | Override the tuning scheduler axis (Fifo, SuccessiveHalving, Hyperband, ASHA). |
 | `--pruner <name>` | value | no | Override the tuning pruner axis (NoPruner, MedianPruner, PercentilePruner). |
 | `--trials <natural>` | value | no | Override the tuning trial budget. |
 | `--parallelism <natural>` | value | no | Override the tuning parallelism. |

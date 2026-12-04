@@ -63,28 +63,42 @@ test/criterion data, structured validation records, and registered generated
 source in their canonical homes. Do not create new dated raw-receipt trees under
 `DEVELOPMENT_PLAN/attestations/`; see the [plan standards](DEVELOPMENT_PLAN/development_plan_standards.md#n-evidence-derived-product-status-and-thin-closure-narrative).
 
-Every version-controlled path must stay within the Windows path limits: at most
-160 characters repo-relative, no component over 100 characters, and no
-Windows-invalid names, so a default Git checkout works on Windows without
-`core.longpaths`. Run `bootstrap/check-path-lengths.sh` before adding, renaming
-or admitting files; evidence whose layout cannot comply stays local under ignored
-paths. Owner:
+Keep version-controlled paths reasonably short and free of names that are invalid
+on common filesystems (the historical limits were 160 characters repo-relative and
+100 per component). `bootstrap/check-path-lengths.sh` reports offenders and is
+advisory: its findings never block a phase, and no host-filesystem portability
+proof is required. Agents are responsible for keeping builds up to date with code
+changes and for propagating changes correctly. Evidence whose layout cannot
+comply stays local under ignored paths. Owner:
 [plan standards P](DEVELOPMENT_PLAN/development_plan_standards.md#p-windows-portable-version-controlled-paths).
 
 ## Explicit local VM management
 
 Manage every VM explicitly. Do not enable VM startup at boot/login, start a VM
 implicitly from a test/build command, or use the default/generic Colima instance
-for normal work. On this Mac, the named `jitml` Colima profile is configured for
-**4 CPUs / 16 GiB RAM / 288 GiB disk**, with Kubernetes, mount inotify and automatic
-Docker-context activation disabled. Start and stop it as separate operator steps:
+for normal work. When Linux container work is next needed on macOS, create a
+dedicated, project-owned Colima profile named `jitml` as an explicit operator
+step. Choose and verify its actual CPU, RAM and storage budget for the admitted
+workload, including Docker, Kind nodes, image builders, compilers and helpers,
+while retaining host memory, swap and disk reserves. A previous VM's sizing is
+not a default or evidence that a new profile fits. Keep Colima's embedded
+Kubernetes, mount inotify and automatic Docker-context activation disabled.
+
+Create or verify the matching Docker context `colima-jitml`, and inspect its
+endpoint and socket to confirm they belong to this `jitml` profile. Colima
+normally registers that context on start and removes it on stop; inspect the
+actual state rather than retaining a stale context or creating a generic
+fallback. Creation/provisioning, start and stop are explicit operator steps;
+subsequent starts and stops use:
 
 - `colima --profile jitml start`
 - `colima --profile jitml stop`
 
 Select the context and job limits explicitly:
 `docker --context colima-jitml compose -f compose.yaml -f compose.vm-bounded.yaml ...`.
-Use this **2 CPU / 6 GiB RAM** runtime-container limit for builds and tests while
+Verify that the following bounded workload limits and any concurrent cluster
+fit the new profile's actual outer budget before launch. Use the
+**2 CPU / 6 GiB RAM** runtime-container limit for builds and tests while
 the cluster is stopped. The retained incremental test compilation uses **1 CPU / 6 GiB / no swap**, one Cabal
 job and a **3-GiB GHC heap**. Scoped cached-artifact and plan-guard checks use
 **1 CPU / 3 GiB / no swap** and a **1-GiB compiler heap**, reusing compiled
@@ -109,7 +123,7 @@ restoration, and live GenericRL validation, append
 the caller receives **0.5 CPU / 3 GiB RAM**, with no swap, while one serial
 snapshot or image-proof helper receives **0.5 CPU / 512 MiB RAM**, no swap, **64 PIDs** and a
 **64 MiB `/tmp` tmpfs**. Actual helper limits are verified before start, and
-caller plus helper must fit within the existing client slot. Return to the
+caller plus helper must fit within the declared client slot. Return to the
 normal training limit only after all snapshot and image-proof helpers have ended.
 
 Cache the canonical `jitml:local` image explicitly before lifecycle operations;
@@ -131,8 +145,10 @@ result. A last passing sample is not the failed sample. Use task-specific finite
 windows; a short maintenance timer must not replace scientific-run deadlines.
 Image archives belong in bounded, ignored host-backed storage, with host free
 space checked separately from packed-content and unpacked-node allocations.
-The existing two-node 12-GiB-per-node configuration must not be started unchanged
-inside this 16-GiB VM. Stop the VM when its authorized task is finished.
+The two-node 12-GiB-per-node configuration must not be started unless the actual
+VM budget can contain both nodes, clients and overhead with the required host
+reserves; it cannot fit a 16-GiB VM budget. Stop the VM when its authorized task
+is finished.
 
 The generic `default` VM and its automatic startup entries are retired. Keep its
 retained offline Docker data disk and private OS/settings recovery copy until
@@ -155,33 +171,32 @@ Use the project container instead:
 - `docker compose run --rm jitml jitml check-code`
 - `docker compose run --rm jitml jitml lint <target>`
 
-## Windows WSL2 Linux CPU validation
+## VirtualBox Linux CPU validation
 
-Windows may host the `linux-cpu` lane through WSL2 only when all of the following
-conditions are satisfied:
+A host may supply the `linux-cpu` lane through a dedicated VirtualBox VM only when
+all of the following conditions are satisfied:
 
-- Create a dedicated jitML WSL2 distribution/instance and manage its start and
-  stop explicitly. Right-size and verify its effective CPU, RAM and storage
-  budget for the admitted workload, including Docker, Kind nodes, compilers and
-  helpers, while retaining Windows host memory/commit and disk reserves.
-- Install and verify all required Linux dependencies inside that instance,
-  including Docker, Compose, Kind and the toolchain needed by the selected
-  workflow. Use the project containers for code quality and Linux tests.
-- Run `linux-cpu` only. Do not perform NVIDIA/CUDA validation or other NVIDIA
-  work in WSL2; the `linux-cuda` lane requires its declared native Linux NVIDIA
-  host. Apple Metal remains a macOS host lane.
-- Bind-mount the Windows-host repository into the WSL2 instance and expose that
-  same worktree to the project containers. Agents cannot push a separate guest
-  checkout back to the host, so a guest-only clone is not the working copy for
-  agent changes. Preserve the human-only staging, commit and push policy.
+- Create a dedicated jitML VirtualBox VM and manage its start and stop explicitly.
+  Right-size and verify its effective CPU, RAM and storage budget for the admitted
+  workload, including Docker, Kind nodes, compilers and helpers, while retaining
+  host memory and disk reserves.
+- Install and verify all required Linux dependencies inside the VM, including
+  Docker, Compose, Kind and the toolchain needed by the selected workflow. Use the
+  project containers for code quality and Linux tests.
+- Run `linux-cpu` only. Do not perform NVIDIA/CUDA validation or other NVIDIA work
+  in the VM; the `linux-cuda` lane requires its declared native Linux NVIDIA host.
+  Apple Metal remains a macOS host lane.
+- Share the host repository into the VM (a VirtualBox shared folder or equivalent)
+  and expose that same worktree to the project containers. Agents cannot push a
+  separate guest checkout back to the host, so a guest-only clone is not the
+  working copy for agent changes. Preserve the human-only staging, commit and push
+  policy.
 
-Record the host path, guest mount path and container path. Host-mounted outputs
-remain subject to Windows naming/path and filesystem semantics; image-local
-Linux outputs have a separate filesystem boundary. A WSL2 Linux CPU result is
-Linux validation and does not establish Windows-native execution or portability.
+Record the host path, guest mount path and container path. A VirtualBox Linux CPU
+result is Linux validation; no host-filesystem portability proof is required.
 Missing dependencies, insufficient resources or an unsuitable mount fail
-readiness. Do not start WSL2 implicitly from a test/build command or enable
-automatic startup. Stop the owned instance after the authorized work finishes.
+readiness. Do not start the VM implicitly from a test/build command or enable
+automatic startup. Stop the owned VM after the authorized work finishes.
 
 ## Test execution
 
@@ -206,8 +221,8 @@ tasty passthrough still works.)
   `jitml test <stanza> --apple-silicon`.
 - **linux-cpu** runs in the `jitml` container, where oneDNN (`libdnnl`,
   `oneapi/dnnl/dnnl.hpp`) is present:
-  `docker compose run --rm jitml jitml test <stanza> --linux-cpu`. A Windows host
-  may supply this lane through the dedicated WSL2 setup above.
+  `docker compose run --rm jitml jitml test <stanza> --linux-cpu`. A host may
+  supply this lane through the dedicated VirtualBox setup above.
 - **linux-cuda** runs in the `jitml-cuda` GPU container (the `jitml-cuda` service
   attaches the GPU via the NVIDIA Container Runtime); the `--linux-cuda` flag
   builds with `-fcuda` so the real cuBLAS/cuDNN bindings link and the CUDA

@@ -34,8 +34,9 @@ The metadata, taxonomy, generated-section and existing status checks below are
 implemented. The [ordered validation foundation](../DEVELOPMENT_PLAN/README.md#validation-foundation-refactor)
 assigns current owners for the remaining catalogue, link/authority and campaign
 work. [Phase 290](../DEVELOPMENT_PLAN/phase-290-ordered-plan-and-validation-foundation.md)
-owns the revised status catalogue and scoped phase gates before their consumers;
-this documentation change supplies no implementation or hardware evidence. The
+owns the revised status catalogue and scoped phase gates before their consumers.
+Its scoped bootstrap, inventory and current production projection have been
+validated; later unregistered scopes remain open at their owners. The
 root README remains the binding CLI/project entry contract until its explicitly
 owned authority transfer is implemented and validated. Historical status details
 remain in their retained plan records.
@@ -74,11 +75,22 @@ Document metadata uses the metadata block below, not YAML front-matter. The
   registered contract keys. For `documentation-standards`,
   `development-plan-standards`, `durable-state-configuration`,
   `checkpoint-storage-contract`, `product-completion-proof`,
-  `training-metrics-and-splits`, `execution-resources` and
-  `validation-execution`, the registered authoritative owner must declare its
+  `training-metrics-and-splits`, `execution-resources`, `validation-execution`
+  and `cli-project-doctrine`, the registered owner must declare its
   key and no other governed document may declare it. This partial registry
   does not enumerate all authority or detect unmarked claims in prose, and a
   declaration does not establish that target behavior is implemented.
+  The root README owns `cli-project-doctrine` under its existing governed
+  orientation status; its binding authority has not been transferred.
+  The registry also records the existing project-specific topic boundaries for
+  `daemon-architecture`, `project-code-quality`, `typed-run-contract`,
+  `project-training-workloads`, `project-unit-testing-policy`,
+  `purescript-frontend`, `apple-metal-headless-builds`, `numerical-core`,
+  `determinism-contract`, `pulsar-ml-workflow`, `jit-codegen-architecture`,
+  `cluster-topology` and `haskell-code-guide`. A topic's documented deferrals to
+  root doctrine remain in force; these declarations do not transfer that doctrine.
+  Each authoritative document under `documents/` must be the registered owner
+  of at least one contract key. Supporting references need no such declaration.
 
 ### Governed root documents (`README.md`, `AGENTS.md`, `CLAUDE.md`)
 
@@ -475,10 +487,10 @@ target, and exercised by `test/unit/Main.hs`. It verifies:
   and `CLAUDE.md`;
 - generated-section marker/metadata reconciliation and whole-file
   tracked-generated-path integrity;
-- Windows path portability of every tracked or unignored path
-  (`bootstrap/check-path-lengths.sh`; run it before closing any change that adds
-  or renames files). The `sh`/`awk` guard uses Python 3 for conservative Unicode
-  case checks when available and otherwise fails closed on non-ASCII paths;
+- the registered canonical owners, explicit declarations and authoritative-topic
+  coverage, plus the root CLI doctrine statement and topology heading;
+- local Markdown/HTML link targets and supported fragment anchors in governed
+  documents, including phase-document links;
 - the closure-claim scan (`src/JitML/Lint/Docs.hs`): governed docs must not assert
   current product closure (`production ready`, `all phases done`, `no-caveat product
   complete`, …) unless the evidence-derived `ClosureVerdict` is closed — dated
@@ -528,8 +540,15 @@ target, and exercised by `test/unit/Main.hs`. It verifies:
   and lowercase `snake_case` naming under `documents/` (`README.md` exempt).
 
 `**Referenced by**:` existence is checked; **backlink reciprocity is deliberately
-not enforced** (§1). Full relative-link/anchor and canonical-authority checks
-are target work of Phase `3`, not a claimed property of the current checker.
+not enforced** (§1). Link checks do not enumerate source comments or external
+consumers. The registry checks explicit keys and declared owners; it does not
+classify unmarked prose or establish transfer equivalence. The wider authority
+inventory and transfer acceptance remain with [sprint 291.1](../DEVELOPMENT_PLAN/phase-291-governed-authority.md#sprint-2911-canonical-owner-registry-and-root-transfers).
+
+Windows portability is a separate check, not a `jitml docs check` result. Run
+`bootstrap/check-path-lengths.sh` before adding or renaming files; it checks
+tracked and unignored paths. The `sh`/`awk` guard uses Python 3 for conservative
+Unicode case checks when available and otherwise fails closed on non-ASCII paths.
 Run `jitml docs check` after any governed-doc edit; run
 `jitml check-code` for the Haskell quality gate and `jitml test jitml-unit
 --linux-cpu` for the doc-validator tests.

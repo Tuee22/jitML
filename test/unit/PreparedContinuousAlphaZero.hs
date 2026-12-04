@@ -198,7 +198,7 @@ preparedContinuousAlphaZeroTests =
             @?= parameterBits (Common.rawTrainerFinalParams raw)
           readIORef events >>= (@?= [])
     , testCase
-        "continuous actual SAC warm optimizer is retained and discarded before fresh scheduled Adam"
+        "continuous SAC starts from the cold actor with no warm start and a learned log-std"
         $ do
           events <- newIORef []
           let config =
@@ -210,8 +210,9 @@ preparedContinuousAlphaZeroTests =
           cold <- C.prepareContinuousOnDeviceWithEnvironment (traceDevice events) pendulumEnvironment config
           let coldSnapshot = C.preparedContinuousColdSnapshot cold
               coldBits = parameterBits (C.continuousPreparedColdActor coldSnapshot)
-          C.continuousPreparedWarmAdam coldSnapshot @?= Just (adamInit (MlpShape 3 1 1))
+          C.continuousPreparedWarmAdam coldSnapshot @?= Nothing
           C.continuousPreparedWarmUpdateCount coldSnapshot @?= 0
+          C.continuousPreparedLogStd coldSnapshot @?= log (C.ctPolicyStd config)
           C.continuousPreparedTargetActor coldSnapshot @?= Nothing
           C.continuousPreparedTargetCriticA coldSnapshot @?= Nothing
           C.continuousPreparedTargetCriticB coldSnapshot @?= Nothing
@@ -223,18 +224,9 @@ preparedContinuousAlphaZeroTests =
           C.continuousPreparedTargetCriticA s @?= Just (C.continuousPreparedCriticA s)
           C.continuousPreparedTargetCriticB s @?= Just (C.continuousPreparedCriticB s)
           C.continuousPreparedCountEntries s @?= []
-          C.continuousPreparedWarmUpdateCount s @?= 340000
-          assertBool "warm actor actually changed" (parameterBits (C.continuousPreparedActor s) /= coldBits)
-          case C.continuousPreparedWarmAdam s of
-            Nothing -> assertFailure "actual warm Adam missing"
-            Just warmAdam -> do
-              adamStep_ warmAdam @?= 340000
-              assertBool
-                "actual warm first moment is not fresh zero"
-                ( any
-                    (any (/= 0) . VU.toList)
-                    [gradW1 (adamM warmAdam), gradB1 (adamM warmAdam), gradW2 (adamM warmAdam), gradB2 (adamM warmAdam)]
-                )
+          C.continuousPreparedWarmAdam s @?= Nothing
+          C.continuousPreparedWarmUpdateCount s @?= 0
+          parameterBits (C.continuousPreparedActor s) @?= coldBits
           adamStep_ (C.continuousPreparedActorAdam s) @?= 0
           C.continuousPreparedActorAdam s @?= adamInit (MlpShape 3 1 1)
           raw <- C.continuePreparedContinuousRaw effective >>= requireRight

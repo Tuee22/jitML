@@ -1,6 +1,7 @@
 # Training Workloads
 
 **Status**: Authoritative source
+**Canonical contracts**: project-training-workloads
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 98](../../DEVELOPMENT_PLAN/phase-98-sl-substrate-backed-training-real-eval.md), [Phase 104](../../DEVELOPMENT_PLAN/phase-104-validated-runplan-and-pure-contract-algebra.md), [Phase 113](../../DEVELOPMENT_PLAN/phase-113-real-rl-eval-rollout-and-per-algorithm-on-device-rollouts.md), [Phase 121](../../DEVELOPMENT_PLAN/phase-121-resolved-alphazero-and-tuning-plans.md), [Phase 240](../../DEVELOPMENT_PLAN/phase-240-layer-graph-checkpoints-inference.md), [Phase 245](../../DEVELOPMENT_PLAN/phase-245-convergence-and-evidence.md), [Phase 249](../../DEVELOPMENT_PLAN/phase-249-per-row-convergence-and-evidence.md), [Phase 251](../../DEVELOPMENT_PLAN/phase-251-trainingplan-evaluationplan-compiler-and-trainer-migration.md), [Phase 252](../../DEVELOPMENT_PLAN/phase-252-typed-measured-counters-and-evidence-separation.md), ../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md, ../../DEVELOPMENT_PLAN/phase-272-apple-integration-e2e-and-attestation.md, product_completion_contract.md, checkpoint_format.md, numerical_core.md, training_metrics_and_splits.md, run_contract.md
 **Generated sections**: training.rl.catalog, training.tune.samplers, training.tune.schedulers, training.tune.pruners
@@ -1236,18 +1237,50 @@ addressed by `sha256(resolved-dhall || trial-seed)`. Target resume reads
 existing trials, recomputes the sampler state, and continues from the correct
 trial index.
 
+**Canonical replay order.** On resume, events are read and
+sorted by `(teStrategyStep, teIntraStepRank)`. They are not sorted by
+`teCreatedAtNs`, wall-clock arrival or trial hash: wall-clock order is
+non-reproducible under parallelism. The strategy emits `(step, rank)` because
+it determines which trials belong to each generation or cursor position. Resume
+reconstructs strategy state by folding the ordered event log before
+selecting the next batch.
+
+`src/JitML/Tune/EventLog.hs` implements this for the local deterministic sweep
+against a real directory of durable event files (Sprint `302.3`). An event is
+`(plan digest, step, rank, trial index, objective, updates)` plus a creation
+time that is excluded from its content hash and from ordering; the step is the
+cohort and the rank is the position inside it. Events are written then renamed,
+and read back in any arrival order. The reader refuses a truncated, tampered or
+forged-hash event (`EventCorrupt`), an event of another plan
+(`EventWrongPlan`), a slot that disagrees with the trial index
+(`EventSlotMismatch`), two different contents for one slot (`EventConflict`), a
+gap before a later event (`EventMissing`; a missing tail is only an unfinished
+sweep) and more events than the plan's budget (`EventBeyondBudget`). Redelivery of
+identical content is idempotent, even with another timestamp, because delivery is
+at-least-once. `resumeTrialObjectiveResultsForSeededBudget` rebuilds each trial's
+hyperparameters from the history of the cohorts before it (the only facts the
+samplers, scheduler and pruner read are each trial's index and objective), then
+runs the remaining trials, so a trial in a partially completed cohort sees only
+the earlier cohorts exactly as it would uninterrupted. The controls resume every
+sampler of the canonical catalogue from a partial sweep at several cut points,
+including mid-cohort, from shuffled files with changed timestamps, and compare the
+continuation, the sampler's chosen hyperparameters and every scheduler x pruner
+ranking with the uninterrupted sweep. These are local-filesystem results: the live
+MinIO store, the daemon's event emission and a restart of a full live grid belong to
+Sprint `302.4`.
+
 The current local surface in `src/JitML/Tune/Catalog.hs` exposes
 `trialStorageKey`, `resumeMatchesFullRun`, and `renderTrialResumeSummary` for
 deterministic key and resume-equality checks. `src/JitML/Tune/Resume.hs`
 provides `persistTrialTranscript` and `replaySweep` over `HasMinIO`, validated
 against the filesystem-backed instance; Sprint `9.12` / Phase `14` require live
 HTTP MinIO persistence, checkpoint promotion, and browser-visible sweep state
-for the no-caveat product workflow. Sampler behaviour is exercised by
-`jitml-hyperparameter` as
-properties (sampler state is a pure function of its seed and event log;
-two runs produce bit-identical trial-spec sequences; `replaySweep` over a
-recorded event log yields the same next-batch as the first-pass
-dispatcher). Per-sampler `.txt` trial-value fixtures are explicitly
+for the no-caveat product workflow. `replaySweep` reads the caller-supplied
+seed list in order; it does not sort trial events by the tuple (the local event
+log above does). The
+`jitml-hyperparameter` controls exercise deterministic trial sequences and
+`resumeMatchesFullRun` for partial sweeps; those controls alone do not establish
+event-log replay or next-batch reconstruction, which the Sprint `302.3` controls do. Per-sampler `.txt` trial-value fixtures are explicitly
 **not** committed — see [unit_testing_policy.md → Snapshot Tests and
 the Prohibition on Numerical Fixtures](unit_testing_policy.md#snapshot-tests-and-the-prohibition-on-numerical-fixtures).
 

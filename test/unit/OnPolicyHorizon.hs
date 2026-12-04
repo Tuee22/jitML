@@ -4,7 +4,8 @@ module OnPolicyHorizon (onPolicyHorizonTests) where
 
 import Control.Monad (forM_, when)
 import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
-import Data.Maybe (isNothing)
+import Data.List (find)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector.Unboxed qualified as VU
@@ -170,7 +171,7 @@ onPolicyHorizonTests =
         forM_ [VU.fromList [0.5, 0.0], VU.fromList [0.6, 1.05]] $ \successor -> do
           let current = shapingEnvironment True successor
               initial = Vec.VecEnv current [Vec.VecEnvSlot shapingStart 0.0 0]
-              generator = Random.mkStdGen 42
+              generator = exploringStartGenerator
               expectedReward = 1.0 - Shaping.shapingPotential "mountain-car" shapingStart
           pureCount <- Count.newCountTable
           (pureRollout, pureFinal, pureGenerator) <-
@@ -255,7 +256,7 @@ onPolicyHorizonTests =
               currentConfig
               shapingParams
               initial
-              (Random.mkStdGen 42)
+              exploringStartGenerator
               >>= expectRight
           let rollout = Ppo.vectorizedRollout vectorized
               (advantages, targets) = Ppo.computeAdvantages currentConfig rollout
@@ -371,6 +372,15 @@ shapingConfig = config {Ppo.ppoObsSize = 2, Ppo.ppoRolloutSteps = 1}
 
 shapingParams :: Mlp.MlpParams
 shapingParams = params {Mlp.paramShape = Mlp.MlpShape 2 1 3, Mlp.paramW1 = VU.fromList [1.0, 0.0]}
+
+-- | A generator whose first reset draw selects the exploring-start branch
+-- (a fixed 25% share of training resets begins at the standard start), so
+-- these controls exercise the exploring-start reset deterministically.
+exploringStartGenerator :: Random.StdGen
+exploringStartGenerator =
+  fromMaybe (Random.mkStdGen 42) (find exploring (fmap Random.mkStdGen [0 ..]))
+ where
+  exploring generator = fst (Random.uniformR (0.0 :: Double, 1.0) generator) >= 0.25
 
 shapingStart :: VU.Vector Double
 shapingStart = VU.fromList [-0.5, 0.0]

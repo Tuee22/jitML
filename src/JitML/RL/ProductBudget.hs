@@ -351,7 +351,6 @@ offPolicyStepFloor environment
 
 continuousStepFloor :: Text -> Text -> Int
 continuousStepFloor "ddpg" "lunar-lander" = 120_000
-continuousStepFloor "sac" "pendulum" = 2_000
 continuousStepFloor _ _ = 50_000
 
 discreteEnvironmentMaxSteps :: Text -> Either Text Int

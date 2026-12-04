@@ -27,8 +27,8 @@ This doc defers to [../../README.md](../../README.md) for:
   named axis only and never replace the surrounding Dhall record, per
   [../../README.md → Why this exists](../../README.md#why-this-exists)
   pillar 2 and
-  [../../README.md → Hyperparameter tuning, first-class](../../README.md#hyperparameter-tuning-first-class)
-  line 1050. Substrate-name values reject bare `cpu` / `cuda` aliases
+  [../../README.md → Hyperparameter tuning, first-class](../../README.md#hyperparameter-tuning-first-class).
+  Substrate-name values reject bare `cpu` / `cuda` aliases
   (canonical identifiers `apple-silicon` / `linux-cpu` / `linux-cuda`
   only). Implementation: `JitML.Experiment.Overrides.applyOverrides`.
 - **Output Rules** — stdout primary, stderr diagnostics; default `table` on
@@ -77,6 +77,19 @@ The exact command syntax is generated from `CommandSpec` into the marker pair
 below and into [../cli/commands.md](../cli/commands.md). This engineering doc
 does not maintain a second hand-written flag list; prose here describes intent
 only so the generated command mirror remains the single exact reference.
+
+`JitML.CLI.Spec.commandRegistry` supplies the command specification consumed by
+the renderers. `JitML.Generated.Registry` registers the root `command-tree` and
+`command-registry` marker pairs and this document's `cli-commands.help-blocks`.
+`JitML.Generated.Paths` registers the whole-file Markdown reference, manpage,
+and Bash, Zsh and Fish completions. `jitml docs check` compares those registered
+outputs; `jitml docs generate` writes their rendered replacements.
+
+The root README remains the binding project and CLI doctrine, including the
+non-generated prose and the `cli-command-topology-typed` anchor. Generated
+parity alone does not transfer that authority or validate every parser behavior.
+The [phase 291 review](../../DEVELOPMENT_PLAN/phase-291-governed-authority.md#cli-authority-and-generated-reference-review)
+records the observed consumers and the conditions for a future transfer.
 
 ### Webapp Workload
 
@@ -332,7 +345,7 @@ Options:
   <tune-dhall>             Tuning Dhall file.
   --resume <sweep-id>      Sweep identifier to resume.
   --sampler <name>         Override the tuning sampler axis (Grid, Sobol, Random, TPE, GPBO, GeneticAlgorithm, NSGA2, MuLambdaES, CMAES, EvolutionStrategies, PBT).
-  --scheduler <name>       Override the tuning scheduler axis (Fifo, SuccessiveHalving, ASHA; Hyperband is rejected until bracket semantics are configured).
+  --scheduler <name>       Override the tuning scheduler axis (Fifo, SuccessiveHalving, Hyperband, ASHA).
   --pruner <name>          Override the tuning pruner axis (NoPruner, MedianPruner, PercentilePruner).
   --trials <natural>       Override the tuning trial budget.
   --parallelism <natural>  Override the tuning parallelism.

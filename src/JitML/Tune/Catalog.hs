@@ -51,6 +51,10 @@ module JitML.Tune.Catalog
   , trialObjectiveResults
   , trialObjectiveResultsForBudget
   , trialObjectiveResultsForSeededBudget
+  , CompletedTrial (..)
+  , resumeTrialObjectiveResultsForSeededBudget
+  , applySchedulerAndPruner
+  , samplerSeed
   , trialObjectiveResultsForConfig
   , trialObjectiveResultsForAxes
   , trialObjectiveResultsWithDevice
@@ -64,6 +68,20 @@ module JitML.Tune.Catalog
   , trialExecutions
   , trialExecutionsForExecutionSpec
   , trialObjectiveResultsWithDeviceForExecutionSpec
+  , trialObjectiveResultsWithDeviceForExecutionSpecObserved
+  , trialObjectiveResultsWithDeviceForExecutionSpecStored
+  , trialObjectiveResultsWithDeviceForSyntheticExecutionSpecStored
+  , ExactCohortCheckpoint (..)
+  , ExactSweepStore (..)
+  , noExactSweepStore
+  , encodeCohortCheckpoint
+  , decodeCohortCheckpoint
+  , cohortCheckpointKey
+  , HyperbandBracket (..)
+  , hyperbandBrackets
+  , exactCohortSlices
+  , TrialObserver (..)
+  , noTrialObserver
   , tuningExecutionSpecForExperiment
   , tuningObjectiveOptimizerUpdates
   , tuningObjectiveParallelism
@@ -97,9 +115,11 @@ where
 import Codec.Serialise (Serialise, deserialiseOrFail, serialise)
 import Control.Concurrent (getNumCapabilities)
 import Control.Concurrent.Async (mapConcurrently)
+import Control.Exception (evaluate)
 import Control.Exception.Safe (displayException, tryAny)
 import Control.Monad (foldM)
 import Crypto.Hash.SHA256 qualified as SHA256
+import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LazyByteString
@@ -436,8 +456,8 @@ refineStoredTrialTranscript stored
           }
  where
   finite value = not (isNaN value || isInfinite value)
-  strictlyIncreasing (first : second : rest) =
-    first < second && strictlyIncreasing (second : rest)
+  strictlyIncreasing (earlier : later : rest) =
+    earlier < later && strictlyIncreasing (later : rest)
   strictlyIncreasing _ = True
 
 validateStoredDisposition :: Int -> TrialDisposition -> Either Text ()
@@ -623,6 +643,70 @@ trialObjectiveResultsForSeededBudget explicitSeed sampler parallelism updates co
             cohort
      in results <> go (history <> results) rest
 
+-- | What a persisted trial event tells the strategy about a completed trial:
+-- exactly the facts the samplers, scheduler and pruner read from history.
+data CompletedTrial = CompletedTrial
+  { completedTrialIndex :: !Int
+  , completedTrialObjective :: !Double
+  , completedTrialUpdates :: !Int
+  }
+  deriving stock (Eq, Show)
+
+samplerSeed :: Sampler -> Int
+samplerSeed = seed
+
+-- | Continue a partially completed sweep from its canonically ordered completed
+-- trials.  The strategy state is rebuilt by folding the ordered log: each trial's
+-- hyperparameters are recomputed from the history of the cohorts before it, which
+-- is exactly how the uninterrupted sweep chose them.  The remaining trials then
+-- run with that history, so a trial in a partially completed cohort sees only the
+-- earlier cohorts, as it would have in the uninterrupted run.
+resumeTrialObjectiveResultsForSeededBudget
+  :: Int
+  -> Sampler
+  -> Int
+  -> Int
+  -> Int
+  -> [CompletedTrial]
+  -> Either Text [TrialObjectiveResult]
+resumeTrialObjectiveResultsForSeededBudget explicitSeed sampler parallelism updates count completed = do
+  validateExecutionBudget parallelism updates count
+  if fmap completedTrialIndex completed /= [0 .. length completed - 1]
+    then Left "completed trials must be a contiguous canonical prefix"
+    else Right ()
+  if length completed > count
+    then Left "completed trials exceed the trial budget"
+    else Right ()
+  if any ((/= updates) . completedTrialUpdates) completed
+    then Left "completed trial update count disagrees with the plan"
+    else Right ()
+  let cohortStart index = (index `div` parallelism) * parallelism
+      visible built index = filter ((< cohortStart index) . trialResultIndex) built
+      rebuild built trial =
+        let index = completedTrialIndex trial
+            hyperparameters =
+              legacyTrialHyperparameters
+                (sampledClassifierConfigForUpdatesWithSeed explicitSeed sampler updates index (visible built index))
+         in built
+              <> [ terminalLegacyTrialResult
+                     index
+                     hyperparameters
+                     (completedTrialObjective trial)
+                     []
+                     []
+                     (completedTrialUpdates trial)
+                 ]
+      continue built index =
+        built
+          <> [ trialObjectiveResultFromHistoryForUpdatesWithSeed
+                 explicitSeed
+                 sampler
+                 updates
+                 index
+                 (visible built index)
+             ]
+  Right (foldl continue (foldl rebuild [] completed) [length completed .. count - 1])
+
 trialObjectiveResultsForConfig :: TuningConfig -> Int -> [TrialObjectiveResult]
 trialObjectiveResultsForConfig config =
   trialObjectiveResultsForAxes
@@ -704,34 +788,247 @@ trialObjectiveResultsWithDeviceForExecutionSpec
   -> Classifier.Dataset
   -> Classifier.Dataset
   -> IO (Either Text [TrialObjectiveResult])
-trialObjectiveResultsWithDeviceForExecutionSpec device runSeed spec problem baseConfig trainSet validationSet =
+trialObjectiveResultsWithDeviceForExecutionSpec =
+  trialObjectiveResultsWithDeviceForExecutionSpecObserved noTrialObserver
+
+-- | Wraps each unit of trial work the exact path launches concurrently, so a
+-- caller can measure the real in-flight concurrency and residency of a run
+-- without changing its scheduling or outputs.  'noTrialObserver' is the identity.
+newtype TrialObserver = TrialObserver {observeTrial :: forall result. IO result -> IO result}
+
+noTrialObserver :: TrialObserver
+noTrialObserver = TrialObserver id
+
+-- | 'trialObjectiveResultsWithDeviceForExecutionSpec' with an observer around
+-- every concurrently launched trial computation.
+trialObjectiveResultsWithDeviceForExecutionSpecObserved
+  :: TrialObserver
+  -> MlpDevice
+  -> Int
+  -> TuningExecutionSpec
+  -> CanonicalProblem
+  -> Classifier.ClassifierConfig
+  -> Classifier.Dataset
+  -> Classifier.Dataset
+  -> IO (Either Text [TrialObjectiveResult])
+trialObjectiveResultsWithDeviceForExecutionSpecObserved =
+  trialObjectiveResultsWithDeviceForExecutionSpecStored noExactSweepStore
+
+-- | The state of an exact sweep at a cohort boundary: the terminal results of the
+-- cohort's trials and the rung histories after the cohort. Together with the
+-- earlier cohorts it determines the rest of the sweep, so a sweep can stop at any
+-- cohort boundary and continue from the persisted checkpoints.
+data ExactCohortCheckpoint = ExactCohortCheckpoint
+  { checkpointCohort :: !Int
+  , checkpointResults :: ![TrialObjectiveResult]
+  , checkpointPrunerHistory :: ![(Int, [Double])]
+  , checkpointSchedulerHistory :: ![(Int, [Double])]
+  }
+  deriving stock (Eq, Show)
+
+-- | Where cohort checkpoints are durable. Restore returns them in cohort order;
+-- persist is called once per completed cohort.
+data ExactSweepStore = ExactSweepStore
+  { sweepRestore :: IO (Either Text [ExactCohortCheckpoint])
+  , sweepPersist :: ExactCohortCheckpoint -> IO (Either Text ())
+  }
+
+noExactSweepStore :: ExactSweepStore
+noExactSweepStore = ExactSweepStore (pure (Right [])) (const (pure (Right ())))
+
+data StoredCohortTrial = StoredCohortTrial
+  { sctIndex :: !Int
+  , sctLearningRate :: !Double
+  , sctBatchSize :: !Int
+  , sctDropout :: !Double
+  , sctOptimizer :: !Text
+  , sctObjective :: !Double
+  , sctUpdates :: !Int
+  , sctObservations :: ![TrialRungObservation]
+  , sctDisposition :: !TrialDisposition
+  , sctInitialWeights :: ![Double]
+  , sctWeights :: ![Double]
+  }
+  deriving stock (Generic)
+  deriving anyclass (Serialise)
+
+data StoredCohortCheckpoint = StoredCohortCheckpoint
+  { sccVersion :: !Word64
+  , sccCohort :: !Int
+  , sccTrials :: ![StoredCohortTrial]
+  , sccPruner :: ![(Int, [Double])]
+  , sccScheduler :: ![(Int, [Double])]
+  }
+  deriving stock (Generic)
+  deriving anyclass (Serialise)
+
+cohortCheckpointWireVersion :: Word64
+cohortCheckpointWireVersion = 1
+
+-- | Durable object key of one cohort checkpoint.
+cohortCheckpointKey :: Text -> Int -> Text
+cohortCheckpointKey experimentHash cohort =
+  "jitml-trials/"
+    <> experimentHash
+    <> "/cohorts/"
+    <> Text.justifyRight 8 '0' (Text.pack (show cohort))
+    <> ".cbor"
+
+-- | Weights are kept only for trials that reached the ceiling, the only ones that
+-- can be promoted; a stopped trial's weights are not part of any later decision.
+encodeCohortCheckpoint :: ExactCohortCheckpoint -> ByteString.ByteString
+encodeCohortCheckpoint checkpoint =
+  LazyByteString.toStrict
+    ( serialise
+        StoredCohortCheckpoint
+          { sccVersion = cohortCheckpointWireVersion
+          , sccCohort = checkpointCohort checkpoint
+          , sccTrials = fmap stored (checkpointResults checkpoint)
+          , sccPruner = checkpointPrunerHistory checkpoint
+          , sccScheduler = checkpointSchedulerHistory checkpoint
+          }
+    )
+ where
+  stored result =
+    let keep = trialResultDisposition result == ReachedMaxBudget
+        hyper = trialResultHyperparameters result
+     in StoredCohortTrial
+          { sctIndex = trialResultIndex result
+          , sctLearningRate = trialLearningRate hyper
+          , sctBatchSize = trialBatchSize hyper
+          , sctDropout = trialDropout hyper
+          , sctOptimizer = trialOptimizer hyper
+          , sctObjective = trialResultObjective result
+          , sctUpdates = trialResultUpdatesExecuted result
+          , sctObservations = trialResultObservations result
+          , sctDisposition = trialResultDisposition result
+          , sctInitialWeights = if keep then trialResultInitialWeights result else []
+          , sctWeights = if keep then trialResultWeights result else []
+          }
+
+-- | Decode and re-validate a persisted checkpoint before it can enter resumed state.
+decodeCohortCheckpoint :: ByteString.ByteString -> Either Text ExactCohortCheckpoint
+decodeCohortCheckpoint bytes =
+  case deserialiseOrFail (LazyByteString.fromStrict bytes) of
+    Left err -> Left ("tuning cohort checkpoint decode failed: " <> Text.pack (show err))
+    Right stored
+      | sccVersion stored /= cohortCheckpointWireVersion ->
+          Left ("unsupported tuning cohort checkpoint version: " <> Text.pack (show (sccVersion stored)))
+      | sccCohort stored < 0 -> Left "tuning cohort checkpoint index must be non-negative"
+      | null (sccTrials stored) -> Left "tuning cohort checkpoint has no trials"
+      | otherwise -> do
+          results <- traverse restore (sccTrials stored)
+          if all (all finiteDouble . snd) (sccPruner stored <> sccScheduler stored)
+            then Right ()
+            else Left "tuning cohort checkpoint rung history must be finite"
+          Right
+            ExactCohortCheckpoint
+              { checkpointCohort = sccCohort stored
+              , checkpointResults = results
+              , checkpointPrunerHistory = sccPruner stored
+              , checkpointSchedulerHistory = sccScheduler stored
+              }
+ where
+  finiteDouble value = not (isNaN value || isInfinite value)
+  restore trial = do
+    if sctUpdates trial <= 0 || not (finiteDouble (sctObjective trial))
+      then Left "tuning cohort checkpoint trial has a non-positive update count or non-finite objective"
+      else Right ()
+    case reverse (sctObservations trial) of
+      [] -> Left "tuning cohort checkpoint trial has no rung observation"
+      final : _
+        | trialObservationUpdates final /= sctUpdates trial
+            || trialObservationObjective final /= sctObjective trial ->
+            Left "tuning cohort checkpoint final rung does not match the trial's update count and objective"
+        | otherwise -> Right ()
+    validateStoredDisposition (sctUpdates trial) (sctDisposition trial)
+    Right
+      TrialObjectiveResult
+        { internalTrialResultIndex = sctIndex trial
+        , internalTrialResultHyperparameters =
+            TrialHyperparameters
+              { internalTrialLearningRate = sctLearningRate trial
+              , internalTrialBatchSize = sctBatchSize trial
+              , internalTrialDropout = sctDropout trial
+              , internalTrialOptimizer = sctOptimizer trial
+              }
+        , internalTrialResultObjective = sctObjective trial
+        , internalTrialResultInitialWeights = sctInitialWeights trial
+        , internalTrialResultWeights = sctWeights trial
+        , internalTrialResultUpdatesExecuted = sctUpdates trial
+        , internalTrialResultObservations = sctObservations trial
+        , internalTrialResultDisposition = sctDisposition trial
+        }
+
+-- | 'trialObjectiveResultsWithDeviceForExecutionSpecObserved' that restores the
+-- completed cohorts from a store, continues from the following cohort and persists
+-- each further cohort as it completes. Restored checkpoints must be exactly the
+-- leading cohorts of this plan; anything else is refused, never skipped.
+trialObjectiveResultsWithDeviceForExecutionSpecStored
+  :: ExactSweepStore
+  -> TrialObserver
+  -> MlpDevice
+  -> Int
+  -> TuningExecutionSpec
+  -> CanonicalProblem
+  -> Classifier.ClassifierConfig
+  -> Classifier.Dataset
+  -> Classifier.Dataset
+  -> IO (Either Text [TrialObjectiveResult])
+trialObjectiveResultsWithDeviceForExecutionSpecStored store observer device runSeed spec problem baseConfig trainSet validationSet =
   case validateExactExecutionInputs spec problem trainSet validationSet of
     Left err -> pure (Left err)
     Right (trialCount, parallelism, maxBudget) ->
       case validateExactRunSeed runSeed spec problem trialCount of
         Left err -> pure (Left err)
         Right () ->
-          go
-            trialCount
-            parallelism
-            maxBudget
-            emptyExactRungHistory
-            []
-            [0 .. trialCount - 1]
+          case naturalToInt "tuning scheduler eta" (tuningSchedulerEta (tuningExecutionScheduler spec)) of
+            Left err -> pure (Left err)
+            Right eta -> do
+              let slices = exactCohortSlices spec trialCount parallelism eta maxBudget
+              restoredE <- sweepRestore store
+              case restoredE >>= validateRestored slices of
+                Left err -> pure (Left err)
+                Right restored -> do
+                  let completed = concatMap checkpointResults restored
+                      rungHistory = case reverse restored of
+                        [] -> emptyExactRungHistory
+                        latest : _ ->
+                          ExactRungHistory
+                            (Map.fromList (checkpointPrunerHistory latest))
+                            (Map.fromList (checkpointSchedulerHistory latest))
+                  go
+                    trialCount
+                    parallelism
+                    maxBudget
+                    (length restored)
+                    rungHistory
+                    completed
+                    (drop (length restored) slices)
  where
-  go _ _ _ _ completed [] =
+  validateRestored slices restored
+    | fmap checkpointCohort restored /= [0 .. length restored - 1] =
+        Left "restored cohort checkpoints are not the contiguous leading cohorts of the plan"
+    | length restored > length slices = Left "restored cohort checkpoints exceed the plan"
+    | or
+        [ List.sort (fmap trialResultIndex (checkpointResults checkpoint)) /= slice
+        | (checkpoint, slice) <- zip restored slices
+        ] =
+        Left "restored cohort checkpoint trials do not match the plan's cohort slices"
+    | otherwise = Right restored
+  go _ _ _ _ _ completed [] =
     pure (Right (List.sortOn trialResultIndex completed))
-  go trialCount parallelism maxBudget rungHistory completed remaining = do
+  go trialCount parallelism maxBudget cohortIndex rungHistory completed (cohort : rest) = do
     let etaE =
           naturalToInt "tuning scheduler eta" (tuningSchedulerEta (tuningExecutionScheduler spec))
     case etaE of
       Left err -> pure (Left err)
       Right eta -> do
-        let width = exactSchedulerCohortWidth spec trialCount parallelism eta
-            (cohort, rest) = splitAt width remaining
-            samplerHistory = adaptiveHistoryForExecutionSpec spec completed
+        let samplerHistory = adaptiveHistoryForExecutionSpec spec completed
+            rungBudgets = exactCohortRungBudgets spec trialCount eta maxBudget cohortIndex
         cohortE <-
           executeExactTrialCohort
+            observer
             device
             runSeed
             spec
@@ -743,17 +1040,31 @@ trialObjectiveResultsWithDeviceForExecutionSpec device runSeed spec problem base
             maxBudget
             rungHistory
             samplerHistory
+            rungBudgets
             cohort
         case cohortE of
           Left err -> pure (Left err)
-          Right (results, rungHistory') ->
-            go
-              trialCount
-              parallelism
-              maxBudget
-              rungHistory'
-              (completed <> results)
-              rest
+          Right (results, rungHistory') -> do
+            persisted <-
+              sweepPersist
+                store
+                ExactCohortCheckpoint
+                  { checkpointCohort = cohortIndex
+                  , checkpointResults = results
+                  , checkpointPrunerHistory = Map.toAscList (exactPrunerRungHistory rungHistory')
+                  , checkpointSchedulerHistory = Map.toAscList (exactSchedulerRungHistory rungHistory')
+                  }
+            case persisted of
+              Left err -> pure (Left err)
+              Right () ->
+                go
+                  trialCount
+                  parallelism
+                  maxBudget
+                  (cohortIndex + 1)
+                  rungHistory'
+                  (completed <> results)
+                  rest
 
 -- | Execute an exact normalized tuning spec against the legacy synthetic
 -- objective.  This is the truthful compatibility boundary for host/worker
@@ -767,8 +1078,22 @@ trialObjectiveResultsWithDeviceForSyntheticExecutionSpec
   -> Int
   -> TuningExecutionSpec
   -> IO (Either Text [TrialObjectiveResult])
-trialObjectiveResultsWithDeviceForSyntheticExecutionSpec device runSeed spec =
-  trialObjectiveResultsWithDeviceForExecutionSpec
+trialObjectiveResultsWithDeviceForSyntheticExecutionSpec =
+  trialObjectiveResultsWithDeviceForSyntheticExecutionSpecStored noExactSweepStore
+
+-- | The synthetic exact sweep with durable cohort checkpoints: it restores the
+-- completed leading cohorts from the store, continues, and persists each further
+-- cohort, exactly as the dataset-backed sweep does.
+trialObjectiveResultsWithDeviceForSyntheticExecutionSpecStored
+  :: ExactSweepStore
+  -> MlpDevice
+  -> Int
+  -> TuningExecutionSpec
+  -> IO (Either Text [TrialObjectiveResult])
+trialObjectiveResultsWithDeviceForSyntheticExecutionSpecStored store device runSeed spec =
+  trialObjectiveResultsWithDeviceForExecutionSpecStored
+    store
+    noTrialObserver
     device
     runSeed
     spec
@@ -859,8 +1184,102 @@ exactSchedulerCohortWidth spec trialCount parallelism _eta =
     ASHA -> parallelism
     Hyperband -> parallelism
 
+-- | One bracket of standard Hyperband (Li et al. 2017). @s@ is the bracket index,
+-- the trials are the configurations it starts with, and the rungs are the update
+-- budgets below the ceiling at which it keeps the best @1/eta@ of its trials; the
+-- ceiling itself is the final rung.
+data HyperbandBracket = HyperbandBracket
+  { hyperbandBracketIndex :: !Int
+  , hyperbandBracketTrials :: !Int
+  , hyperbandBracketRungs :: ![Int]
+  }
+  deriving stock (Eq, Show)
+
+-- | The brackets for a trial budget, ceiling and eta. With @R@ the ceiling and
+-- @sMax = floor (log_eta R)@, bracket @s@ (run from @sMax@ down to @0@) starts at
+-- @ceil (R / eta^s)@ updates and has rungs @ceil (R / eta^(s-i))@ for @i < s@. The
+-- standard start sizes @ceil ((sMax+1) * eta^s / (s+1))@ define the proportions in
+-- which the plan's total trial budget is split (every active bracket gets at least
+-- one trial; leftovers go to the largest remainders, larger @s@ first). If there are
+-- fewer trials than brackets, the brackets with the largest @s@ are used.
+hyperbandBrackets :: Int -> Int -> Int -> [HyperbandBracket]
+hyperbandBrackets trialCount eta maxBudget =
+  [ HyperbandBracket s n (bracketRungs s)
+  | (s, n) <- zip active allocation
+  ]
+ where
+  sMax
+    | eta < 2 = 0
+    | otherwise = length (takeWhile (<= toInteger maxBudget) (iterate (* toInteger eta) 1)) - 1
+  active = take (min trialCount (sMax + 1)) [sMax, sMax - 1 .. 0]
+  weights = [ceilDivide (toInteger (sMax + 1) * toInteger eta ^ s) (toInteger s + 1) | s <- active]
+  totalWeight = sum weights
+  extra = toInteger trialCount - toInteger (length active)
+  shares = [(extra * weight) `divMod` totalWeight | weight <- weights]
+  leftover = fromInteger (extra - sum (fmap fst shares)) :: Int
+  bonusOrder =
+    fmap snd (take leftover (List.sortOn (first negate) (zip (fmap snd shares) [0 :: Int ..])))
+  allocation =
+    [ 1 + fromInteger share + (if position `elem` bonusOrder then 1 else 0)
+    | (position, (share, _)) <- zip [0 :: Int ..] shares
+    ]
+  ceilDivide numerator denominator = (numerator + denominator - 1) `div` denominator
+  bracketRungs s =
+    List.nub
+      [ budget
+      | i <- [0 .. s - 1]
+      , let budget = fromInteger (ceilDivide (toInteger maxBudget) (toInteger eta ^ (s - i)))
+      , budget < maxBudget
+      ]
+
+-- | The trial indices of each cohort, in execution order. A cohort is the unit a
+-- sweep can be checkpointed and resumed at.
+exactCohortSlices :: TuningExecutionSpec -> Int -> Int -> Int -> Int -> [[Int]]
+exactCohortSlices spec trialCount parallelism eta maxBudget =
+  case tuningSchedulerKind (tuningExecutionScheduler spec) of
+    Hyperband ->
+      let sizes = fmap hyperbandBracketTrials (hyperbandBrackets trialCount eta maxBudget)
+          starts = scanl (+) 0 sizes
+       in [[start .. start + size - 1] | (start, size) <- zip starts sizes]
+    _ -> chunksOf (exactSchedulerCohortWidth spec trialCount parallelism eta) [0 .. trialCount - 1]
+
 exactRungBudgets :: TuningExecutionSpec -> Int -> Int -> [(Int, Bool)]
-exactRungBudgets spec eta maxBudget =
+exactRungBudgets spec eta maxBudget = exactRungBudgetsWith spec maxBudget (defaultSchedulerPowers eta maxBudget)
+
+-- | The checkpoints of one cohort: a Hyperband bracket has its own rungs, every
+-- other scheduler shares one rung ladder.
+exactCohortRungBudgets :: TuningExecutionSpec -> Int -> Int -> Int -> Int -> [(Int, Bool)]
+exactCohortRungBudgets spec trialCount eta maxBudget cohortIndex =
+  case tuningSchedulerKind (tuningExecutionScheduler spec) of
+    Hyperband ->
+      case drop cohortIndex (hyperbandBrackets trialCount eta maxBudget) of
+        bracket : _ -> exactRungBudgetsWith spec maxBudget (hyperbandBracketRungs bracket)
+        [] -> exactRungBudgetsWith spec maxBudget []
+    _ -> exactRungBudgets spec eta maxBudget
+
+-- | The checkpoints that apply to one trial, by the cohort it belongs to.
+exactRungBudgetsForTrial :: TuningExecutionSpec -> Int -> Int -> Int -> [(Int, Bool)]
+exactRungBudgetsForTrial spec eta maxBudget index =
+  case tuningSchedulerKind (tuningExecutionScheduler spec) of
+    Hyperband ->
+      let trialCount = fromIntegral (tuningExecutionTrials spec)
+          slices = exactCohortSlices spec trialCount (fromIntegral (tuningExecutionParallelism spec)) eta maxBudget
+       in case [cohort | (cohort, slice) <- zip [0 ..] slices, index `elem` slice] of
+            cohort : _ -> exactCohortRungBudgets spec trialCount eta maxBudget cohort
+            [] -> exactRungBudgets spec eta maxBudget
+    _ -> exactRungBudgets spec eta maxBudget
+
+defaultSchedulerPowers :: Int -> Int -> [Int]
+defaultSchedulerPowers eta maxBudget = takeSchedulerPowers 1
+ where
+  takeSchedulerPowers current
+    | current >= maxBudget = []
+    | eta <= 1 = [current]
+    | current > maxBudget `div` eta = [current]
+    | otherwise = current : takeSchedulerPowers (current * eta)
+
+exactRungBudgetsWith :: TuningExecutionSpec -> Int -> [Int] -> [(Int, Bool)]
+exactRungBudgetsWith spec maxBudget schedulerPowers =
   Map.toAscList . Map.fromListWith (||) $
     case tuningSchedulerKind scheduler of
       Fifo
@@ -873,12 +1292,6 @@ exactRungBudgets spec eta maxBudget =
  where
   scheduler = tuningExecutionScheduler spec
   pruner = tuningExecutionPruner spec
-  schedulerPowers = takeSchedulerPowers 1
-  takeSchedulerPowers current
-    | current >= maxBudget = []
-    | eta <= 1 = [current]
-    | current > maxBudget `div` eta = [current]
-    | otherwise = current : takeSchedulerPowers (current * eta)
   prunerCheckpoint
     | tuningPrunerKind pruner == NoPruner = []
     | otherwise = [prunerEvaluationBudget]
@@ -895,7 +1308,8 @@ exactPrunerEvaluationBudget spec maxBudget =
     )
 
 executeExactTrialCohort
-  :: MlpDevice
+  :: TrialObserver
+  -> MlpDevice
   -> Int
   -> TuningExecutionSpec
   -> CanonicalProblem
@@ -906,9 +1320,10 @@ executeExactTrialCohort
   -> Int
   -> ExactRungHistory
   -> [TrialObjectiveResult]
+  -> [(Int, Bool)]
   -> [Int]
   -> IO (Either Text ([TrialObjectiveResult], ExactRungHistory))
-executeExactTrialCohort device runSeed spec problem baseConfig trainSet validationSet parallelism maxBudget rungHistory samplerHistory trialIndices = do
+executeExactTrialCohort observer device runSeed spec problem baseConfig trainSet validationSet parallelism maxBudget rungHistory samplerHistory rungBudgets trialIndices = do
   let etaE =
         naturalToInt "tuning scheduler eta" (tuningSchedulerEta (tuningExecutionScheduler spec))
   case etaE of
@@ -917,12 +1332,15 @@ executeExactTrialCohort device runSeed spec problem baseConfig trainSet validati
       initialised <-
         mapConcurrentlyBounded
           parallelism
-          (initialiseExactTrial runSeed spec problem baseConfig trainSet validationSet samplerHistory)
+          ( observeTrial observer
+              . initialiseExactTrial runSeed spec problem baseConfig trainSet validationSet samplerHistory
+          )
           trialIndices
       case sequence initialised of
         Left err -> pure (Left err)
         Right runtimes ->
           runExactRungs
+            observer
             device
             spec
             parallelism
@@ -931,7 +1349,7 @@ executeExactTrialCohort device runSeed spec problem baseConfig trainSet validati
             rungHistory
             []
             runtimes
-            (exactRungBudgets spec eta maxBudget)
+            rungBudgets
 
 initialiseExactTrial
   :: Int
@@ -978,7 +1396,8 @@ initialiseExactTrial runSeed spec problem baseConfig trainSet validationSet hist
           trainingE
 
 runExactRungs
-  :: MlpDevice
+  :: TrialObserver
+  -> MlpDevice
   -> TuningExecutionSpec
   -> Int
   -> Int
@@ -988,17 +1407,17 @@ runExactRungs
   -> [ExactTrialRuntime]
   -> [(Int, Bool)]
   -> IO (Either Text ([TrialObjectiveResult], ExactRungHistory))
-runExactRungs _ _ _ _ _ history terminal [] _ =
+runExactRungs _ _ _ _ _ _ history terminal [] _ =
   pure (Right (List.sortOn trialResultIndex terminal, history))
-runExactRungs _ _ _ _ _ history terminal runtimes [] =
+runExactRungs _ _ _ _ _ _ history terminal runtimes [] =
   pure $ do
     reached <- traverse (finishExactRuntime ReachedMaxBudget) runtimes
     Right (List.sortOn trialResultIndex (terminal <> reached), history)
-runExactRungs device spec parallelism eta maxBudget history terminal runtimes ((budget, isSchedulerRung) : remainingBudgets) = do
+runExactRungs observer device spec parallelism eta maxBudget history terminal runtimes ((budget, isSchedulerRung) : remainingBudgets) = do
   advanced <-
     mapConcurrentlyBounded
       parallelism
-      (advanceExactRuntimeTo device spec budget)
+      (observeTrial observer . advanceExactRuntimeTo device spec budget)
       runtimes
   case sequence advanced of
     Left err -> pure (Left err)
@@ -1015,6 +1434,7 @@ runExactRungs device spec parallelism eta maxBudget history terminal runtimes ((
                   )
           | not isSchedulerRung ->
               runExactRungs
+                observer
                 device
                 spec
                 parallelism
@@ -1029,6 +1449,7 @@ runExactRungs device spec parallelism eta maxBudget history terminal runtimes ((
                 Left err -> pure (Left err)
                 Right (history'', schedulerStopped, continuing) ->
                   runExactRungs
+                    observer
                     device
                     spec
                     parallelism
@@ -1060,7 +1481,13 @@ advanceExactRuntimeTo device spec budget runtime =
             Left err -> pure (Left err)
             Right training -> do
               measurementE <- Architecture.measureExactArchitectureValidation device training
-              pure $ do
+              -- Evaluate the rung inside this (concurrently launched) computation.
+              -- A bare @pure@ would return the objective, and the whole training
+              -- chain it depends on, as an unevaluated thunk that the cohort's
+              -- sequential @sequence@ then forces on a single thread, so the
+              -- planned concurrency would be nominal and the cohort's live state
+              -- would be held until then.
+              evaluate $ do
                 measurement <- measurementE
                 objective <- measuredRungObjective spec measurement
                 if isNaN objective || isInfinite objective
@@ -1141,10 +1568,11 @@ applyExactScheduler spec eta budget history runtimes = do
   let schedulerKind = tuningSchedulerKind (tuningExecutionScheduler spec)
       keepCount values = max 1 ((length values + eta - 1) `div` eta)
   case schedulerKind of
-    Hyperband -> Left "exact Hyperband execution requires explicit bracket semantics"
     ASHA -> applyAshaSchedulerAtRung spec eta budget history runtimes
     Fifo -> Right (history, [], runtimes)
-    SuccessiveHalving -> do
+    -- A Hyperband bracket is one cohort that halves exactly like successive halving:
+    -- brackets never compare trials with each other.
+    _ -> do
       let selected = take (keepCount ranked) ranked
           selectedIndices = fmap exactRuntimeIndex selected
           stopped = filter ((`notElem` selectedIndices) . exactRuntimeIndex) runtimes
@@ -1533,7 +1961,7 @@ validateExactTerminalResult spec eta maxBudget result = do
       updates = fmap trialObservationUpdates observations
       executed = trialResultUpdatesExecuted result
       disposition = trialResultDisposition result
-      validRungs = exactRungBudgets spec eta maxBudget
+      validRungs = exactRungBudgetsForTrial spec eta maxBudget (trialResultIndex result)
       validBudgets = fmap fst validRungs
       expectedPrefix = takeWhile (<= executed) validBudgets
   if null observations
@@ -2470,7 +2898,7 @@ parseTuningExecutionSpec encoded =
             dataset <- decodeTextHex "dataset" encodedDataset
             model <- decodeTextHex "model" encodedModel
             samplerKind <- requiredParsed "sampler" samplerFromText encodedSampler
-            samplerSeed <- readField "sampler seed" encodedSamplerSeed
+            decodedSamplerSeed <- readField "sampler seed" encodedSamplerSeed
             startupTrials <- readField "sampler startup trials" encodedStartupTrials
             schedulerKind <- requiredParsed "scheduler" schedulerFromText encodedScheduler
             eta <- readField "scheduler eta" encodedEta
@@ -2499,7 +2927,7 @@ parseTuningExecutionSpec encoded =
                     { tuningExecutionName = name
                     , tuningExecutionDataset = dataset
                     , tuningExecutionModel = model
-                    , tuningExecutionSampler = TuningSampler samplerKind samplerSeed startupTrials
+                    , tuningExecutionSampler = TuningSampler samplerKind decodedSamplerSeed startupTrials
                     , tuningExecutionScheduler =
                         TuningScheduler schedulerKind eta maxBudget schedulerParallelism
                     , tuningExecutionPruner = TuningPruner prunerKind warmup percentileValue
@@ -2658,11 +3086,6 @@ validateTuningConfig config = do
   requirePositive "tuning scheduler eta" (tuningSchedulerEta scheduler)
   if tuningSchedulerKind scheduler /= Fifo && tuningSchedulerEta scheduler < 2
     then Left "non-Fifo tuning scheduler eta must be at least 2"
-    else Right ()
-  if tuningSchedulerKind scheduler == Hyperband
-    then
-      Left
-        "exact Hyperband execution is unavailable until bracket count and start-budget semantics are configured"
     else Right ()
   requirePositive "tuning scheduler max budget" (tuningSchedulerMaxBudget scheduler)
   requirePositive "tuning scheduler parallelism" (tuningSchedulerParallelism scheduler)

@@ -1,6 +1,7 @@
 # Unit Testing Policy
 
 **Status**: Authoritative source
+**Canonical contracts**: project-unit-testing-policy
 **Supersedes**: N/A
 **Referenced by**: [engineering index](README.md), [documentation standards](../documentation_standards.md), [root README](../../README.md), [determinism contract](determinism_contract.md), [training workloads](training_workloads.md), [product completion contract](product_completion_contract.md), [JIT code-generation architecture](jit_codegen_architecture.md), [typed run contract](run_contract.md), [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 261](../../DEVELOPMENT_PLAN/phase-261-contract-driven-live-execution-integration-journal.md), [Phase 262](../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md), [Phase 272](../../DEVELOPMENT_PLAN/phase-272-apple-integration-e2e-and-attestation.md), [Phase 277](../../DEVELOPMENT_PLAN/phase-277-negative-control-suite.md), [Phase 280](../../DEVELOPMENT_PLAN/phase-280-runcontract-negative-controls-request-and-event-fixtures.md), [Phase 281](../../DEVELOPMENT_PLAN/phase-281-runcontract-negative-controls-journal-fixtures-and-reducer-p.md), [Phase 282](../../DEVELOPMENT_PLAN/phase-282-runcontract-negative-controls-lifecycle-and-per-row-registra.md), [Phase 285](../../DEVELOPMENT_PLAN/phase-285-contract-driven-per-model-evidence.md)
 **Generated sections**: none
@@ -13,6 +14,25 @@
 > `276`, `279`–`281`, and `284` — the doctrine-category mapping,
 > and the integration/e2e verification boundary for typed run contracts.
 
+## Behavioral realness and metric authority
+
+The [Phase 300](../../DEVELOPMENT_PLAN/phase-300-behavioral-realness.md)
+controls keep weight dependence separate from learning correctness. Positive
+weights come from bounded actual Adam updates; aliases, helpers and imported
+functions do not affect the behavioral verdict.
+
+A reported metric and its self-computed hash remain a forgeable DTO.
+`Realness.observeAdmittedMetric` instead consumes a production Store-admitted
+completed checkpoint and executes its serving graph over the admitted physical
+weight snapshot. Only this
+opaque observation can support `admitObservedRow`; raw `admitRow` always refuses
+measurement authority. Admission checks the requested checkpoint, architecture,
+metric and the production device witness's substrate, backend, kernel hash,
+canonical physical artifact path, artifact hash and executed identity. A
+transplanted observation or changed field refuses. Controlled physical
+checkpoint fixtures establish this engineering boundary; complete scientific
+rows, actual device execution and convergence retain their ordered owners.
+
 ## Current Status
 
 **Refactor boundary.** The campaign/resource contracts below are targets. Current
@@ -21,6 +41,30 @@ this documentation change. The [ordered execution plan](../../DEVELOPMENT_PLAN/R
 resolves current owners and transfers from superseded phase IDs. Historical
 phase references below retain their original scope; they are not an alternate
 execution order or future prerequisites of an earlier phase.
+
+The selected bootstrap controls for current catalogue ownership are
+inventoried in [sprint 290.1](../../DEVELOPMENT_PLAN/phase-290-ordered-plan-and-validation-foundation.md#sprint-2901-catalogue-and-ownership-schema).
+Their focused selectors do not run the complete unit stanza or satisfy later
+hardware, full-suite or real-input acceptance. The declared Linux CPU selections
+and scoped gates passed for sprint 290.1.
+
+The CPU test-identity inventory can be reproduced with
+[`bootstrap/capture-test-inventory.sh`](../../bootstrap/capture-test-inventory.sh)
+inside the admitted Linux CPU project container with the cluster stopped. Build
+the project library first, provide bounded disk-backed `TMPDIR`, and enforce the
+applicable one-job, 3-GiB GHC heap and container limits. The command rejects
+ambient `TASTY_` variables, hashes each executable before and after listing,
+checks the source stamp, and writes a candidate under `.build/runtime/validation/`.
+It lists cases without running them; it does not itself admit hardware, prove
+assertions, or stage a retained record. Capture scripts are outside the code-root
+source digest and must be reviewed with the structured record.
+
+Source-digest acquisition evaluates the digest before returning from IO. The
+Phase 290 status control retains multiple unforced results and measures live
+bytes after GC before comparing the hashes; retaining results must not retain
+one full source snapshot per observation. The digest algorithm and freshness
+checks are unchanged. Source-bound validation after a reader repair follows the
+[ordered plan](../../DEVELOPMENT_PLAN/ordered-execution-plan.md).
 
 
 **Implemented today.** `jitml-sl-canonicals` asserts the current literal trained
@@ -1066,8 +1110,8 @@ numerical-methods repository; floating-point reduction order, transcendental
 implementations, RNG host word size, and BLAS/DNN dispatch all vary across
 substrates and toolchain pins. Committing `.txt` / `.json` / `.bin` files
 of hardcoded SL training curves, RL trajectories, RL reward distributions,
-AlphaZero transcripts, sampler trial values, or per-tensor cross-substrate
-deltas would harden the producing host's floating-point behavior into the
+AlphaZero transcripts, sampler trial values, per-tensor cross-substrate
+deltas, or wall-clock performance numbers would harden the producing host's floating-point behavior into the
 repository, giving a false sense of authority that whichever host wrote
 the fixture first defines correctness. Numerical correctness is asserted
 through:
@@ -1075,9 +1119,14 @@ through:
 - **Run-to-run determinism** — two fresh runs on the same substrate / same
   seed produce bit-identical outputs, compared against each other, never
   against a stored file.
-- **Statistical convergence assertions** — the median over a fixed-seed pool
-  clears a sanity threshold derived from the literature reference at test
-  time; the threshold is not committed as a per-substrate fixture.
+- **Measured qualification** — compact supervised learning uses the
+  five-training-seed paired learning contract. Native RL additionally requires
+  paired initial/reference comparisons alongside its unchanged fixed-five
+  quality requirements; reference equality is allowed only at an independently
+  proved optimum. Authenticated acquisition and actual qualification remain
+  separate from mathematical DATA comparisons. The
+  [threshold methodology](../../README.md#threshold-methodology) retains the
+  applicable criteria and provenance.
 - **Property tests** — finite gradients, monotonically-decreasing training
   loss, monotone evaluator reward over a sliding window, codec round-trips,
   legal-move generation, terminal detection.

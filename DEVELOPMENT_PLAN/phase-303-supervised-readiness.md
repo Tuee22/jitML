@@ -9,8 +9,9 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
-no software, hardware, scientific or qualification pass.
+**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Retained historical validation**: On `bac99960…`, all eight 303.1 controls passed in 62.08 seconds and all 104 affected served-metric/compact-qualification regressions passed in 9.03 seconds. The two literal scoped records and seven measurement reports retain that source. Held-out sampled growth was 346,956,136 bytes against the unchanged 402,653,184-byte ceiling. Source-58 failures retain both fixture backend-witness mismatches and the held-out sampled-growth breach; source-46 diagnostics retain their corrected fixture identity and detached vector capacity. Those measurements establish neither current-source acceptance nor literal training, data provenance or scientific qualification.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
@@ -50,10 +51,10 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 303.1: Working-set and allocation controls
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/SL/TrainingExecution.hs`, `src/JitML/Product/SupervisedQualification.hs`, `src/JitML/Product/SupervisedCohortPlan.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/SL/Architecture.hs`, `src/JitML/Product/ServedMetric.hs`, `src/JitML/Product/SupervisedQualification.hs`, `test/unit/SupervisedMemoryControls.hs`, `test/unit/SupervisedQualification.hs`, `src/JitML/Product/StatusLoader.hs`, `src/JitML/Product/ValidationRecord.hs`, and the existing scoped inventory/record machinery.
 **Docs to update**: `phase-303-supervised-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
-**Blocked by**: Sprint `302.2`.
+**Blocked by**: Sprint `302.4`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
 **Validation hardware**: linux-cpu.
 
@@ -81,13 +82,12 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Sprint 303.2: Targeted learning correction and affected-pass checks
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/SL/TrainingExecution.hs`, `src/JitML/Product/SupervisedQualification.hs`, `src/JitML/Product/SupervisedCohortPlan.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/SL/TrainingExecution.hs`, `src/JitML/Product/SupervisedQualification.hs`, `src/JitML/Product/SupervisedCohortPlan.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-303-supervised-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `303.1`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -117,8 +117,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Required inherited detail
 

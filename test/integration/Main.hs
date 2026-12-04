@@ -33,7 +33,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text.IO
 import Data.Word (Word32, Word64)
-import System.Environment (lookupEnv, unsetEnv)
+import Dhall qualified
+import System.Environment (getExecutablePath, lookupEnv, unsetEnv)
 import System.Exit (ExitCode (..))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Timeout qualified as Timeout
@@ -74,6 +75,7 @@ import JitML.Bootstrap
   , topicStatsPollDecision
   , uniformImageId
   )
+import JitML.CLI.Output qualified as CLIOutput
 import JitML.Checkpoint.Format qualified as Checkpoint
 import JitML.Checkpoint.Store qualified as CheckpointStore
 import JitML.Checkpoint.WeightCodec qualified as WeightCodec
@@ -93,6 +95,7 @@ import JitML.Cluster.Resources qualified as NumericalResources
 import JitML.Cluster.Resources qualified as Resources
 import JitML.Cluster.StatefulPV qualified as StatefulPV
 import JitML.Cluster.Storage qualified as Storage
+import JitML.Product.ValidationRecord qualified as ValidationRecord
 
 import JitML.Coordinator.Topology
   ( ProtocolRoute (..)
@@ -235,6 +238,7 @@ import JitML.Training.Budget qualified as TrainingBudget
 import JitML.Tune.Catalog qualified as Tune
 import JitML.Tune.Resume qualified as TuneResume
 import Network.Socket qualified as Socket
+import SupervisedReadinessControls qualified
 import System.Directory
   ( canonicalizePath
   , copyFile
@@ -247,6 +251,7 @@ import System.Directory
   , removeFile
   )
 import System.FilePath (isAbsolute, takeDirectory, (</>))
+import TuningLiveControls qualified
 
 -- | A completed legacy generic V1 fixture. Its non-supervised budget is
 -- deliberate: a supervised completion budget categorically makes V1
@@ -2629,2756 +2634,2824 @@ assertListObjectsFailureContains expected result =
 
 main :: IO ()
 main = do
+  identity <- lookupEnv "JITML_INVENTORY_TEST_IDENTITY"
+  case identity of
+    Just "1" -> do
+      path <- getExecutablePath
+      digest <- ValidationRecord.sha256Hex <$> Data.ByteString.readFile path
+      CLIOutput.writeLineIO (ValidationRecord.inventoryTestMarker <> digest)
+    _ -> pure ()
   productScenarioStartup <- consumeProductScenarioIntegrationStartup
   defaultMain $
     testGroup
       "jitml-integration"
-      [ testCase "ProductScenario startup capabilities are cleared before Tasty workers start" $ do
-          remaining <-
-            traverse lookupEnv productScenarioStartupEnvironmentVariableNames
-          remaining
-            @?= replicate
-              (length productScenarioStartupEnvironmentVariableNames)
-              Nothing
-      , testCase "Phase 276: retained product aggregate is derived from all three pinned lane journals" $ do
-          result <- ProductAggregation.readRetainedProductAggregation
-          case result of
-            Left errors -> assertFailure (show errors)
-            Right aggregate -> do
-              fmap ProductAggregation.productAggregateRowId (ProductAggregation.productAggregationRows aggregate)
-                @?= fmap ProductMatrix.rowId ProductMatrix.allProductRows
-              ProductAggregation.productAggregationCellCount aggregate
-                @?= 3
-                * length ProductMatrix.allProductRows
-      , testCase "runStreaming captures a fixture process" $ do
-          outcome <- runStreaming defaultSubprocessEnv (subprocess "/bin/echo" ["subprocess-ok"])
-          assertProcessExitCode "echo fixture" ExitSuccess outcome
-          assertProcessStreamEquals "echo fixture" ProcessStdout "subprocess-ok\n" outcome
-          assertProcessStreamEquals "echo fixture" ProcessStderr "" outcome
-      , testCase
-          "Phase 240: linux-cpu serves the reloaded supervised graph through oneDNN and rejects tampered envelopes"
-          $ do
-            (manifest, weights) <-
-              either (assertFailure . Text.unpack) pure phase240SupervisedGraphEnvelope
-            let probeInput = [0.5, -0.25, 0.75]
-            env <- buildEnv defaultGlobalFlags
-            -- Device (oneDNN) served read path: reconstruct -> refine -> the
-            -- Phase 234 batched oneDNN device forward, transforms outside.
-            served <-
-              Local.runLinuxCpuWeightedCheckpointInference env manifest weights probeInput
-            -- Pure oracle: reconstruct -> runLayerGraph, identical transforms
-            -- outside the graph. Asserts the device forward matches the pure
-            -- runLayerGraph oracle within the f32 tolerance for the dense graph.
-            oracle <-
-              CheckpointStore.runSupervisedGraphCheckpointInference manifest weights probeInput
-            case (served, oracle) of
-              (Right servedValues, Right oracleValues) -> do
-                length servedValues @?= length oracleValues
-                for_ (zip servedValues oracleValues) $ \(deviceValue, oracleValue) ->
-                  assertBool
-                    ( "Phase 240 device served output "
-                        <> show deviceValue
-                        <> " differs from the pure runLayerGraph oracle "
-                        <> show oracleValue
-                        <> " beyond the 1e-3 f32 tolerance"
-                    )
-                    (abs (deviceValue - oracleValue) <= 1.0e-3)
-              (Left err, _) ->
-                assertFailure ("Phase 240 device serving unexpectedly failed: " <> Text.unpack err)
-              (_, Left err) ->
-                assertFailure ("Phase 240 pure oracle unexpectedly failed: " <> Text.unpack err)
-            -- Tamper A (mutate a node): duplicate a reloaded graph node name so
-            -- the refinement gate rejects the envelope fail-closed, before any
-            -- execution difference could hide it.
-            nodeTamper <-
-              Local.runLinuxCpuWeightedCheckpointInference
-                env
-                (phase240DuplicateNodeName manifest)
-                weights
-                probeInput
-            case nodeTamper of
-              Right values ->
-                assertFailure
-                  ( "Phase 240 tampered-node envelope was served instead of rejected: "
-                      <> show values
-                  )
-              Left err ->
-                assertBool
-                  ("Phase 240 node tamper rejected for the wrong reason: " <> Text.unpack err)
-                  ( "refinement failed" `Text.isInfixOf` err
-                      && "duplicate node name" `Text.isInfixOf` err
-                  )
-            -- Tamper B (mutate the weight blob): a short weight vector no longer
-            -- matches the reloaded graph parameter count and is rejected.
-            weightTamper <-
-              Local.runLinuxCpuWeightedCheckpointInference
-                env
-                manifest
-                (phase240TruncateWeights weights)
-                probeInput
-            case weightTamper of
-              Right values ->
-                assertFailure
-                  ( "Phase 240 tampered weight blob was served instead of rejected: "
-                      <> show values
-                  )
-              Left _ -> pure ()
-      , testCase "runStreaming does not wait on descendant-held stdout pipes" $ do
-          result <-
-            Timeout.timeout 1_000_000 $
-              runStreaming
-                defaultSubprocessEnv
-                (subprocess "sh" ["-c", "(sleep 2 &) ; printf parent-out ; printf parent-err >&2"])
-          case result of
-            Nothing ->
-              assertFailure "runStreaming waited for a descendant process that inherited stdout/stderr"
-            Just outcome -> do
-              assertProcessExitCode "descendant-pipe fixture" ExitSuccess outcome
-              assertProcessStreamEquals "descendant-pipe fixture" ProcessStdout "parent-out" outcome
-              assertProcessStreamEquals "descendant-pipe fixture" ProcessStderr "parent-err" outcome
-      , testCase "failed Job observation renders status, pod states, and logs (Sprint 12.12)" $ do
-          let observation =
-                JobFailureObservation
-                  { failedJobName = "jitml-rl-synthetic"
-                  , failedJobStatus = "Failed:True:BackoffLimitExceeded"
-                  , failedJobDescribe = "job condition Failed=True reason=BackoffLimitExceeded"
-                  , failedJobPods =
-                      [ JobPodObservation
-                          { observedPodName = "pod/jitml-rl-synthetic-abcde"
-                          , observedPodDescribe = "State: Terminated\nReason: Error"
-                          , observedPodLogs = "missing Metal runtime in Linux pod"
-                          }
-                      ]
-                  }
-              rendered = renderJobFailureObservation observation
-          jobStatusIndicatesFailure "Failed:True:BackoffLimitExceeded" @?= True
-          assertBool
-            "failure summary should include the failed Job name"
-            ("jitml-rl-synthetic" `Text.isInfixOf` rendered)
-          assertBool
-            "failure summary should include pod container state"
-            ("State: Terminated" `Text.isInfixOf` rendered)
-          assertBool
-            "failure summary should include pod logs"
-            ("missing Metal runtime in Linux pod" `Text.isInfixOf` rendered)
-      , testCase "daemon log collection spans both command roles after the role split" $ do
-          let rendered = renderSubprocess (daemonLogSubprocess (Just "2m"))
-          assertBool
-            "daemon logs omit an Engine or Coordinator command-role pod"
-            ("jitml.role in (engine,coordinator)" `Text.isInfixOf` rendered)
-          assertBool
-            "daemon logs are not restricted to the two daemon Deployments"
-            ("app in (jitml-service,jitml-coordinator)" `Text.isInfixOf` rendered)
-          assertBool
-            "daemon logs still use the removed single-deployment selector"
-            (not ("app=jitml-service" `Text.isInfixOf` rendered))
-      , testCase "temporary Kubernetes Job cleanup owns its RunConfig ConfigMap" $ do
-          fmap renderSubprocess (temporaryKubernetesJobCleanupCommands "jitml-train-fixture")
-            @?= [ "kubectl --kubeconfig ./.build/jitml.kubeconfig delete job jitml-train-fixture -n platform --ignore-not-found"
-                , "kubectl --kubeconfig ./.build/jitml.kubeconfig delete configmap runconfig-jitml-train-fixture -n platform --ignore-not-found"
-                ]
-      , testCase "owned scenario cleanup retains assertion and typed deletion failures" $ do
-          let cleanupIssue =
-                LiveWorkflow.CleanupIssue
-                  "temporary MinIO deletion returned SETransient"
-          attempted <-
-            Control.Exception.try
-              ( withOwnedScenarioCleanup
-                  "owned-cleanup-regression"
-                  (pure [cleanupIssue])
-                  (assertFailure "representative assertion failed before cleanup")
-              )
-              :: IO (Either OwnedScenarioCleanupFailure ())
-          case attempted of
-            Right () -> assertFailure "owned cleanup regression unexpectedly succeeded"
-            Left failure -> do
-              ownedScenarioCleanupIssues failure @?= [cleanupIssue]
-              case ownedScenarioPrimary failure of
-                Nothing -> assertFailure "the assertion primary was discarded"
-                Just primary ->
-                  assertBool
-                    "the assertion primary detail was discarded"
-                    ( "representative assertion failed before cleanup"
-                        `Text.isInfixOf` Text.pack (show primary)
-                    )
-          cleanupOnly <-
-            Control.Exception.try
-              ( withOwnedScenarioCleanup
-                  "owned-cleanup-only-regression"
-                  (pure [cleanupIssue])
-                  (pure ())
-              )
-              :: IO (Either OwnedScenarioCleanupFailure ())
-          case cleanupOnly of
-            Right () -> assertFailure "typed deletion failure was discarded"
-            Left failure -> do
-              case ownedScenarioPrimary failure of
-                Nothing -> pure ()
-                Just primary ->
-                  assertFailure
-                    ("cleanup-only failure gained a primary: " <> show primary)
-              ownedScenarioCleanupIssues failure @?= [cleanupIssue]
-          observedAsyncCleanup <- newIORef []
-          asyncCleanup <-
-            Control.Exception.try
-              ( withOwnedScenarioCleanupObserved
-                  (writeIORef observedAsyncCleanup)
-                  "owned-async-cleanup-regression"
-                  (pure [cleanupIssue])
-                  (Control.Exception.throwIO AsyncCancelled)
-              )
-              :: IO (Either AsyncCancelled ())
-          case asyncCleanup of
-            Right () -> assertFailure "asynchronous cancellation was replaced by success"
-            Left _sameAsyncType -> pure ()
-          readIORef observedAsyncCleanup >>= (@?= [cleanupIssue])
-      , testCase "workflow placement keeps Apple Metal starts host-resident (Sprint 12.12)" $ do
-          let trainingHostTopic =
-                "persistent://public/default/training.host-command.apple-silicon"
-              rlHostTopic =
-                "persistent://public/default/rl.host-command.apple-silicon"
-              tuneHostTopic =
-                "persistent://public/default/tune.host-command.apple-silicon"
-              (trainingStart, trainingPlan) =
-                preparedStartTraining
-                  Training.StartTraining
-                    { Training.stExperimentHash = "placement-training"
-                    , Training.stDhallObjectKey = "experiments/mnist.dhall"
-                    , Training.stSubstrate = AppleSilicon
-                    , Training.stSeed = 42
-                    , Training.stEpochs = 1
-                    , Training.stBatchSize = 32
-                    , Training.stPlanId = ""
-                    , Training.stResolvedPlan = ""
-                    , Training.stTrainingExamples = 64
-                    , Training.stEvaluationExamples = 16
-                    }
-              rlStart substrate =
-                ProtoRl.StartRLRun
-                  { ProtoRl.srlExperimentHash = "placement-rl"
-                  , ProtoRl.srlAlgorithm = "PPO"
-                  , ProtoRl.srlEnvironment = "cartpole"
-                  , ProtoRl.srlSubstrate = substrate
-                  , ProtoRl.srlSeed = 7
-                  , ProtoRl.srlMaxSteps = 64
-                  , ProtoRl.srlEvalEpisodes = 2
-                  }
-              (tuneStart, tunePlan) =
-                preparedStartSweep
-                  ProtoTune.StartSweep
-                    { ProtoTune.ssExperimentHash = "placement-tune"
-                    , ProtoTune.ssDhallObjectKey = "experiments/mnist-tune.dhall"
-                    , ProtoTune.ssSubstrate = AppleSilicon
-                    , ProtoTune.ssSweepSeed = 17
-                    , ProtoTune.ssTrialBudget = 4
-                    , ProtoTune.ssBudgetPerTrial = 100
-                    , ProtoTune.ssSampler = "TPE"
-                    , ProtoTune.ssScheduler = "ASHA"
-                    , ProtoTune.ssPruner = "MedianPruner"
-                    , ProtoTune.ssParallelism = 1
-                    , ProtoTune.ssPromotions = 1
-                    , ProtoTune.ssPlanId = ""
-                    , ProtoTune.ssResolvedPlan = ""
-                    }
-          WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.SlTrain AppleSilicon
-            @?= WorkflowMatrix.WorkflowHostCommandExpected trainingHostTopic
-          WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.RlTrain AppleSilicon
-            @?= WorkflowMatrix.WorkflowHostCommandExpected rlHostTopic
-          WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.Tune AppleSilicon
-            @?= WorkflowMatrix.WorkflowHostCommandExpected tuneHostTopic
-          WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.SlTrain LinuxCPU
-            @?= WorkflowMatrix.WorkflowClusterJobExpected
-          WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.RlTrain LinuxCUDA
-            @?= WorkflowMatrix.WorkflowClusterJobExpected
-          case Workload.planWorkloadPlacement
-            (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
-            BootConfig.Cluster
-            (Workload.ResolvedTrainingLaunch trainingStart trainingPlan) of
-            Right (Workload.WorkloadHostCommand spec) -> do
-              Workload.hostCommandSpecTopicName spec @?= trainingHostTopic
-              Workload.hostCommandSpecPayload spec
-                @?= Training.renderTrainingCommand (Training.TrainingStart trainingStart)
-            other -> assertFailure ("expected typed training host placement, got " <> show other)
-          case Workload.planWorkloadPlacement
-            (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
-            BootConfig.Cluster
-            (Workload.RlLaunch (rlStart AppleSilicon)) of
-            Right (Workload.WorkloadHostCommand spec) -> do
-              Workload.hostCommandSpecTopicName spec @?= rlHostTopic
-              Workload.hostCommandSpecPayload spec
-                @?= ProtoRl.renderRlCommand (ProtoRl.RlStart (rlStart AppleSilicon))
-            other -> assertFailure ("expected typed RL host placement, got " <> show other)
-          case Workload.planWorkloadPlacement
-            (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
-            BootConfig.Cluster
-            (Workload.TuneLaunch tuneStart tunePlan) of
-            Right (Workload.WorkloadHostCommand spec) -> do
-              Workload.hostCommandSpecTopicName spec @?= tuneHostTopic
-              Workload.hostCommandSpecPayload spec
-                @?= ProtoTune.renderTuneCommand (ProtoTune.TuneStart tuneStart)
-            other -> assertFailure ("expected typed tune host placement, got " <> show other)
-          case Workload.planWorkloadPlacement
-            (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
-            BootConfig.Cluster
-            (Workload.RlLaunch (rlStart LinuxCPU)) of
-            Right (Workload.WorkloadClusterJob spec) -> do
-              Workload.clusterJobResource spec @?= KubeResource "job/jitml-rl-placement-rl"
-              assertBool
-                "cluster placement retains the rendered Job manifest"
-                ("name: jitml-rl-placement-rl" `Text.isInfixOf` Workload.clusterJobManifest spec)
-            other -> assertFailure ("expected evidence-bearing cluster Job placement, got " <> show other)
-      , testCase "live Tune fixture matches the registered ProductRow publisher schedule" $ do
-          loaded <-
-            Tune.loadTuningExperiment (Text.unpack (ProductMatrix.experimentConfig registeredTuningRow))
-          config <-
-            case loaded
-              >>= maybe (Left "registered tuning experiment has no tuning config") Right . Tune.tuningExperimentConfig of
-              Left err -> assertFailureWithIO ("cannot load registered tuning schedule: " <> Text.unpack err)
-              Right value -> pure value
-          let raw = registeredTuningStartSweep LinuxCPU "tune-schedule-regression"
-              (prepared, plan) = preparedStartSweep raw
-              trialCount = fromIntegral (ProtoTune.ssTrialBudget prepared)
-              parallelism = fromIntegral (ProtoTune.ssParallelism prepared)
-              updates = fromIntegral (ProtoTune.ssBudgetPerTrial prepared)
-              promotions = fromIntegral (ProtoTune.ssPromotions prepared)
-          ProtoTune.ssSweepSeed prepared @?= registeredTuningSeed
-          ProtoTune.ssTrialBudget prepared @?= registeredTuningTrialBudget
-          ProtoTune.ssBudgetPerTrial prepared
-            @?= registeredTuningPerTrialBudget
-          ProtoTune.ssParallelism prepared
-            @?= fromIntegral Tune.tuningObjectiveParallelism
-          quantityValue (tuningPlanTrials plan)
-            @?= fromIntegral registeredTuningTrialBudget
-          quantityValue (tuningPlanParallelism plan)
-            @?= fromIntegral Tune.tuningObjectiveParallelism
-          quantityValue (tuningPlanPerTrialUpdates plan)
-            @?= fromIntegral registeredTuningPerTrialBudget
-          fromIntegral (Tune.tuningConfigTrials config)
-            @?= registeredTuningTrialBudget
-          results <-
-            case Tune.trialObjectiveResultsForBudget
-              (Tune.tuningSamplerKind (Tune.tuningConfigSampler config))
-              parallelism
-              updates
-              trialCount of
-              Left err -> assertFailureWithIO ("registered tuning schedule failed: " <> Text.unpack err)
-              Right values -> pure values
-          executions <-
-            case Tune.trialExecutions
-              (Tune.tuningSchedulerKind (Tune.tuningConfigScheduler config))
-              (Tune.tuningPrunerKind (Tune.tuningConfigPruner config))
-              promotions
-              results of
-              Left err -> assertFailureWithIO ("registered tuning execution failed: " <> Text.unpack err)
-              Right values -> pure values
-          case [ Tune.trialResultObjective (Tune.trialExecutionResult execution)
-               | execution <- executions
-               , Tune.trialExecutionPromoted execution
-               ] of
-            [] -> assertFailure "registered tuning schedule produced no promoted objective"
-            promotedObjectives ->
-              case ProductConvergence.evaluateConvergence
-                (ProductMatrix.convergenceBar registeredTuningRow)
-                (ProductConvergence.MeasuredMetrics [("best_objective", maximum promotedObjectives)]) of
-                Left err -> assertFailure ("registered tuning bar evaluation failed: " <> Text.unpack err)
-                Right observation ->
-                  assertBool
-                    "registered tuning publisher schedule does not clear its unchanged convergence bar"
-                    (TrainingBudget.convergencePassed observation)
-      , productScenarioIntegrationTests productScenarioStartup
-      , testCase "bootstrap plan includes registry-first publication" $
-          bootstrapPlanSteps LinuxCPU
-            @?= [ "reconcile prerequisite graph for cluster"
-                , "render kind/cluster-linux-cpu.yaml"
-                , "prepare Helm dependencies with helm dependency build chart"
-                , "create/export Kind kubeconfig and copy it to ./.build/jitml.kubeconfig"
-                , "raise Kind-node inotify caps for multi-cluster host readiness"
-                , "prepare substrate-specific stateful PV storage"
-                , "apply jitml-manual StorageClass and manual PVs"
-                , "install MinIO and provision the image-registry bucket"
-                , "build jitml:local, retag jitml-demo:local, and load them into Kind"
-                , "install Pulsar, Envoy Gateway, observability, jitml-service, jitml-demo"
-                , "reconcile app pods to the loaded image identities"
-                , "prove Engine, Coordinator, and public edge readiness"
-                , "write ./.build/runtime/cluster-publication.json"
-                ]
-      , testCase "app image reconcile requires the complete loaded identity set" $ do
-          let loadedImage = "sha256:loaded"
-          appRolloutMatchesLoadedImage 3 loadedImage (replicate 3 loadedImage) @?= True
-          appRolloutMatchesLoadedImage 0 loadedImage [] @?= False
-          appRolloutMatchesLoadedImage 3 loadedImage [loadedImage, loadedImage] @?= False
-          appRolloutMatchesLoadedImage 3 loadedImage [loadedImage, loadedImage, "sha256:stale"]
-            @?= False
-      , testCase "app image evidence waits for deletion-marked rollout residue" $ do
-          let loadedImage = "sha256:" <> Text.replicate 64 "a"
-              staleImage = "sha256:" <> Text.replicate 64 "b"
-              pod metadata ready imageId =
-                "{\"metadata\":{"
-                  <> metadata
-                  <> "},\"status\":{\"containerStatuses\":[{\"ready\":"
-                  <> ready
-                  <> ",\"imageID\":\""
-                  <> imageId
-                  <> "\"}]}}"
-              activeLoaded = pod "" "true" loadedImage
-              activeStale = pod "" "true" staleImage
-              terminatingStale =
-                pod "\"deletionTimestamp\":\"2026-07-16T12:41:13Z\"" "true" staleImage
-              notReady = pod "" "false" loadedImage
-              podList pods = "{\"items\":[" <> Text.intercalate "," pods <> "]}"
-              parsed pods =
-                case parseAppPodImageEvidence (podList pods) of
-                  Nothing -> error "test fixture did not parse"
-                  Just evidence -> evidence
-              exactEvidence = parsed [activeLoaded]
-              deletingEvidence = parsed [activeLoaded, terminatingStale]
-              mixedEvidence = parsed [activeLoaded, activeStale]
-              notReadyEvidence = parsed [notReady]
-          appPodImageEvidenceMatchesLoadedImage 1 loadedImage exactEvidence @?= True
-          appPodImagePollDecision 1 loadedImage 60 exactEvidence
-            @?= AppPodImageConverged
-          appPodImageEvidenceMatchesLoadedImage 1 loadedImage deletingEvidence @?= False
-          appPodImagePollDecision 1 loadedImage 60 deletingEvidence
-            @?= AppPodImageRetry
-          appPodImagePollDecision 1 loadedImage 1 deletingEvidence
-            @?= AppPodImageExhausted
-          appPodImageEvidenceMatchesLoadedImage 1 loadedImage mixedEvidence @?= False
-          appPodImageEvidenceMatchesLoadedImage 1 loadedImage notReadyEvidence @?= False
-      , testCase "Kind node image evidence parses one exact OCI target digest" $ do
-          let digest = "sha256:" <> Text.replicate 64 "a"
-              header = "REF TYPE DIGEST SIZE PLATFORMS LABELS"
-              row =
-                "docker.io/library/jitml:local application/vnd.oci.image.index.v1+json "
-                  <> digest
-                  <> " 6.5GiB linux/amd64 managed"
-          parseContainerdImageListDigest (Text.unlines [header, row])
-            @?= Just digest
-          parseContainerdImageListDigest header @?= Nothing
-          parseContainerdImageListDigest (Text.unlines [header, row, row]) @?= Nothing
-          parseContainerdImageListDigest
-            (Text.unlines [header, Text.replace digest "sha256:short" row])
-            @?= Nothing
-      , testCase "Kind node config evidence requires one uniform non-empty identity" $ do
-          let loadedImage = "sha256:" <> Text.replicate 64 "b"
-              staleImage = "sha256:" <> Text.replicate 64 "c"
-          uniformImageId [Just loadedImage, Just loadedImage] @?= Just loadedImage
-          uniformImageId [Just loadedImage, Nothing] @?= Nothing
-          uniformImageId [Just loadedImage, Just staleImage] @?= Nothing
-          uniformImageId [] @?= Nothing
-          uniformImageId [Just ""] @?= Nothing
-      , testCase "local-topology: kind config carries repo mounts for non-CUDA substrates" $ do
-          let appleConfig = renderKindConfig (kindConfigFor AppleSilicon)
-              cpuConfig = renderKindConfig (kindConfigFor LinuxCPU)
-          assertBool
-            "apple-silicon mounts build cache"
-            ("containerPath: /jitml/.build" `Text.isInfixOf` appleConfig)
-          assertBool "linux-cpu mounts data root" ("containerPath: /jitml/.data" `Text.isInfixOf` cpuConfig)
-          assertBool
-            "apple-silicon does not configure NVIDIA containerd"
-            (not ("runtimes.nvidia" `Text.isInfixOf` appleConfig))
-          assertBool
-            "linux-cpu does not mount NVIDIA toolkit"
-            (not ("nvidia-container-runtime" `Text.isInfixOf` cpuConfig))
-      , testCase "local-topology: one control-plane plus one mounted worker (Phase 42)" $ do
-          let cpuConfig = renderKindConfig (kindConfigFor LinuxCPU)
-              controlPlaneCount =
-                length (Text.breakOnAll "  - role: control-plane" cpuConfig)
-              workerCount =
-                length (Text.breakOnAll "  - role: worker" cpuConfig)
-          controlPlaneCount @?= 1
-          workerCount @?= 1
-          assertBool
-            "worker nodes are labelled as compute-capable"
-            ("jitml.node-role/compute=true" `Text.isInfixOf` cpuConfig)
-          assertBool
-            "both local nodes have the repo build mount"
-            (length (Text.breakOnAll "containerPath: /jitml/.build" cpuConfig) == 2)
-          assertBool
-            "default local config contains no higher-index workers"
-            (not ("worker2" `Text.isInfixOf` cpuConfig || "worker3" `Text.isInfixOf` cpuConfig))
-      , testCase "local-topology: linux-cuda Kind config wires NVIDIA runtime handler (Sprint 4.7)" $ do
-          let cudaConfig = renderKindConfig (kindConfigFor LinuxCUDA)
-          assertBool
-            "linux-cuda worker nodes carry the GPU node label"
-            ( "jitml.substrate/linux-cuda=true,jitml.node-role/compute=true,jitml.runtime/gpu=true"
-                `Text.isInfixOf` cudaConfig
-            )
-          assertBool
-            "linux-cuda configures containerd patches"
-            ("containerdConfigPatches:" `Text.isInfixOf` cudaConfig)
-          assertBool "linux-cuda registers the nvidia runtime" ("runtimes.nvidia" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda runtime uses the NVIDIA binary"
-            ("BinaryName = \"/usr/bin/nvidia-container-runtime\"" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda mounts the repo-owned runtime config"
-            ("containerPath: /etc/nvidia-container-runtime" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda mounts the runtime binary"
-            ("containerPath: /usr/bin/nvidia-container-runtime" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda mounts the host driver root"
-            ("containerPath: /run/nvidia/driver" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda mounts the container CLI library"
-            ("containerPath: /usr/lib/x86_64-linux-gnu/libnvidia-container.so.1" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda mounts the container CLI Go support library"
-            ("containerPath: /usr/lib/x86_64-linux-gnu/libnvidia-container-go.so.1" `Text.isInfixOf` cudaConfig)
-          assertBool
-            "linux-cuda mounts NVML for the NVIDIA container CLI"
-            ("containerPath: /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1" `Text.isInfixOf` cudaConfig)
-      , testCase "route registry renders HTTPRoute manifests" $
-          length (fmap renderHTTPRoute routeRegistry) @?= length routeRegistry
-      , testCase "registry route allows real blob upload finalization" $ do
-          -- Layer uploads, not the API calls around them, are what run long, so
-          -- the /v2 route keeps a timeout above Envoy's default.
-          case filter
-            (Text.isInfixOf "  name: registry")
-            (fmap renderHTTPRoute routeRegistry) of
-            [routeYaml] -> do
-              assertBool
-                "registry route has a request timeout above Envoy's default"
-                ("        request: 120s" `Text.isInfixOf` routeYaml)
-              assertBool
-                "registry route has a backend request timeout above Envoy's default"
-                ("        backendRequest: 120s" `Text.isInfixOf` routeYaml)
-            other ->
-              assertFailure
-                ( "expected exactly one rendered registry route, got "
-                    <> show (length other)
-                )
-      , testCase "EnvoyProxy renderer uses the selected data-plane resource budget" $ do
-          let resources = Resources.defaultClusterResources
-              budget = Resources.gateway resources
-              envoyProxy = Gateway.renderEnvoyProxy resources 9091
-              quantity = Text.Encoding.decodeUtf8 . ByteString.Lazy.toStrict . Aeson.encode
-          assertBool
-            "Envoy data-plane CPU request comes from the selected profile"
-            (("cpu: " <> quantity (Resources.budgetCpuRequest budget)) `Text.isInfixOf` envoyProxy)
-          assertBool
-            "Envoy data-plane memory request comes from the selected profile"
-            (("memory: " <> quantity (Resources.budgetMemoryRequest budget)) `Text.isInfixOf` envoyProxy)
-          assertBool
-            "Envoy data-plane memory limit comes from the selected profile"
-            (("memory: " <> quantity (Resources.budgetMemoryLimit budget)) `Text.isInfixOf` envoyProxy)
-          assertBool
-            "Envoy data-plane CPU limit is explicit"
-            (("cpu: " <> quantity (Resources.budgetCpuLimit budget)) `Text.isInfixOf` envoyProxy)
-          assertBool
-            "Envoy readiness tolerates saturated local Kind workers"
-            ( "readinessProbe:\n                        failureThreshold: 12\n                        periodSeconds: 5\n                        timeoutSeconds: 10"
-                `Text.isInfixOf` envoyProxy
-            )
-          assertBool
-            "Envoy startup tolerates slow xDS recovery"
-            ( "startupProbe:\n                        failureThreshold: 60\n                        periodSeconds: 10\n                        timeoutSeconds: 10"
-                `Text.isInfixOf` envoyProxy
-            )
-          assertBool
-            "shutdown-manager liveness tolerates loaded VM probes"
-            ( "livenessProbe:\n                        failureThreshold: 12\n                        periodSeconds: 10\n                        timeoutSeconds: 5"
-                `Text.isInfixOf` envoyProxy
-            )
-      , testCase "route table matches golden fixture" $ do
-          expected <- Text.IO.readFile "test/snapshots/cluster/route-table.md"
-          renderRouteTable @?= expected
-      , testCase "filesystem HasMinIO honours putBlobIfAbsent and pointer CAS" $
-          withSystemTempDirectory "jitml-fs-minio" $ \root ->
-            runFilesystemMinIO root $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  blobRef = ObjectRef bucket (ObjectKey "blobs/abc.bin")
-                  pointerRef = ObjectRef bucket (ObjectKey "pointers/latest")
-              first <- putBlobIfAbsent blobRef "weights:v1"
-              case first of
-                Right (ETag _) -> pure ()
-                Left err ->
-                  liftIO (assertFailure ("expected first putBlobIfAbsent OK, got: " <> show err))
-              second <- putBlobIfAbsent blobRef "weights:v1"
-              case second of
-                Left (SEConflict _) -> pure ()
-                _ -> liftIO (assertFailure "expected SEConflict on second putBlobIfAbsent")
-              ptr1 <- casPointer pointerRef Nothing "manifest:sha-1"
-              case ptr1 of
-                Right (ETag etag1) -> do
-                  ptr2 <- casPointer pointerRef (Just (ETag etag1)) "manifest:sha-2"
-                  case ptr2 of
-                    Right (ETag _) -> pure ()
-                    Left err ->
-                      liftIO (assertFailure ("expected pointer CAS OK, got: " <> show err))
-                  ptr3 <- casPointer pointerRef (Just (ETag etag1)) "manifest:sha-3"
-                  case ptr3 of
-                    Left (SEConflict _) -> pure ()
-                    _ -> liftIO (assertFailure "expected SEConflict on stale-ETag pointer CAS")
-                Left err ->
-                  liftIO (assertFailure ("expected first casPointer OK, got: " <> show err))
-      , testCase "verified canonical dataset artifact rejects corrupt bytes before decode (Sprint 22.3)" $
-          withSystemTempDirectory "jitml-corrupt-dataset" $ \root ->
-            runFilesystemMinIO root $ do
-              let ref = Dataset.DatasetRef "MNIST" Dataset.TrainSplit 0 "ignored"
-                  payload = Text.Encoding.encodeUtf8 "not the canonical MNIST train image gzip"
-              _ <- putBlobBytesIfAbsent (Dataset.datasetArtifactObjectRef ref Dataset.ImagesArtifact) payload
-              result <- Dataset.fetchVerifiedDatasetArtifactBytes ref Dataset.ImagesArtifact
-              liftIO $
-                case result of
-                  Left (SEConflict message) ->
-                    assertBool
-                      "SHA verification should fail before any dataset decoder runs"
-                      ("dataset SHA mismatch for MNIST/train/images" `Text.isInfixOf` message)
-                  Left err ->
-                    assertFailure ("expected SHA conflict, got " <> show err)
-                  Right _ ->
-                    assertFailure "corrupt canonical dataset bytes unexpectedly verified"
-      , testCase
-          "candidate checkpoint transaction is pointer-free and detects snapshot-scoped byte conflicts"
-          $ withSystemTempDirectory "jitml-checkpoint-hasminio"
-          $ \root ->
-            runFilesystemMinIO root $ do
-              let experimentHash = "exp-write-minio"
-                  payload = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
-                  blobObjectKey =
-                    Checkpoint.blobKey
-                      experimentHash
-                      (WeightCodec.jmw1ContentSha payload)
-                  manifest =
-                    ( Checkpoint.emptyManifest
-                        "m1"
-                        experimentHash
-                        [Checkpoint.TensorBlob "dense.weight" [2, 2] blobObjectKey]
-                    )
-                      { Checkpoint.manifestStep = 1
-                      , Checkpoint.manifestMetrics = [("validation_accuracy", 0.9)]
-                      }
-              firstWrite <-
-                CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
-                  manifest
-                  [(blobObjectKey, payload)]
-              case firstWrite of
-                Left err ->
-                  liftIO (assertFailure ("expected checkpoint write OK, got: " <> show err))
-                Right candidate -> do
-                  let stored = CheckpointStore.candidateStoredCheckpoint candidate
-                  liftIO $
-                    CheckpointStore.storedPointerResult stored
-                      @?= Checkpoint.PointerNotWritten
-                        (Checkpoint.latestPointerKey experimentHash)
-              pointerRead <-
-                minioReadBytes
-                  ( CheckpointStore.checkpointObjectRef
-                      (Checkpoint.latestPointerKey experimentHash)
-                  )
-              liftIO $
-                case pointerRead of
-                  Left _ -> pure ()
-                  Right _ -> assertFailure "candidate unexpectedly published latest pointer"
-              secondWrite <-
-                CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
-                  manifest
-                  [(blobObjectKey, payload)]
-              case secondWrite of
-                Left err ->
-                  liftIO (assertFailure ("expected idempotent object writes, got: " <> show err))
-                Right candidate ->
-                  liftIO $
-                    CheckpointStore.storedPointerResult
-                      (CheckpointStore.candidateStoredCheckpoint candidate)
-                      @?= Checkpoint.PointerNotWritten
-                        (Checkpoint.latestPointerKey experimentHash)
-
-              let conflictExperiment = "exp-write-minio-conflict"
-                  intendedPayload = Checkpoint.encodeJmw1 [5.0, 6.0]
-                  conflictBlobKey =
-                    Checkpoint.blobKey
-                      conflictExperiment
-                      (WeightCodec.jmw1ContentSha intendedPayload)
-                  conflictManifest =
-                    Checkpoint.emptyManifest
-                      "m-conflict"
-                      conflictExperiment
-                      [Checkpoint.TensorBlob "dense.weight" [2] conflictBlobKey]
-              conflictPrepared <-
-                liftIO
-                  ( requirePreparedCandidateSnapshot
-                      conflictManifest
-                      [(conflictBlobKey, intendedPayload)]
-                  )
-              conflictPhysicalKey <-
-                case CheckpointStore.preparedSnapshotPayloads conflictPrepared of
-                  [(objectKey, _)] -> pure objectKey
-                  payloads ->
-                    liftIO
-                      ( assertFailureWithIO
-                          ( "expected one prepared conflict payload, got "
-                              <> show (length payloads)
-                          )
-                      )
-              _ <-
-                putBlobBytesIfAbsent
-                  (CheckpointStore.checkpointObjectRef conflictPhysicalKey)
-                  "different-existing-bytes"
-              conflict <-
-                CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
-                  conflictManifest
-                  [(conflictBlobKey, intendedPayload)]
-              liftIO $
-                case conflict of
-                  Left (SEConflict _) -> pure ()
-                  other ->
-                    assertFailure
-                      ("expected exact existing-different-byte conflict, got: " <> show other)
-      , testCase "MinIOSubprocess renders signed S3 conditional-write commands" $ do
-          let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
-              ref = ObjectRef (BucketName "jitml-checkpoints") (ObjectKey "pointers/latest")
-              putCommand =
-                MinIOSubprocess.minioPutObjectSubprocess
-                  settings
-                  ref
-                  "/tmp/payload"
-                  "/tmp/body"
-                  "/tmp/etag"
-                  Nothing
-              listCommand =
-                MinIOSubprocess.minioListObjectsSubprocess
-                  settings
-                  (BucketName "jitml-checkpoints")
-                  "pointers/"
-                  "/tmp/body"
-              dotSegmentCommand =
-                MinIOSubprocess.minioGetObjectSubprocess
-                  settings
-                  ( ObjectRef
-                      (BucketName "jitml-checkpoints")
-                      (ObjectKey "objects/./literal/../key")
-                  )
-                  "/tmp/body"
-          assertBool
-            "MinIO PUT uses curl AWS SigV4"
-            ("--aws-sigv4 aws:amz:us-east-1:s3" `Text.isInfixOf` renderSubprocess putCommand)
-          assertBool
-            "MinIO PUT uses local demo credentials explicitly"
-            ("--user minio:minioadmin" `Text.isInfixOf` renderSubprocess putCommand)
-          assertBool
-            "MinIO PUT bounds connect and operation time"
-            ( "--connect-timeout 10 --max-time 300"
-                `Text.isInfixOf` renderSubprocess putCommand
-            )
-          assertBool
-            "MinIO transmits the caller's key verbatim without dot-segment rewriting"
-            ( "--path-as-is"
-                `Text.isInfixOf` renderSubprocess dotSegmentCommand
-                && "/jitml-checkpoints/objects/./literal/../key"
-                  `Text.isInfixOf` renderSubprocess dotSegmentCommand
-            )
-          assertBool
-            "MinIO PUT enforces If-None-Match"
-            ("--header 'If-None-Match: *'" `Text.isInfixOf` renderSubprocess putCommand)
-          assertBool
-            "MinIO list retries transient routed edge failures"
-            ( "--retry 5 --retry-delay 2 --retry-max-time 120 --retry-connrefused --retry-all-errors"
-                `Text.isInfixOf` renderSubprocess listCommand
-            )
-          assertBool
-            "MinIO PUT signs the canonical S3 object URL"
-            ( "http://127.0.0.1:9091/jitml-checkpoints/pointers/latest"
-                `Text.isInfixOf` renderSubprocess putCommand
-            )
-          assertBool
-            "MinIO PUT sends the routed Envoy request target"
-            ( "--request-target /minio/s3/jitml-checkpoints/pointers/latest"
-                `Text.isInfixOf` renderSubprocess putCommand
-            )
-          assertBool
-            "MinIO list uses S3 list-type query"
-            ( "'http://127.0.0.1:9091/jitml-checkpoints?list-type=2&prefix=pointers%2F'"
-                `Text.isInfixOf` renderSubprocess listCommand
-            )
-          assertBool
-            "MinIO list sends the routed Envoy request target"
-            ( "'/minio/s3/jitml-checkpoints?list-type=2&prefix=pointers%2F'"
-                `Text.isInfixOf` renderSubprocess listCommand
-            )
-          let listBucket = BucketName "jitml-checkpoints"
-          MinIOSubprocess.parseListObjectsResponse
-            listBucket
-            ( renderListObjectsPageFixture
-                listBucket
-                "pointers/"
-                ["pointers/latest"]
-                False
+      ( [ testCase "ProductScenario startup capabilities are cleared before Tasty workers start" $ do
+            remaining <-
+              traverse lookupEnv productScenarioStartupEnvironmentVariableNames
+            remaining
+              @?= replicate
+                (length productScenarioStartupEnvironmentVariableNames)
                 Nothing
-            )
-            @?= Right [ObjectRef listBucket (ObjectKey "pointers/latest")]
-      , testCase "MinIOSubprocess parses only one strong curl ETag sidecar" $ do
-          let parse = MinIOSubprocess.parseSavedEtag . Text.Encoding.encodeUtf8
-              assertRejected label encoded =
-                case MinIOSubprocess.parseSavedEtag encoded of
-                  Left _ -> pure ()
-                  Right etag ->
-                    assertFailure
-                      (label <> " unexpectedly parsed as " <> show etag)
-          parse "\"ec29112dd5afa0611ce80d1b7f02629c\"\n"
-            @?= Right (ETag "ec29112dd5afa0611ce80d1b7f02629c")
-          parse "\"multipart-etag-7\"\r\n"
-            @?= Right (ETag "multipart-etag-7")
-          assertRejected "weak ETag" (Text.Encoding.encodeUtf8 "W/\"opaque\"\n")
-          assertRejected "unquoted ETag" (Text.Encoding.encodeUtf8 "opaque\n")
-          assertRejected "extra ETag line" (Text.Encoding.encodeUtf8 "\"opaque\"\n\"other\"\n")
-          assertRejected "control-bearing ETag" (Text.Encoding.encodeUtf8 "\"opaque\tvalue\"\n")
-          assertRejected "invalid UTF-8 ETag" (Data.ByteString.pack [0xff, 0x0a])
-      , testGroup
-          "MinIOSubprocess ListObjectsV2 pagination"
-          [ testCase "renders an escaped continuation token in the signed URL and routed target" $ do
-              let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
-                  bucket = BucketName "jitml-checkpoints"
-                  command =
-                    MinIOSubprocess.minioListObjectsPageSubprocess
-                      settings
-                      bucket
-                      "objects /"
-                      (Just "opaque+/=&")
-                      "/tmp/body"
-                  rendered = renderSubprocess command
-                  query =
-                    "?list-type=2&prefix=objects%20%2F&continuation-token=opaque%2B%2F%3D%26"
-              assertBool
-                "continuation token is present in the canonical S3 URL"
-                ( ("'http://127.0.0.1:9091/jitml-checkpoints" <> query <> "'")
-                    `Text.isInfixOf` rendered
-                )
-              assertBool
-                "continuation token is present in the routed request target"
-                ( ("'/minio/s3/jitml-checkpoints" <> query <> "'")
-                    `Text.isInfixOf` rendered
-                )
-          , testCase "RFC3986-encodes Unicode query values and object paths as UTF-8 bytes" $ do
-              let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
-                  bucket = BucketName "jitml-checkpoints"
-                  unicodeQuery =
-                    MinIOSubprocess.minioListObjectsPageSubprocess
-                      settings
-                      bucket
-                      "objects/雪 café/"
-                      (Just "opaque-☃-é+/")
-                      "/tmp/body"
-                  renderedQuery = renderSubprocess unicodeQuery
-                  expectedQuery =
-                    "?list-type=2&prefix=objects%2F%E9%9B%AA%20caf%C3%A9%2F&continuation-token=opaque-%E2%98%83-%C3%A9%2B%2F"
-                  unicodeObject =
-                    ObjectRef
-                      bucket
-                      (ObjectKey "objects/雪 café.bin")
-                  renderedPath =
-                    renderSubprocess
-                      ( MinIOSubprocess.minioGetObjectSubprocess
-                          settings
-                          unicodeObject
-                          "/tmp/body"
+        , testCase "Phase 276: retained product aggregate is derived from all three pinned lane journals" $ do
+            result <- ProductAggregation.readRetainedProductAggregation
+            case result of
+              Left errors -> assertFailure (show errors)
+              Right aggregate -> do
+                fmap ProductAggregation.productAggregateRowId (ProductAggregation.productAggregationRows aggregate)
+                  @?= fmap ProductMatrix.rowId ProductMatrix.allProductRows
+                ProductAggregation.productAggregationCellCount aggregate
+                  @?= 3
+                  * length ProductMatrix.allProductRows
+        , testCase "runStreaming captures a fixture process" $ do
+            outcome <- runStreaming defaultSubprocessEnv (subprocess "/bin/echo" ["subprocess-ok"])
+            assertProcessExitCode "echo fixture" ExitSuccess outcome
+            assertProcessStreamEquals "echo fixture" ProcessStdout "subprocess-ok\n" outcome
+            assertProcessStreamEquals "echo fixture" ProcessStderr "" outcome
+        , testCase
+            "Phase 240: linux-cpu serves the reloaded supervised graph through oneDNN and rejects tampered envelopes"
+            $ do
+              (manifest, weights) <-
+                either (assertFailure . Text.unpack) pure phase240SupervisedGraphEnvelope
+              let probeInput = [0.5, -0.25, 0.75]
+              env <- buildEnv defaultGlobalFlags
+              -- Device (oneDNN) served read path: reconstruct -> refine -> the
+              -- Phase 234 batched oneDNN device forward, transforms outside.
+              served <-
+                Local.runLinuxCpuWeightedCheckpointInference env manifest weights probeInput
+              -- Pure oracle: reconstruct -> runLayerGraph, identical transforms
+              -- outside the graph. Asserts the device forward matches the pure
+              -- runLayerGraph oracle within the f32 tolerance for the dense graph.
+              oracle <-
+                CheckpointStore.runSupervisedGraphCheckpointInference manifest weights probeInput
+              case (served, oracle) of
+                (Right servedValues, Right oracleValues) -> do
+                  length servedValues @?= length oracleValues
+                  for_ (zip servedValues oracleValues) $ \(deviceValue, oracleValue) ->
+                    assertBool
+                      ( "Phase 240 device served output "
+                          <> show deviceValue
+                          <> " differs from the pure runLayerGraph oracle "
+                          <> show oracleValue
+                          <> " beyond the 1e-3 f32 tolerance"
                       )
-                  expectedPath =
-                    "/jitml-checkpoints/objects/%E9%9B%AA%20caf%C3%A9.bin"
-              assertBool
-                "Unicode prefix and continuation token use uppercase UTF-8 percent escapes"
-                (expectedQuery `Text.isInfixOf` renderedQuery)
-              assertBool
-                "Unicode object path uses uppercase UTF-8 percent escapes while preserving separators"
-                (expectedPath `Text.isInfixOf` renderedPath)
-          , testCase "percent-encodes Unicode numerals in prefix and continuation token" $ do
-              let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
-                  bucket = BucketName "jitml-checkpoints"
-                  command =
-                    MinIOSubprocess.minioListObjectsPageSubprocess
-                      settings
-                      bucket
-                      "objects/١/"
-                      (Just "page-١")
-                      "/tmp/body"
-                  query =
-                    "?list-type=2&prefix=objects%2F%D9%A1%2F&continuation-token=page-%D9%A1"
-              assertBool
-                "a non-ASCII numeral is encoded as its UTF-8 bytes in both query values"
-                (query `Text.isInfixOf` renderSubprocess command)
-          , testCase "collects more than one thousand keys across ordered pages" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  token = "page-two-雪-☃-&"
-                  keyAt :: Int -> Text
-                  keyAt index =
-                    prefix <> "key-" <> Text.justifyRight 4 '0' (Text.pack (show index))
-                  firstPageKeys = fmap keyAt [0 .. 999]
-                  secondPageKeys = fmap keyAt [1000 .. 1004]
-                  firstPage =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      firstPageKeys
-                      True
-                      (Just token)
-                  secondPage =
-                    renderListObjectsPageFixtureWithContinuation
-                      bucket
-                      prefix
-                      (Just token)
-                      secondPageKeys
-                      False
-                      Nothing
-              calls <- newIORef []
-              let fetchPage requestedToken = do
-                    modifyIORef' calls (<> [requestedToken])
-                    pure $
-                      case requestedToken of
-                        Nothing -> Right firstPage
-                        Just requested
-                          | requested == token -> Right secondPage
-                        Just unexpected -> Left (SETransient ("unexpected token " <> unexpected))
-              result <- MinIOSubprocess.collectListObjectsPages bucket prefix fetchPage
-              fmap (fmap (unObjectKey . objectKey)) result
-                @?= Right (firstPageKeys <> secondPageKeys)
-              observedCalls <- readIORef calls
-              observedCalls @?= [Nothing, Just token]
-          , testCase "rejects truncated pages with missing or empty continuation tokens" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  collect xml =
-                    MinIOSubprocess.collectListObjectsPages
-                      bucket
-                      prefix
-                      (const (pure (Right xml)))
-              missing <-
-                collect
-                  (renderListObjectsPageFixture bucket prefix ["objects/one"] True Nothing)
-              assertListObjectsFailureContains "missing NextContinuationToken" missing
-              empty <-
-                collect
-                  (renderListObjectsPageFixture bucket prefix ["objects/one"] True (Just ""))
-              assertListObjectsFailureContains "empty NextContinuationToken" empty
-          , testCase "rejects repeated continuation tokens and duplicate object keys" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  token = "repeated-token"
-                  repeatedTokenFetch requestedToken =
-                    pure $
-                      Right $
+                      (abs (deviceValue - oracleValue) <= 1.0e-3)
+                (Left err, _) ->
+                  assertFailure ("Phase 240 device serving unexpectedly failed: " <> Text.unpack err)
+                (_, Left err) ->
+                  assertFailure ("Phase 240 pure oracle unexpectedly failed: " <> Text.unpack err)
+              -- Tamper A (mutate a node): duplicate a reloaded graph node name so
+              -- the refinement gate rejects the envelope fail-closed, before any
+              -- execution difference could hide it.
+              nodeTamper <-
+                Local.runLinuxCpuWeightedCheckpointInference
+                  env
+                  (phase240DuplicateNodeName manifest)
+                  weights
+                  probeInput
+              case nodeTamper of
+                Right values ->
+                  assertFailure
+                    ( "Phase 240 tampered-node envelope was served instead of rejected: "
+                        <> show values
+                    )
+                Left err ->
+                  assertBool
+                    ("Phase 240 node tamper rejected for the wrong reason: " <> Text.unpack err)
+                    ( "refinement failed" `Text.isInfixOf` err
+                        && "duplicate node name" `Text.isInfixOf` err
+                    )
+              -- Tamper B (mutate the weight blob): a short weight vector no longer
+              -- matches the reloaded graph parameter count and is rejected.
+              weightTamper <-
+                Local.runLinuxCpuWeightedCheckpointInference
+                  env
+                  manifest
+                  (phase240TruncateWeights weights)
+                  probeInput
+              case weightTamper of
+                Right values ->
+                  assertFailure
+                    ( "Phase 240 tampered weight blob was served instead of rejected: "
+                        <> show values
+                    )
+                Left _ -> pure ()
+        , testCase "runStreaming does not wait on descendant-held stdout pipes" $ do
+            result <-
+              Timeout.timeout 1_000_000 $
+                runStreaming
+                  defaultSubprocessEnv
+                  (subprocess "sh" ["-c", "(sleep 2 &) ; printf parent-out ; printf parent-err >&2"])
+            case result of
+              Nothing ->
+                assertFailure "runStreaming waited for a descendant process that inherited stdout/stderr"
+              Just outcome -> do
+                assertProcessExitCode "descendant-pipe fixture" ExitSuccess outcome
+                assertProcessStreamEquals "descendant-pipe fixture" ProcessStdout "parent-out" outcome
+                assertProcessStreamEquals "descendant-pipe fixture" ProcessStderr "parent-err" outcome
+        , testCase "failed Job observation renders status, pod states, and logs (Sprint 12.12)" $ do
+            let observation =
+                  JobFailureObservation
+                    { failedJobName = "jitml-rl-synthetic"
+                    , failedJobStatus = "Failed:True:BackoffLimitExceeded"
+                    , failedJobDescribe = "job condition Failed=True reason=BackoffLimitExceeded"
+                    , failedJobPods =
+                        [ JobPodObservation
+                            { observedPodName = "pod/jitml-rl-synthetic-abcde"
+                            , observedPodDescribe = "State: Terminated\nReason: Error"
+                            , observedPodLogs = "missing Metal runtime in Linux pod"
+                            }
+                        ]
+                    }
+                rendered = renderJobFailureObservation observation
+            jobStatusIndicatesFailure "Failed:True:BackoffLimitExceeded" @?= True
+            assertBool
+              "failure summary should include the failed Job name"
+              ("jitml-rl-synthetic" `Text.isInfixOf` rendered)
+            assertBool
+              "failure summary should include pod container state"
+              ("State: Terminated" `Text.isInfixOf` rendered)
+            assertBool
+              "failure summary should include pod logs"
+              ("missing Metal runtime in Linux pod" `Text.isInfixOf` rendered)
+        , testCase "daemon log collection spans both command roles after the role split" $ do
+            let rendered = renderSubprocess (daemonLogSubprocess (Just "2m"))
+            assertBool
+              "daemon logs omit an Engine or Coordinator command-role pod"
+              ("jitml.role in (engine,coordinator)" `Text.isInfixOf` rendered)
+            assertBool
+              "daemon logs are not restricted to the two daemon Deployments"
+              ("app in (jitml-service,jitml-coordinator)" `Text.isInfixOf` rendered)
+            assertBool
+              "daemon logs still use the removed single-deployment selector"
+              (not ("app=jitml-service" `Text.isInfixOf` rendered))
+        , testCase "temporary Kubernetes Job cleanup owns its RunConfig ConfigMap" $ do
+            fmap renderSubprocess (temporaryKubernetesJobCleanupCommands "jitml-train-fixture")
+              @?= [ "kubectl --kubeconfig ./.build/jitml.kubeconfig delete job jitml-train-fixture -n platform --ignore-not-found"
+                  , "kubectl --kubeconfig ./.build/jitml.kubeconfig delete configmap runconfig-jitml-train-fixture -n platform --ignore-not-found"
+                  ]
+        , testCase "owned scenario cleanup retains assertion and typed deletion failures" $ do
+            let cleanupIssue =
+                  LiveWorkflow.CleanupIssue
+                    "temporary MinIO deletion returned SETransient"
+            attempted <-
+              Control.Exception.try
+                ( withOwnedScenarioCleanup
+                    "owned-cleanup-regression"
+                    (pure [cleanupIssue])
+                    (assertFailure "representative assertion failed before cleanup")
+                )
+                :: IO (Either OwnedScenarioCleanupFailure ())
+            case attempted of
+              Right () -> assertFailure "owned cleanup regression unexpectedly succeeded"
+              Left failure -> do
+                ownedScenarioCleanupIssues failure @?= [cleanupIssue]
+                case ownedScenarioPrimary failure of
+                  Nothing -> assertFailure "the assertion primary was discarded"
+                  Just primary ->
+                    assertBool
+                      "the assertion primary detail was discarded"
+                      ( "representative assertion failed before cleanup"
+                          `Text.isInfixOf` Text.pack (show primary)
+                      )
+            cleanupOnly <-
+              Control.Exception.try
+                ( withOwnedScenarioCleanup
+                    "owned-cleanup-only-regression"
+                    (pure [cleanupIssue])
+                    (pure ())
+                )
+                :: IO (Either OwnedScenarioCleanupFailure ())
+            case cleanupOnly of
+              Right () -> assertFailure "typed deletion failure was discarded"
+              Left failure -> do
+                case ownedScenarioPrimary failure of
+                  Nothing -> pure ()
+                  Just primary ->
+                    assertFailure
+                      ("cleanup-only failure gained a primary: " <> show primary)
+                ownedScenarioCleanupIssues failure @?= [cleanupIssue]
+            observedAsyncCleanup <- newIORef []
+            asyncCleanup <-
+              Control.Exception.try
+                ( withOwnedScenarioCleanupObserved
+                    (writeIORef observedAsyncCleanup)
+                    "owned-async-cleanup-regression"
+                    (pure [cleanupIssue])
+                    (Control.Exception.throwIO AsyncCancelled)
+                )
+                :: IO (Either AsyncCancelled ())
+            case asyncCleanup of
+              Right () -> assertFailure "asynchronous cancellation was replaced by success"
+              Left _sameAsyncType -> pure ()
+            readIORef observedAsyncCleanup >>= (@?= [cleanupIssue])
+        , testCase "workflow placement keeps Apple Metal starts host-resident (Sprint 12.12)" $ do
+            let trainingHostTopic =
+                  "persistent://public/default/training.host-command.apple-silicon"
+                rlHostTopic =
+                  "persistent://public/default/rl.host-command.apple-silicon"
+                tuneHostTopic =
+                  "persistent://public/default/tune.host-command.apple-silicon"
+                (trainingStart, trainingPlan) =
+                  preparedStartTraining
+                    Training.StartTraining
+                      { Training.stExperimentHash = "placement-training"
+                      , Training.stDhallObjectKey = "experiments/mnist.dhall"
+                      , Training.stSubstrate = AppleSilicon
+                      , Training.stSeed = 42
+                      , Training.stEpochs = 1
+                      , Training.stBatchSize = 32
+                      , Training.stPlanId = ""
+                      , Training.stResolvedPlan = ""
+                      , Training.stTrainingExamples = 64
+                      , Training.stEvaluationExamples = 16
+                      }
+                rlStart substrate =
+                  ProtoRl.StartRLRun
+                    { ProtoRl.srlExperimentHash = "placement-rl"
+                    , ProtoRl.srlAlgorithm = "PPO"
+                    , ProtoRl.srlEnvironment = "cartpole"
+                    , ProtoRl.srlSubstrate = substrate
+                    , ProtoRl.srlSeed = 7
+                    , ProtoRl.srlMaxSteps = 64
+                    , ProtoRl.srlEvalEpisodes = 2
+                    }
+                (tuneStart, tunePlan) =
+                  preparedStartSweep
+                    ProtoTune.StartSweep
+                      { ProtoTune.ssExperimentHash = "placement-tune"
+                      , ProtoTune.ssDhallObjectKey = "experiments/mnist-tune.dhall"
+                      , ProtoTune.ssSubstrate = AppleSilicon
+                      , ProtoTune.ssSweepSeed = 17
+                      , ProtoTune.ssTrialBudget = 4
+                      , ProtoTune.ssBudgetPerTrial = 100
+                      , ProtoTune.ssSampler = "TPE"
+                      , ProtoTune.ssScheduler = "ASHA"
+                      , ProtoTune.ssPruner = "MedianPruner"
+                      , ProtoTune.ssParallelism = 1
+                      , ProtoTune.ssPromotions = 1
+                      , ProtoTune.ssPlanId = ""
+                      , ProtoTune.ssResolvedPlan = ""
+                      }
+            WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.SlTrain AppleSilicon
+              @?= WorkflowMatrix.WorkflowHostCommandExpected trainingHostTopic
+            WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.RlTrain AppleSilicon
+              @?= WorkflowMatrix.WorkflowHostCommandExpected rlHostTopic
+            WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.Tune AppleSilicon
+              @?= WorkflowMatrix.WorkflowHostCommandExpected tuneHostTopic
+            WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.SlTrain LinuxCPU
+              @?= WorkflowMatrix.WorkflowClusterJobExpected
+            WorkflowMatrix.workflowPlacementExpectation WorkflowMatrix.RlTrain LinuxCUDA
+              @?= WorkflowMatrix.WorkflowClusterJobExpected
+            case Workload.planWorkloadPlacement
+              (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
+              BootConfig.Cluster
+              (Workload.ResolvedTrainingLaunch trainingStart trainingPlan) of
+              Right (Workload.WorkloadHostCommand spec) -> do
+                Workload.hostCommandSpecTopicName spec @?= trainingHostTopic
+                Workload.hostCommandSpecPayload spec
+                  @?= Training.renderTrainingCommand (Training.TrainingStart trainingStart)
+              other -> assertFailure ("expected typed training host placement, got " <> show other)
+            case Workload.planWorkloadPlacement
+              (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
+              BootConfig.Cluster
+              (Workload.RlLaunch (rlStart AppleSilicon)) of
+              Right (Workload.WorkloadHostCommand spec) -> do
+                Workload.hostCommandSpecTopicName spec @?= rlHostTopic
+                Workload.hostCommandSpecPayload spec
+                  @?= ProtoRl.renderRlCommand (ProtoRl.RlStart (rlStart AppleSilicon))
+              other -> assertFailure ("expected typed RL host placement, got " <> show other)
+            case Workload.planWorkloadPlacement
+              (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
+              BootConfig.Cluster
+              (Workload.TuneLaunch tuneStart tunePlan) of
+              Right (Workload.WorkloadHostCommand spec) -> do
+                Workload.hostCommandSpecTopicName spec @?= tuneHostTopic
+                Workload.hostCommandSpecPayload spec
+                  @?= ProtoTune.renderTuneCommand (ProtoTune.TuneStart tuneStart)
+              other -> assertFailure ("expected typed tune host placement, got " <> show other)
+            case Workload.planWorkloadPlacement
+              (NumericalResources.numericalWorkload NumericalResources.defaultClusterResources)
+              BootConfig.Cluster
+              (Workload.RlLaunch (rlStart LinuxCPU)) of
+              Right (Workload.WorkloadClusterJob spec) -> do
+                Workload.clusterJobResource spec @?= KubeResource "job/jitml-rl-placement-rl"
+                assertBool
+                  "cluster placement retains the rendered Job manifest"
+                  ("name: jitml-rl-placement-rl" `Text.isInfixOf` Workload.clusterJobManifest spec)
+              other -> assertFailure ("expected evidence-bearing cluster Job placement, got " <> show other)
+        , testCase "live Tune fixture matches the registered ProductRow publisher schedule" $ do
+            loaded <-
+              Tune.loadTuningExperiment (Text.unpack (ProductMatrix.experimentConfig registeredTuningRow))
+            config <-
+              case loaded
+                >>= maybe (Left "registered tuning experiment has no tuning config") Right . Tune.tuningExperimentConfig of
+                Left err -> assertFailureWithIO ("cannot load registered tuning schedule: " <> Text.unpack err)
+                Right value -> pure value
+            let raw = registeredTuningStartSweep LinuxCPU "tune-schedule-regression"
+                (prepared, plan) = preparedStartSweep raw
+                trialCount = fromIntegral (ProtoTune.ssTrialBudget prepared)
+                parallelism = fromIntegral (ProtoTune.ssParallelism prepared)
+                updates = fromIntegral (ProtoTune.ssBudgetPerTrial prepared)
+                promotions = fromIntegral (ProtoTune.ssPromotions prepared)
+            ProtoTune.ssSweepSeed prepared @?= registeredTuningSeed
+            ProtoTune.ssTrialBudget prepared @?= registeredTuningTrialBudget
+            ProtoTune.ssBudgetPerTrial prepared
+              @?= registeredTuningPerTrialBudget
+            ProtoTune.ssParallelism prepared
+              @?= fromIntegral Tune.tuningObjectiveParallelism
+            quantityValue (tuningPlanTrials plan)
+              @?= fromIntegral registeredTuningTrialBudget
+            quantityValue (tuningPlanParallelism plan)
+              @?= fromIntegral Tune.tuningObjectiveParallelism
+            quantityValue (tuningPlanPerTrialUpdates plan)
+              @?= fromIntegral registeredTuningPerTrialBudget
+            fromIntegral (Tune.tuningConfigTrials config)
+              @?= registeredTuningTrialBudget
+            results <-
+              case Tune.trialObjectiveResultsForBudget
+                (Tune.tuningSamplerKind (Tune.tuningConfigSampler config))
+                parallelism
+                updates
+                trialCount of
+                Left err -> assertFailureWithIO ("registered tuning schedule failed: " <> Text.unpack err)
+                Right values -> pure values
+            executions <-
+              case Tune.trialExecutions
+                (Tune.tuningSchedulerKind (Tune.tuningConfigScheduler config))
+                (Tune.tuningPrunerKind (Tune.tuningConfigPruner config))
+                promotions
+                results of
+                Left err -> assertFailureWithIO ("registered tuning execution failed: " <> Text.unpack err)
+                Right values -> pure values
+            case [ Tune.trialResultObjective (Tune.trialExecutionResult execution)
+                 | execution <- executions
+                 , Tune.trialExecutionPromoted execution
+                 ] of
+              [] -> assertFailure "registered tuning schedule produced no promoted objective"
+              promotedObjectives ->
+                case ProductConvergence.evaluateConvergence
+                  (ProductMatrix.convergenceBar registeredTuningRow)
+                  (ProductConvergence.MeasuredMetrics [("best_objective", maximum promotedObjectives)]) of
+                  Left err -> assertFailure ("registered tuning bar evaluation failed: " <> Text.unpack err)
+                  Right observation ->
+                    assertBool
+                      "registered tuning publisher schedule does not clear its unchanged convergence bar"
+                      (TrainingBudget.convergencePassed observation)
+        , productScenarioIntegrationTests productScenarioStartup
+        , testCase "bootstrap plan includes registry-first publication" $
+            bootstrapPlanSteps LinuxCPU
+              @?= [ "reconcile prerequisite graph for cluster"
+                  , "render kind/cluster-linux-cpu.yaml"
+                  , "prepare Helm dependencies with helm dependency build chart"
+                  , "create/export Kind kubeconfig and copy it to ./.build/jitml.kubeconfig"
+                  , "raise Kind-node inotify caps for multi-cluster host readiness"
+                  , "prepare substrate-specific stateful PV storage"
+                  , "apply jitml-manual StorageClass and manual PVs"
+                  , "install MinIO and provision the image-registry bucket"
+                  , "build jitml:local, retag jitml-demo:local, and load them into Kind"
+                  , "install Pulsar, Envoy Gateway, observability, jitml-service, jitml-demo"
+                  , "reconcile app pods to the loaded image identities"
+                  , "prove Engine, Coordinator, and public edge readiness"
+                  , "write ./.build/runtime/cluster-publication.json"
+                  ]
+        , testCase "app image reconcile requires the complete loaded identity set" $ do
+            let loadedImage = "sha256:loaded"
+            appRolloutMatchesLoadedImage 3 loadedImage (replicate 3 loadedImage) @?= True
+            appRolloutMatchesLoadedImage 0 loadedImage [] @?= False
+            appRolloutMatchesLoadedImage 3 loadedImage [loadedImage, loadedImage] @?= False
+            appRolloutMatchesLoadedImage 3 loadedImage [loadedImage, loadedImage, "sha256:stale"]
+              @?= False
+        , testCase "app image evidence waits for deletion-marked rollout residue" $ do
+            let loadedImage = "sha256:" <> Text.replicate 64 "a"
+                staleImage = "sha256:" <> Text.replicate 64 "b"
+                pod metadata ready imageId =
+                  "{\"metadata\":{"
+                    <> metadata
+                    <> "},\"status\":{\"containerStatuses\":[{\"ready\":"
+                    <> ready
+                    <> ",\"imageID\":\""
+                    <> imageId
+                    <> "\"}]}}"
+                activeLoaded = pod "" "true" loadedImage
+                activeStale = pod "" "true" staleImage
+                terminatingStale =
+                  pod "\"deletionTimestamp\":\"2026-07-16T12:41:13Z\"" "true" staleImage
+                notReady = pod "" "false" loadedImage
+                podList pods = "{\"items\":[" <> Text.intercalate "," pods <> "]}"
+                parsed pods =
+                  case parseAppPodImageEvidence (podList pods) of
+                    Nothing -> error "test fixture did not parse"
+                    Just evidence -> evidence
+                exactEvidence = parsed [activeLoaded]
+                deletingEvidence = parsed [activeLoaded, terminatingStale]
+                mixedEvidence = parsed [activeLoaded, activeStale]
+                notReadyEvidence = parsed [notReady]
+            appPodImageEvidenceMatchesLoadedImage 1 loadedImage exactEvidence @?= True
+            appPodImagePollDecision 1 loadedImage 60 exactEvidence
+              @?= AppPodImageConverged
+            appPodImageEvidenceMatchesLoadedImage 1 loadedImage deletingEvidence @?= False
+            appPodImagePollDecision 1 loadedImage 60 deletingEvidence
+              @?= AppPodImageRetry
+            appPodImagePollDecision 1 loadedImage 1 deletingEvidence
+              @?= AppPodImageExhausted
+            appPodImageEvidenceMatchesLoadedImage 1 loadedImage mixedEvidence @?= False
+            appPodImageEvidenceMatchesLoadedImage 1 loadedImage notReadyEvidence @?= False
+        , testCase "Kind node image evidence parses one exact OCI target digest" $ do
+            let digest = "sha256:" <> Text.replicate 64 "a"
+                header = "REF TYPE DIGEST SIZE PLATFORMS LABELS"
+                row =
+                  "docker.io/library/jitml:local application/vnd.oci.image.index.v1+json "
+                    <> digest
+                    <> " 6.5GiB linux/amd64 managed"
+            parseContainerdImageListDigest (Text.unlines [header, row])
+              @?= Just digest
+            parseContainerdImageListDigest header @?= Nothing
+            parseContainerdImageListDigest (Text.unlines [header, row, row]) @?= Nothing
+            parseContainerdImageListDigest
+              (Text.unlines [header, Text.replace digest "sha256:short" row])
+              @?= Nothing
+        , testCase "Kind node config evidence requires one uniform non-empty identity" $ do
+            let loadedImage = "sha256:" <> Text.replicate 64 "b"
+                staleImage = "sha256:" <> Text.replicate 64 "c"
+            uniformImageId [Just loadedImage, Just loadedImage] @?= Just loadedImage
+            uniformImageId [Just loadedImage, Nothing] @?= Nothing
+            uniformImageId [Just loadedImage, Just staleImage] @?= Nothing
+            uniformImageId [] @?= Nothing
+            uniformImageId [Just ""] @?= Nothing
+        , testCase "local-topology: kind config carries repo mounts for non-CUDA substrates" $ do
+            let appleConfig = renderKindConfig (kindConfigFor AppleSilicon)
+                cpuConfig = renderKindConfig (kindConfigFor LinuxCPU)
+            assertBool
+              "apple-silicon mounts build cache"
+              ("containerPath: /jitml/.build" `Text.isInfixOf` appleConfig)
+            assertBool "linux-cpu mounts data root" ("containerPath: /jitml/.data" `Text.isInfixOf` cpuConfig)
+            assertBool
+              "apple-silicon does not configure NVIDIA containerd"
+              (not ("runtimes.nvidia" `Text.isInfixOf` appleConfig))
+            assertBool
+              "linux-cpu does not mount NVIDIA toolkit"
+              (not ("nvidia-container-runtime" `Text.isInfixOf` cpuConfig))
+        , testCase "local-topology: one control-plane plus one mounted worker (Phase 42)" $ do
+            let cpuConfig = renderKindConfig (kindConfigFor LinuxCPU)
+                controlPlaneCount =
+                  length (Text.breakOnAll "  - role: control-plane" cpuConfig)
+                workerCount =
+                  length (Text.breakOnAll "  - role: worker" cpuConfig)
+            controlPlaneCount @?= 1
+            workerCount @?= 1
+            assertBool
+              "worker nodes are labelled as compute-capable"
+              ("jitml.node-role/compute=true" `Text.isInfixOf` cpuConfig)
+            assertBool
+              "both local nodes have the repo build mount"
+              (length (Text.breakOnAll "containerPath: /jitml/.build" cpuConfig) == 2)
+            assertBool
+              "default local config contains no higher-index workers"
+              (not ("worker2" `Text.isInfixOf` cpuConfig || "worker3" `Text.isInfixOf` cpuConfig))
+        , testCase "local-topology: linux-cuda Kind config wires NVIDIA runtime handler (Sprint 4.7)" $ do
+            let cudaConfig = renderKindConfig (kindConfigFor LinuxCUDA)
+            assertBool
+              "linux-cuda worker nodes carry the GPU node label"
+              ( "jitml.substrate/linux-cuda=true,jitml.node-role/compute=true,jitml.runtime/gpu=true"
+                  `Text.isInfixOf` cudaConfig
+              )
+            assertBool
+              "linux-cuda configures containerd patches"
+              ("containerdConfigPatches:" `Text.isInfixOf` cudaConfig)
+            assertBool "linux-cuda registers the nvidia runtime" ("runtimes.nvidia" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda runtime uses the NVIDIA binary"
+              ("BinaryName = \"/usr/bin/nvidia-container-runtime\"" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda mounts the repo-owned runtime config"
+              ("containerPath: /etc/nvidia-container-runtime" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda mounts the runtime binary"
+              ("containerPath: /usr/bin/nvidia-container-runtime" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda mounts the host driver root"
+              ("containerPath: /run/nvidia/driver" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda mounts the container CLI library"
+              ("containerPath: /usr/lib/x86_64-linux-gnu/libnvidia-container.so.1" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda mounts the container CLI Go support library"
+              ("containerPath: /usr/lib/x86_64-linux-gnu/libnvidia-container-go.so.1" `Text.isInfixOf` cudaConfig)
+            assertBool
+              "linux-cuda mounts NVML for the NVIDIA container CLI"
+              ("containerPath: /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1" `Text.isInfixOf` cudaConfig)
+        , testCase "route registry renders HTTPRoute manifests" $
+            length (fmap renderHTTPRoute routeRegistry) @?= length routeRegistry
+        , testCase "registry route allows real blob upload finalization" $ do
+            -- Layer uploads, not the API calls around them, are what run long, so
+            -- the /v2 route keeps a timeout above Envoy's default.
+            case filter
+              (Text.isInfixOf "  name: registry")
+              (fmap renderHTTPRoute routeRegistry) of
+              [routeYaml] -> do
+                assertBool
+                  "registry route has a request timeout above Envoy's default"
+                  ("        request: 120s" `Text.isInfixOf` routeYaml)
+                assertBool
+                  "registry route has a backend request timeout above Envoy's default"
+                  ("        backendRequest: 120s" `Text.isInfixOf` routeYaml)
+              other ->
+                assertFailure
+                  ( "expected exactly one rendered registry route, got "
+                      <> show (length other)
+                  )
+        , testCase "EnvoyProxy renderer uses the selected data-plane resource budget" $ do
+            let resources = Resources.defaultClusterResources
+                budget = Resources.gateway resources
+                envoyProxy = Gateway.renderEnvoyProxy resources 9091
+                quantity = Text.Encoding.decodeUtf8 . ByteString.Lazy.toStrict . Aeson.encode
+            assertBool
+              "Envoy data-plane CPU request comes from the selected profile"
+              (("cpu: " <> quantity (Resources.budgetCpuRequest budget)) `Text.isInfixOf` envoyProxy)
+            assertBool
+              "Envoy data-plane memory request comes from the selected profile"
+              (("memory: " <> quantity (Resources.budgetMemoryRequest budget)) `Text.isInfixOf` envoyProxy)
+            assertBool
+              "Envoy data-plane memory limit comes from the selected profile"
+              (("memory: " <> quantity (Resources.budgetMemoryLimit budget)) `Text.isInfixOf` envoyProxy)
+            assertBool
+              "Envoy data-plane CPU limit is explicit"
+              (("cpu: " <> quantity (Resources.budgetCpuLimit budget)) `Text.isInfixOf` envoyProxy)
+            assertBool
+              "Envoy readiness tolerates saturated local Kind workers"
+              ( "readinessProbe:\n                        failureThreshold: 12\n                        periodSeconds: 5\n                        timeoutSeconds: 10"
+                  `Text.isInfixOf` envoyProxy
+              )
+            assertBool
+              "Envoy startup tolerates slow xDS recovery"
+              ( "startupProbe:\n                        failureThreshold: 60\n                        periodSeconds: 10\n                        timeoutSeconds: 10"
+                  `Text.isInfixOf` envoyProxy
+              )
+            assertBool
+              "shutdown-manager liveness tolerates loaded VM probes"
+              ( "livenessProbe:\n                        failureThreshold: 12\n                        periodSeconds: 10\n                        timeoutSeconds: 5"
+                  `Text.isInfixOf` envoyProxy
+              )
+        , testCase "route table matches golden fixture" $ do
+            expected <- Text.IO.readFile "test/snapshots/cluster/route-table.md"
+            renderRouteTable @?= expected
+        , testCase "filesystem HasMinIO honours putBlobIfAbsent and pointer CAS" $
+            withSystemTempDirectory "jitml-fs-minio" $ \root ->
+              runFilesystemMinIO root $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    blobRef = ObjectRef bucket (ObjectKey "blobs/abc.bin")
+                    pointerRef = ObjectRef bucket (ObjectKey "pointers/latest")
+                first <- putBlobIfAbsent blobRef "weights:v1"
+                case first of
+                  Right (ETag _) -> pure ()
+                  Left err ->
+                    liftIO (assertFailure ("expected first putBlobIfAbsent OK, got: " <> show err))
+                second <- putBlobIfAbsent blobRef "weights:v1"
+                case second of
+                  Left (SEConflict _) -> pure ()
+                  _ -> liftIO (assertFailure "expected SEConflict on second putBlobIfAbsent")
+                ptr1 <- casPointer pointerRef Nothing "manifest:sha-1"
+                case ptr1 of
+                  Right (ETag etag1) -> do
+                    ptr2 <- casPointer pointerRef (Just (ETag etag1)) "manifest:sha-2"
+                    case ptr2 of
+                      Right (ETag _) -> pure ()
+                      Left err ->
+                        liftIO (assertFailure ("expected pointer CAS OK, got: " <> show err))
+                    ptr3 <- casPointer pointerRef (Just (ETag etag1)) "manifest:sha-3"
+                    case ptr3 of
+                      Left (SEConflict _) -> pure ()
+                      _ -> liftIO (assertFailure "expected SEConflict on stale-ETag pointer CAS")
+                  Left err ->
+                    liftIO (assertFailure ("expected first casPointer OK, got: " <> show err))
+        , testCase "verified canonical dataset artifact rejects corrupt bytes before decode (Sprint 22.3)" $
+            withSystemTempDirectory "jitml-corrupt-dataset" $ \root ->
+              runFilesystemMinIO root $ do
+                let ref = Dataset.DatasetRef "MNIST" Dataset.TrainSplit 0 "ignored"
+                    payload = Text.Encoding.encodeUtf8 "not the canonical MNIST train image gzip"
+                _ <- putBlobBytesIfAbsent (Dataset.datasetArtifactObjectRef ref Dataset.ImagesArtifact) payload
+                result <- Dataset.fetchVerifiedDatasetArtifactBytes ref Dataset.ImagesArtifact
+                liftIO $
+                  case result of
+                    Left (SEConflict message) ->
+                      assertBool
+                        "SHA verification should fail before any dataset decoder runs"
+                        ("dataset SHA mismatch for MNIST/train/images" `Text.isInfixOf` message)
+                    Left err ->
+                      assertFailure ("expected SHA conflict, got " <> show err)
+                    Right _ ->
+                      assertFailure "corrupt canonical dataset bytes unexpectedly verified"
+        , testCase
+            "candidate checkpoint transaction is pointer-free and detects snapshot-scoped byte conflicts"
+            $ withSystemTempDirectory "jitml-checkpoint-hasminio"
+            $ \root ->
+              runFilesystemMinIO root $ do
+                let experimentHash = "exp-write-minio"
+                    payload = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
+                    blobObjectKey =
+                      Checkpoint.blobKey
+                        experimentHash
+                        (WeightCodec.jmw1ContentSha payload)
+                    manifest =
+                      ( Checkpoint.emptyManifest
+                          "m1"
+                          experimentHash
+                          [Checkpoint.TensorBlob "dense.weight" [2, 2] blobObjectKey]
+                      )
+                        { Checkpoint.manifestStep = 1
+                        , Checkpoint.manifestMetrics = [("validation_accuracy", 0.9)]
+                        }
+                firstWrite <-
+                  CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
+                    manifest
+                    [(blobObjectKey, payload)]
+                case firstWrite of
+                  Left err ->
+                    liftIO (assertFailure ("expected checkpoint write OK, got: " <> show err))
+                  Right candidate -> do
+                    let stored = CheckpointStore.candidateStoredCheckpoint candidate
+                    liftIO $
+                      CheckpointStore.storedPointerResult stored
+                        @?= Checkpoint.PointerNotWritten
+                          (Checkpoint.latestPointerKey experimentHash)
+                pointerRead <-
+                  minioReadBytes
+                    ( CheckpointStore.checkpointObjectRef
+                        (Checkpoint.latestPointerKey experimentHash)
+                    )
+                liftIO $
+                  case pointerRead of
+                    Left _ -> pure ()
+                    Right _ -> assertFailure "candidate unexpectedly published latest pointer"
+                secondWrite <-
+                  CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
+                    manifest
+                    [(blobObjectKey, payload)]
+                case secondWrite of
+                  Left err ->
+                    liftIO (assertFailure ("expected idempotent object writes, got: " <> show err))
+                  Right candidate ->
+                    liftIO $
+                      CheckpointStore.storedPointerResult
+                        (CheckpointStore.candidateStoredCheckpoint candidate)
+                        @?= Checkpoint.PointerNotWritten
+                          (Checkpoint.latestPointerKey experimentHash)
+
+                let conflictExperiment = "exp-write-minio-conflict"
+                    intendedPayload = Checkpoint.encodeJmw1 [5.0, 6.0]
+                    conflictBlobKey =
+                      Checkpoint.blobKey
+                        conflictExperiment
+                        (WeightCodec.jmw1ContentSha intendedPayload)
+                    conflictManifest =
+                      Checkpoint.emptyManifest
+                        "m-conflict"
+                        conflictExperiment
+                        [Checkpoint.TensorBlob "dense.weight" [2] conflictBlobKey]
+                conflictPrepared <-
+                  liftIO
+                    ( requirePreparedCandidateSnapshot
+                        conflictManifest
+                        [(conflictBlobKey, intendedPayload)]
+                    )
+                conflictPhysicalKey <-
+                  case CheckpointStore.preparedSnapshotPayloads conflictPrepared of
+                    [(objectKey, _)] -> pure objectKey
+                    payloads ->
+                      liftIO
+                        ( assertFailureWithIO
+                            ( "expected one prepared conflict payload, got "
+                                <> show (length payloads)
+                            )
+                        )
+                _ <-
+                  putBlobBytesIfAbsent
+                    (CheckpointStore.checkpointObjectRef conflictPhysicalKey)
+                    "different-existing-bytes"
+                conflict <-
+                  CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
+                    conflictManifest
+                    [(conflictBlobKey, intendedPayload)]
+                liftIO $
+                  case conflict of
+                    Left (SEConflict _) -> pure ()
+                    other ->
+                      assertFailure
+                        ("expected exact existing-different-byte conflict, got: " <> show other)
+        , testCase "MinIOSubprocess renders signed S3 conditional-write commands" $ do
+            let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
+                ref = ObjectRef (BucketName "jitml-checkpoints") (ObjectKey "pointers/latest")
+                putCommand =
+                  MinIOSubprocess.minioPutObjectSubprocess
+                    settings
+                    ref
+                    "/tmp/payload"
+                    "/tmp/body"
+                    "/tmp/etag"
+                    Nothing
+                listCommand =
+                  MinIOSubprocess.minioListObjectsSubprocess
+                    settings
+                    (BucketName "jitml-checkpoints")
+                    "pointers/"
+                    "/tmp/body"
+                dotSegmentCommand =
+                  MinIOSubprocess.minioGetObjectSubprocess
+                    settings
+                    ( ObjectRef
+                        (BucketName "jitml-checkpoints")
+                        (ObjectKey "objects/./literal/../key")
+                    )
+                    "/tmp/body"
+            assertBool
+              "MinIO PUT uses curl AWS SigV4"
+              ("--aws-sigv4 aws:amz:us-east-1:s3" `Text.isInfixOf` renderSubprocess putCommand)
+            assertBool
+              "MinIO PUT uses local demo credentials explicitly"
+              ("--user minio:minioadmin" `Text.isInfixOf` renderSubprocess putCommand)
+            assertBool
+              "MinIO PUT bounds connect and operation time"
+              ( "--connect-timeout 10 --max-time 300"
+                  `Text.isInfixOf` renderSubprocess putCommand
+              )
+            assertBool
+              "MinIO transmits the caller's key verbatim without dot-segment rewriting"
+              ( "--path-as-is"
+                  `Text.isInfixOf` renderSubprocess dotSegmentCommand
+                  && "/jitml-checkpoints/objects/./literal/../key"
+                    `Text.isInfixOf` renderSubprocess dotSegmentCommand
+              )
+            assertBool
+              "MinIO PUT enforces If-None-Match"
+              ("--header 'If-None-Match: *'" `Text.isInfixOf` renderSubprocess putCommand)
+            assertBool
+              "MinIO list retries transient routed edge failures"
+              ( "--retry 5 --retry-delay 2 --retry-max-time 120 --retry-connrefused --retry-all-errors"
+                  `Text.isInfixOf` renderSubprocess listCommand
+              )
+            assertBool
+              "MinIO PUT signs the canonical S3 object URL"
+              ( "http://127.0.0.1:9091/jitml-checkpoints/pointers/latest"
+                  `Text.isInfixOf` renderSubprocess putCommand
+              )
+            assertBool
+              "MinIO PUT sends the routed Envoy request target"
+              ( "--request-target /minio/s3/jitml-checkpoints/pointers/latest"
+                  `Text.isInfixOf` renderSubprocess putCommand
+              )
+            assertBool
+              "MinIO list uses S3 list-type query"
+              ( "'http://127.0.0.1:9091/jitml-checkpoints?list-type=2&prefix=pointers%2F'"
+                  `Text.isInfixOf` renderSubprocess listCommand
+              )
+            assertBool
+              "MinIO list sends the routed Envoy request target"
+              ( "'/minio/s3/jitml-checkpoints?list-type=2&prefix=pointers%2F'"
+                  `Text.isInfixOf` renderSubprocess listCommand
+              )
+            let listBucket = BucketName "jitml-checkpoints"
+            MinIOSubprocess.parseListObjectsResponse
+              listBucket
+              ( renderListObjectsPageFixture
+                  listBucket
+                  "pointers/"
+                  ["pointers/latest"]
+                  False
+                  Nothing
+              )
+              @?= Right [ObjectRef listBucket (ObjectKey "pointers/latest")]
+        , testCase "MinIOSubprocess parses only one strong curl ETag sidecar" $ do
+            let parse = MinIOSubprocess.parseSavedEtag . Text.Encoding.encodeUtf8
+                assertRejected label encoded =
+                  case MinIOSubprocess.parseSavedEtag encoded of
+                    Left _ -> pure ()
+                    Right etag ->
+                      assertFailure
+                        (label <> " unexpectedly parsed as " <> show etag)
+            parse "\"ec29112dd5afa0611ce80d1b7f02629c\"\n"
+              @?= Right (ETag "ec29112dd5afa0611ce80d1b7f02629c")
+            parse "\"multipart-etag-7\"\r\n"
+              @?= Right (ETag "multipart-etag-7")
+            assertRejected "weak ETag" (Text.Encoding.encodeUtf8 "W/\"opaque\"\n")
+            assertRejected "unquoted ETag" (Text.Encoding.encodeUtf8 "opaque\n")
+            assertRejected "extra ETag line" (Text.Encoding.encodeUtf8 "\"opaque\"\n\"other\"\n")
+            assertRejected "control-bearing ETag" (Text.Encoding.encodeUtf8 "\"opaque\tvalue\"\n")
+            assertRejected "invalid UTF-8 ETag" (Data.ByteString.pack [0xff, 0x0a])
+        , testGroup
+            "MinIOSubprocess ListObjectsV2 pagination"
+            [ testCase "renders an escaped continuation token in the signed URL and routed target" $ do
+                let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
+                    bucket = BucketName "jitml-checkpoints"
+                    command =
+                      MinIOSubprocess.minioListObjectsPageSubprocess
+                        settings
+                        bucket
+                        "objects /"
+                        (Just "opaque+/=&")
+                        "/tmp/body"
+                    rendered = renderSubprocess command
+                    query =
+                      "?list-type=2&prefix=objects%20%2F&continuation-token=opaque%2B%2F%3D%26"
+                assertBool
+                  "continuation token is present in the canonical S3 URL"
+                  ( ("'http://127.0.0.1:9091/jitml-checkpoints" <> query <> "'")
+                      `Text.isInfixOf` rendered
+                  )
+                assertBool
+                  "continuation token is present in the routed request target"
+                  ( ("'/minio/s3/jitml-checkpoints" <> query <> "'")
+                      `Text.isInfixOf` rendered
+                  )
+            , testCase "RFC3986-encodes Unicode query values and object paths as UTF-8 bytes" $ do
+                let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
+                    bucket = BucketName "jitml-checkpoints"
+                    unicodeQuery =
+                      MinIOSubprocess.minioListObjectsPageSubprocess
+                        settings
+                        bucket
+                        "objects/雪 café/"
+                        (Just "opaque-☃-é+/")
+                        "/tmp/body"
+                    renderedQuery = renderSubprocess unicodeQuery
+                    expectedQuery =
+                      "?list-type=2&prefix=objects%2F%E9%9B%AA%20caf%C3%A9%2F&continuation-token=opaque-%E2%98%83-%C3%A9%2B%2F"
+                    unicodeObject =
+                      ObjectRef
+                        bucket
+                        (ObjectKey "objects/雪 café.bin")
+                    renderedPath =
+                      renderSubprocess
+                        ( MinIOSubprocess.minioGetObjectSubprocess
+                            settings
+                            unicodeObject
+                            "/tmp/body"
+                        )
+                    expectedPath =
+                      "/jitml-checkpoints/objects/%E9%9B%AA%20caf%C3%A9.bin"
+                assertBool
+                  "Unicode prefix and continuation token use uppercase UTF-8 percent escapes"
+                  (expectedQuery `Text.isInfixOf` renderedQuery)
+                assertBool
+                  "Unicode object path uses uppercase UTF-8 percent escapes while preserving separators"
+                  (expectedPath `Text.isInfixOf` renderedPath)
+            , testCase "percent-encodes Unicode numerals in prefix and continuation token" $ do
+                let settings = MinIOSubprocess.minioSettingsForLocalEdge 9091
+                    bucket = BucketName "jitml-checkpoints"
+                    command =
+                      MinIOSubprocess.minioListObjectsPageSubprocess
+                        settings
+                        bucket
+                        "objects/١/"
+                        (Just "page-١")
+                        "/tmp/body"
+                    query =
+                      "?list-type=2&prefix=objects%2F%D9%A1%2F&continuation-token=page-%D9%A1"
+                assertBool
+                  "a non-ASCII numeral is encoded as its UTF-8 bytes in both query values"
+                  (query `Text.isInfixOf` renderSubprocess command)
+            , testCase "collects more than one thousand keys across ordered pages" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    token = "page-two-雪-☃-&"
+                    keyAt :: Int -> Text
+                    keyAt index =
+                      prefix <> "key-" <> Text.justifyRight 4 '0' (Text.pack (show index))
+                    firstPageKeys = fmap keyAt [0 .. 999]
+                    secondPageKeys = fmap keyAt [1000 .. 1004]
+                    firstPage =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        firstPageKeys
+                        True
+                        (Just token)
+                    secondPage =
+                      renderListObjectsPageFixtureWithContinuation
+                        bucket
+                        prefix
+                        (Just token)
+                        secondPageKeys
+                        False
+                        Nothing
+                calls <- newIORef []
+                let fetchPage requestedToken = do
+                      modifyIORef' calls (<> [requestedToken])
+                      pure $
                         case requestedToken of
-                          Nothing ->
-                            renderListObjectsPageFixture
-                              bucket
-                              prefix
-                              ["objects/one"]
-                              True
-                              (Just token)
-                          Just _ ->
-                            renderListObjectsPageFixtureWithContinuation
-                              bucket
-                              prefix
-                              (Just token)
-                              ["objects/two"]
-                              True
-                              (Just token)
-                  duplicateKeyFetch requestedToken =
-                    pure $
-                      Right $
+                          Nothing -> Right firstPage
+                          Just requested
+                            | requested == token -> Right secondPage
+                          Just unexpected -> Left (SETransient ("unexpected token " <> unexpected))
+                result <- MinIOSubprocess.collectListObjectsPages bucket prefix fetchPage
+                fmap (fmap (unObjectKey . objectKey)) result
+                  @?= Right (firstPageKeys <> secondPageKeys)
+                observedCalls <- readIORef calls
+                observedCalls @?= [Nothing, Just token]
+            , testCase "rejects truncated pages with missing or empty continuation tokens" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    collect xml =
+                      MinIOSubprocess.collectListObjectsPages
+                        bucket
+                        prefix
+                        (const (pure (Right xml)))
+                missing <-
+                  collect
+                    (renderListObjectsPageFixture bucket prefix ["objects/one"] True Nothing)
+                assertListObjectsFailureContains "missing NextContinuationToken" missing
+                empty <-
+                  collect
+                    (renderListObjectsPageFixture bucket prefix ["objects/one"] True (Just ""))
+                assertListObjectsFailureContains "empty NextContinuationToken" empty
+            , testCase "rejects repeated continuation tokens and duplicate object keys" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    token = "repeated-token"
+                    repeatedTokenFetch requestedToken =
+                      pure $
+                        Right $
+                          case requestedToken of
+                            Nothing ->
+                              renderListObjectsPageFixture
+                                bucket
+                                prefix
+                                ["objects/one"]
+                                True
+                                (Just token)
+                            Just _ ->
+                              renderListObjectsPageFixtureWithContinuation
+                                bucket
+                                prefix
+                                (Just token)
+                                ["objects/two"]
+                                True
+                                (Just token)
+                    duplicateKeyFetch requestedToken =
+                      pure $
+                        Right $
+                          case requestedToken of
+                            Nothing ->
+                              renderListObjectsPageFixture
+                                bucket
+                                prefix
+                                ["objects/shared"]
+                                True
+                                (Just "page-two")
+                            Just _ ->
+                              renderListObjectsPageFixtureWithContinuation
+                                bucket
+                                prefix
+                                (Just "page-two")
+                                ["objects/shared"]
+                                False
+                                Nothing
+                repeated <-
+                  MinIOSubprocess.collectListObjectsPages bucket prefix repeatedTokenFetch
+                assertListObjectsFailureContains "repeated continuation token" repeated
+                duplicate <-
+                  MinIOSubprocess.collectListObjectsPages bucket prefix duplicateKeyFetch
+                assertListObjectsFailureContains "duplicate object key across pages" duplicate
+            , testCase "requires the exact requested ContinuationToken echo after page one" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    token = "page-two"
+                    pageOne =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/one"]
+                        True
+                        (Just token)
+                    collectWith secondPage =
+                      MinIOSubprocess.collectListObjectsPages bucket prefix $ \requestedToken ->
+                        pure $
+                          case requestedToken of
+                            Nothing -> Right pageOne
+                            Just _ -> Right secondPage
+                    missingEchoPage =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/two"]
+                        False
+                        Nothing
+                    mismatchedEchoPage =
+                      renderListObjectsPageFixtureWithContinuation
+                        bucket
+                        prefix
+                        (Just "different-token")
+                        ["objects/two"]
+                        False
+                        Nothing
+                    unexpectedFirstEcho =
+                      renderListObjectsPageFixtureWithContinuation
+                        bucket
+                        prefix
+                        (Just token)
+                        ["objects/one"]
+                        False
+                        Nothing
+                missingEcho <- collectWith missingEchoPage
+                assertListObjectsFailureContains "missing the echoed ContinuationToken" missingEcho
+                mismatchedEcho <- collectWith mismatchedEchoPage
+                assertListObjectsFailureContains "ContinuationToken mismatch" mismatchedEcho
+                unexpectedFirst <-
+                  MinIOSubprocess.collectListObjectsPages
+                    bucket
+                    prefix
+                    (const (pure (Right unexpectedFirstEcho)))
+                assertListObjectsFailureContains "first page unexpectedly echoes" unexpectedFirst
+            , testCase "rejects object keys that are not globally strictly ascending" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    unorderedPage =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/two", "objects/one"]
+                        False
+                        Nothing
+                    token = "page-two"
+                    firstPage =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/two"]
+                        True
+                        (Just token)
+                    backwardsSecondPage =
+                      renderListObjectsPageFixtureWithContinuation
+                        bucket
+                        prefix
+                        (Just token)
+                        ["objects/one"]
+                        False
+                        Nothing
+                    backwardsFetch requestedToken =
+                      pure $
                         case requestedToken of
-                          Nothing ->
-                            renderListObjectsPageFixture
-                              bucket
-                              prefix
-                              ["objects/shared"]
-                              True
-                              (Just "page-two")
-                          Just _ ->
-                            renderListObjectsPageFixtureWithContinuation
-                              bucket
-                              prefix
-                              (Just "page-two")
-                              ["objects/shared"]
-                              False
-                              Nothing
-              repeated <-
-                MinIOSubprocess.collectListObjectsPages bucket prefix repeatedTokenFetch
-              assertListObjectsFailureContains "repeated continuation token" repeated
-              duplicate <-
-                MinIOSubprocess.collectListObjectsPages bucket prefix duplicateKeyFetch
-              assertListObjectsFailureContains "duplicate object key across pages" duplicate
-          , testCase "requires the exact requested ContinuationToken echo after page one" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  token = "page-two"
-                  pageOne =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/one"]
-                      True
-                      (Just token)
-                  collectWith secondPage =
-                    MinIOSubprocess.collectListObjectsPages bucket prefix $ \requestedToken ->
+                          Nothing -> Right firstPage
+                          Just _ -> Right backwardsSecondPage
+                unordered <-
+                  MinIOSubprocess.collectListObjectsPages
+                    bucket
+                    prefix
+                    (const (pure (Right unorderedPage)))
+                assertListObjectsFailureContains "not in strict ascending order" unordered
+                backwards <-
+                  MinIOSubprocess.collectListObjectsPages bucket prefix backwardsFetch
+                assertListObjectsFailureContains "not in strict ascending order" backwards
+            , testCase "propagates a page-two transport failure without a partial result" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    token = "page-two"
+                    pageOne =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/one"]
+                        True
+                        (Just token)
+                    expectedFailure = SETimeout "scripted page-two failure"
+                    fetchPage requestedToken =
                       pure $
                         case requestedToken of
                           Nothing -> Right pageOne
-                          Just _ -> Right secondPage
-                  missingEchoPage =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/two"]
-                      False
-                      Nothing
-                  mismatchedEchoPage =
-                    renderListObjectsPageFixtureWithContinuation
-                      bucket
-                      prefix
-                      (Just "different-token")
-                      ["objects/two"]
-                      False
-                      Nothing
-                  unexpectedFirstEcho =
-                    renderListObjectsPageFixtureWithContinuation
-                      bucket
-                      prefix
-                      (Just token)
-                      ["objects/one"]
-                      False
-                      Nothing
-              missingEcho <- collectWith missingEchoPage
-              assertListObjectsFailureContains "missing the echoed ContinuationToken" missingEcho
-              mismatchedEcho <- collectWith mismatchedEchoPage
-              assertListObjectsFailureContains "ContinuationToken mismatch" mismatchedEcho
-              unexpectedFirst <-
-                MinIOSubprocess.collectListObjectsPages
-                  bucket
-                  prefix
-                  (const (pure (Right unexpectedFirstEcho)))
-              assertListObjectsFailureContains "first page unexpectedly echoes" unexpectedFirst
-          , testCase "rejects object keys that are not globally strictly ascending" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  unorderedPage =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/two", "objects/one"]
-                      False
-                      Nothing
-                  token = "page-two"
-                  firstPage =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/two"]
-                      True
-                      (Just token)
-                  backwardsSecondPage =
-                    renderListObjectsPageFixtureWithContinuation
-                      bucket
-                      prefix
-                      (Just token)
-                      ["objects/one"]
-                      False
-                      Nothing
-                  backwardsFetch requestedToken =
-                    pure $
-                      case requestedToken of
-                        Nothing -> Right firstPage
-                        Just _ -> Right backwardsSecondPage
-              unordered <-
-                MinIOSubprocess.collectListObjectsPages
-                  bucket
-                  prefix
-                  (const (pure (Right unorderedPage)))
-              assertListObjectsFailureContains "not in strict ascending order" unordered
-              backwards <-
-                MinIOSubprocess.collectListObjectsPages bucket prefix backwardsFetch
-              assertListObjectsFailureContains "not in strict ascending order" backwards
-          , testCase "propagates a page-two transport failure without a partial result" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  token = "page-two"
-                  pageOne =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/one"]
-                      True
-                      (Just token)
-                  expectedFailure = SETimeout "scripted page-two failure"
-                  fetchPage requestedToken =
-                    pure $
-                      case requestedToken of
-                        Nothing -> Right pageOne
-                        Just _ -> Left expectedFailure
-              result <- MinIOSubprocess.collectListObjectsPages bucket prefix fetchPage
-              result @?= Left expectedFailure
-          , testCase "validates response bucket, prefix, and every returned key" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  collect xml =
-                    MinIOSubprocess.collectListObjectsPages
-                      bucket
-                      prefix
-                      (const (pure (Right xml)))
-              wrongBucket <-
-                collect
-                  ( renderListObjectsPageFixture
-                      (BucketName "other-bucket")
-                      prefix
-                      ["objects/one"]
-                      False
-                      Nothing
-                  )
-              assertListObjectsFailureContains "response bucket mismatch" wrongBucket
-              wrongPrefix <-
-                collect
-                  ( renderListObjectsPageFixture
-                      bucket
-                      "other-prefix/"
-                      ["other-prefix/one"]
-                      False
-                      Nothing
-                  )
-              assertListObjectsFailureContains "response prefix mismatch" wrongPrefix
-              keyOutsidePrefix <-
-                collect
-                  ( renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["outside/one"]
-                      False
-                      Nothing
-                  )
-              assertListObjectsFailureContains "does not match requested prefix" keyOutsidePrefix
-          , testCase "rejects an empty Key even for an empty requested prefix" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = ""
-                  emptyKeyPage =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      [""]
-                      False
-                      Nothing
-              result <-
-                MinIOSubprocess.collectListObjectsPages
-                  bucket
-                  prefix
-                  (const (pure (Right emptyKeyPage)))
-              assertListObjectsFailureContains "Contents has an empty Key" result
-          , testCase "unescapes named and numeric XML entities exactly once" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects&/"
-                  decodedKey = "objects&/a&<>'\"-snowman-☃-literal-&lt;"
-                  encodedXml =
-                    Text.replace
-                      "snowman-☃"
-                      "snowman-&#x2603;"
-                      ( renderListObjectsPageFixture
-                          bucket
-                          prefix
-                          [decodedKey]
-                          False
-                          Nothing
-                      )
-              result <-
-                MinIOSubprocess.collectListObjectsPages
-                  bucket
-                  prefix
-                  (const (pure (Right encodedXml)))
-              result @?= Right [ObjectRef bucket (ObjectKey decodedKey)]
-          , testCase "rejects non-canonical numeric entities and declaration references" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  validXml =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/one"]
-                      False
-                      Nothing
-                  collect xml =
-                    MinIOSubprocess.collectListObjectsPages
-                      bucket
-                      prefix
-                      (const (pure (Right xml)))
-                  uppercaseHex =
-                    Text.replace "objects/one" "objects/&#X6F;ne" validXml
-                  declarationReference =
-                    Text.replace
-                      "version=\"1.0\""
-                      "version=\"1&#x2E;0\""
-                      validXml
-              uppercaseHexResult <- collect uppercaseHex
-              assertListObjectsFailureContains "invalid numeric entity" uppercaseHexResult
-              declarationResult <- collect declarationReference
-              assertListObjectsFailureContains
-                "entity references are not allowed in XML declaration"
-                declarationResult
-          , testCase "rejects a Unicode numeral in a decimal XML entity" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  validXml =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/one"]
-                      False
-                      Nothing
-                  unicodeDecimalEntity =
-                    Text.replace
-                      "objects/one"
-                      "objects/&#١;one"
-                      validXml
-              result <-
-                MinIOSubprocess.collectListObjectsPages
-                  bucket
-                  prefix
-                  (const (pure (Right unicodeDecimalEntity)))
-              assertListObjectsFailureContains "invalid numeric entity" result
-          , testCase "rejects XML comments, CDATA, and nested markup in required scalar elements" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  validXml =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/one"]
-                      False
-                      Nothing
-                  collect xml =
-                    MinIOSubprocess.collectListObjectsPages
-                      bucket
-                      prefix
-                      (const (pure (Right xml)))
-                  commented =
-                    Text.replace
-                      "<Name>jitml-checkpoints</Name>"
-                      "<Name><!-- spoofed-name -->jitml-checkpoints</Name>"
-                      validXml
-                  cdata =
-                    Text.replace
-                      "<Prefix>objects/</Prefix>"
-                      "<Prefix><![CDATA[objects/]]></Prefix>"
-                      validXml
-                  nested =
-                    Text.replace
-                      "<Prefix>objects/</Prefix>"
-                      "<Prefix><Value>objects/</Value></Prefix>"
-                      validXml
-              commentedResult <- collect commented
-              assertListObjectsFailureContains "XML comments are not allowed" commentedResult
-              cdataResult <- collect cdata
-              assertListObjectsFailureContains "CDATA sections are not allowed" cdataResult
-              nestedResult <- collect nested
-              assertListObjectsFailureContains "nested markup in Prefix" nestedResult
-          , testCase "rejects duplicate fields, malformed documents, and namespace or schema drift" $ do
-              let bucket = BucketName "jitml-checkpoints"
-                  prefix = "objects/"
-                  validXml =
-                    renderListObjectsPageFixture
-                      bucket
-                      prefix
-                      ["objects/one"]
-                      False
-                      Nothing
-                  collect xml =
-                    MinIOSubprocess.collectListObjectsPages
-                      bucket
-                      prefix
-                      (const (pure (Right xml)))
-                  duplicateName =
-                    Text.replace
-                      "</Name>"
-                      "</Name><Name>jitml-checkpoints</Name>"
-                      validXml
-                  malformed =
-                    Text.replace
-                      "</ListBucketResult>"
-                      "</ListBucketResults>"
-                      validXml
-                  wrongNamespace =
-                    Text.replace
-                      "http://s3.amazonaws.com/doc/2006-03-01/"
-                      "http://example.invalid/s3-drift"
-                      validXml
-                  unexpectedElement =
-                    Text.replace
-                      "<KeyCount>1</KeyCount>"
-                      "<EncodingType>url</EncodingType><KeyCount>1</KeyCount>"
-                      validXml
-              duplicateResult <- collect duplicateName
-              assertListObjectsFailureContains "multiple Name elements" duplicateResult
-              malformedResult <- collect malformed
-              assertListObjectsFailureContains "does not match opening element" malformedResult
-              namespaceResult <- collect wrongNamespace
-              assertListObjectsFailureContains "unexpected ListBucketResult namespace" namespaceResult
-              schemaResult <- collect unexpectedElement
-              assertListObjectsFailureContains "unexpected direct ListBucketResult element" schemaResult
-          ]
-      , testCase "PulsarWebSocketSubprocess renders the persistent receipt bridge" $ do
-          let settings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge 9091
-              topic = topologyTopic TrainingCommandRoute LinuxCPU
-              (trainingStart, _) =
-                preparedStartTraining
-                  Training.StartTraining
-                    { Training.stExperimentHash = "pulsar-command-render"
-                    , Training.stDhallObjectKey = "experiments/mnist.dhall"
-                    , Training.stSubstrate = LinuxCPU
-                    , Training.stSeed = 42
-                    , Training.stEpochs = 1
-                    , Training.stBatchSize = 32
-                    , Training.stPlanId = ""
-                    , Training.stResolvedPlan = ""
-                    , Training.stTrainingExamples = 64
-                    , Training.stEvaluationExamples = 16
-                    }
-              command = Training.TrainingStart trainingStart
-              borrowedSubscription =
-                subscriptionFixture topic "jitml-live" FromLatest Borrowed
-              ownedSubscription =
-                subscriptionFixture topic "jitml-live-owned" FromEarliest Owned
-              publishCommand =
-                PulsarWebSocketSubprocess.pulsarPublishSubprocess settings topic command
-              consumerCommand =
-                PulsarWebSocketSubprocess.pulsarConsumerSubprocess settings borrowedSubscription
-              deleteCommand =
-                PulsarWebSocketSubprocess.pulsarDeleteSubscriptionSubprocess settings ownedSubscription
-              consumerScript = PulsarWebSocketSubprocess.pulsarConsumerBridgeScript
-          PulsarWebSocketSubprocess.pulsarAdminEndpoint settings
-            @?= "http://127.0.0.1:9091/pulsar/admin/v2"
-          assertBool
-            "typed Pulsar producer targets the topology-owned route"
-            ( "ws://127.0.0.1:9091/pulsar/ws/v2/producer/persistent/public/default/training.command.linux-cpu"
-                `Text.isInfixOf` renderSubprocess publishCommand
-            )
-          JitML.Sub.Subprocess.subprocessStdin publishCommand
-            @?= Just (Training.renderTrainingCommand command)
-          assertBool
-            "persistent consumer targets the typed topic and opaque subscription name"
-            ( "ws://127.0.0.1:9091/pulsar/ws/v2/consumer/persistent/public/default/training.command.linux-cpu/jitml-live"
-                `Text.isInfixOf` renderSubprocess consumerCommand
-            )
-          assertBool
-            "persistent consumer requests one pull-mode delivery"
-            ( "receiverQueueSize=1&pullMode=true&subscriptionInitialPosition=Latest"
-                `Text.isInfixOf` renderSubprocess consumerCommand
-            )
-          assertBool
-            "persistent consumer has no broker ack timeout"
-            (not ("ackTimeoutMillis" `Text.isInfixOf` renderSubprocess consumerCommand))
-          assertBool
-            "bridge keeps broker message ids only in its private receipt map"
-            ( "const receiptToMessageId = new Map();" `Text.isInfixOf` consumerScript
-                && "receiptToMessageId.set(deliveryId, { receipt, messageId: message.messageId });"
-                  `Text.isInfixOf` consumerScript
-            )
-          assertBool
-            "bridge emits receipt tokens rather than broker message ids"
-            ( "emit({ type: 'delivery', receipt, payloadBase64: message.payload, redeliveryCount });"
-                `Text.isInfixOf` consumerScript
-            )
-          assertBool
-            "bridge grants exactly one explicit permit at a time"
-            ( "socket.send(JSON.stringify({ type: 'permit', permitMessages: 1 }));"
-                `Text.isInfixOf` consumerScript
-            )
-          assertBool
-            "bridge accepts one NDJSON settlement from the parent"
-            ( "process.stdin.on('data'" `Text.isInfixOf` consumerScript
-                && "if (command.type === 'settle')" `Text.isInfixOf` consumerScript
-                && "emit({ type: 'settled', receipt, settlement });" `Text.isInfixOf` consumerScript
-            )
-          assertBool
-            "bridge supports negative acknowledgement and terminal drain"
-            ( "negativeAcknowledge" `Text.isInfixOf` consumerScript
-                && "emit({ type: 'drained' });" `Text.isInfixOf` consumerScript
-            )
-          PulsarWebSocketSubprocess.subscriptionCleanupSubprocess settings borrowedSubscription
-            @?= Nothing
-          fmap
-            renderSubprocess
-            (PulsarWebSocketSubprocess.subscriptionCleanupSubprocess settings ownedSubscription)
-            @?= Just (renderSubprocess deleteCommand)
-          assertBool
-            "owned cleanup uses the Pulsar admin endpoint"
-            ( "http://127.0.0.1:9091/pulsar/admin/v2/persistent/public/default/training.command.linux-cpu/subscription/jitml-live-owned?force=true"
-                `Text.isInfixOf` renderSubprocess deleteCommand
-            )
-          assertBool
-            "owned cleanup follows bounded HTTP(S) redirects"
-            ( all
-                (`elem` JitML.Sub.Subprocess.subprocessArguments deleteCommand)
-                ["--location", "--max-redirs", "5", "--proto-redir", "=http,https"]
-            )
-          assertBool
-            "newline subscription encodings are rejected"
-            ( case mkSubscription topic "jitml-live\nforged" FromLatest Owned of
-                Left _ -> True
-                Right _ -> False
-            )
-      , testCase "Pulsar bootstrap registers the substrate-scoped topic family (Sprint 5.5)" $ do
-          let topics = fmap PulsarBootstrap.topicName PulsarBootstrap.pulsarTopics
-              statsCommands =
-                fmap
-                  PulsarBootstrap.pulsarTopicStatsSubprocess
-                  PulsarBootstrap.pulsarTopics
-              logicalStores =
-                fmap
-                  ProjectConfig.storeLogicalName
-                  (ProjectConfig.projectStores ProjectConfig.defaultProjectConfig)
-          -- The 31 retained protocol topics plus workflow.status in all three
-          -- substrate lanes are derived from the Coordinator topology.
-          length topics @?= 34
-          length statsCommands @?= 34
-          traverse_
-            ( \(topic, command) -> do
-                let arguments = JitML.Sub.Subprocess.subprocessArguments command
-                    expectedUrl = "http://pulsar-proxy:80/admin/v2/" <> Text.replace "://" "/" topic <> "/stats"
-                filter (== "--request") arguments @?= ["--request"]
-                take 2 (dropWhile (/= "--request") arguments) @?= ["--request", "GET"]
-                take 1 (reverse arguments) @?= [expectedUrl]
-                assertBool "exact stats GET must not send a request body" ("--data-binary" `notElem` arguments)
-            )
-            (zip topics statsCommands)
-          topicStatsPollDecision 3 (Just "{\"subscriptions\":{}}")
-            @?= TopicStatsObserved
-          topicStatsPollDecision 3 (Just "not-json") @?= TopicStatsRetry
-          topicStatsPollDecision 3 (Just "[]") @?= TopicStatsRetry
-          topicStatsPollDecision 3 Nothing @?= TopicStatsRetry
-          topicStatsPollDecision 1 Nothing @?= TopicStatsExhausted
-          traverse_
-            ( \topic ->
-                assertBool
-                  ("registered topic " <> Text.unpack topic)
-                  (topic `elem` topics)
-            )
-            [ "persistent://public/default/training.command.apple-silicon"
-            , "persistent://public/default/training.event.apple-silicon"
-            , "persistent://public/default/tune.command.apple-silicon"
-            , "persistent://public/default/tune.event.apple-silicon"
-            , "persistent://public/default/rl.command.apple-silicon"
-            , "persistent://public/default/rl.event.apple-silicon"
-            , "persistent://public/default/inference.request.apple-silicon"
-            , "persistent://public/default/inference.result.apple-silicon"
-            , "persistent://public/default/training.command.linux-cpu"
-            , "persistent://public/default/tune.command.linux-cpu"
-            , "persistent://public/default/rl.command.linux-cpu"
-            , "persistent://public/default/inference.request.linux-cpu"
-            , "persistent://public/default/training.command.linux-cuda"
-            , "persistent://public/default/tune.command.linux-cuda"
-            , "persistent://public/default/rl.command.linux-cuda"
-            , "persistent://public/default/inference.request.linux-cuda"
-            , "persistent://public/default/inference.command.apple-silicon"
-            , "persistent://public/default/training.host-command.apple-silicon"
-            , "persistent://public/default/tune.host-command.apple-silicon"
-            , "persistent://public/default/rl.host-command.apple-silicon"
-            , "persistent://public/default/gc.event.apple-silicon"
-            , "persistent://public/default/gc.event.linux-cpu"
-            , "persistent://public/default/gc.event.linux-cuda"
-            , "persistent://public/default/workflow.status.apple-silicon"
-            , "persistent://public/default/workflow.status.linux-cpu"
-            , "persistent://public/default/workflow.status.linux-cuda"
+                          Just _ -> Left expectedFailure
+                result <- MinIOSubprocess.collectListObjectsPages bucket prefix fetchPage
+                result @?= Left expectedFailure
+            , testCase "validates response bucket, prefix, and every returned key" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    collect xml =
+                      MinIOSubprocess.collectListObjectsPages
+                        bucket
+                        prefix
+                        (const (pure (Right xml)))
+                wrongBucket <-
+                  collect
+                    ( renderListObjectsPageFixture
+                        (BucketName "other-bucket")
+                        prefix
+                        ["objects/one"]
+                        False
+                        Nothing
+                    )
+                assertListObjectsFailureContains "response bucket mismatch" wrongBucket
+                wrongPrefix <-
+                  collect
+                    ( renderListObjectsPageFixture
+                        bucket
+                        "other-prefix/"
+                        ["other-prefix/one"]
+                        False
+                        Nothing
+                    )
+                assertListObjectsFailureContains "response prefix mismatch" wrongPrefix
+                keyOutsidePrefix <-
+                  collect
+                    ( renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["outside/one"]
+                        False
+                        Nothing
+                    )
+                assertListObjectsFailureContains "does not match requested prefix" keyOutsidePrefix
+            , testCase "rejects an empty Key even for an empty requested prefix" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = ""
+                    emptyKeyPage =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        [""]
+                        False
+                        Nothing
+                result <-
+                  MinIOSubprocess.collectListObjectsPages
+                    bucket
+                    prefix
+                    (const (pure (Right emptyKeyPage)))
+                assertListObjectsFailureContains "Contents has an empty Key" result
+            , testCase "unescapes named and numeric XML entities exactly once" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects&/"
+                    decodedKey = "objects&/a&<>'\"-snowman-☃-literal-&lt;"
+                    encodedXml =
+                      Text.replace
+                        "snowman-☃"
+                        "snowman-&#x2603;"
+                        ( renderListObjectsPageFixture
+                            bucket
+                            prefix
+                            [decodedKey]
+                            False
+                            Nothing
+                        )
+                result <-
+                  MinIOSubprocess.collectListObjectsPages
+                    bucket
+                    prefix
+                    (const (pure (Right encodedXml)))
+                result @?= Right [ObjectRef bucket (ObjectKey decodedKey)]
+            , testCase "rejects non-canonical numeric entities and declaration references" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    validXml =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/one"]
+                        False
+                        Nothing
+                    collect xml =
+                      MinIOSubprocess.collectListObjectsPages
+                        bucket
+                        prefix
+                        (const (pure (Right xml)))
+                    uppercaseHex =
+                      Text.replace "objects/one" "objects/&#X6F;ne" validXml
+                    declarationReference =
+                      Text.replace
+                        "version=\"1.0\""
+                        "version=\"1&#x2E;0\""
+                        validXml
+                uppercaseHexResult <- collect uppercaseHex
+                assertListObjectsFailureContains "invalid numeric entity" uppercaseHexResult
+                declarationResult <- collect declarationReference
+                assertListObjectsFailureContains
+                  "entity references are not allowed in XML declaration"
+                  declarationResult
+            , testCase "rejects a Unicode numeral in a decimal XML entity" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    validXml =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/one"]
+                        False
+                        Nothing
+                    unicodeDecimalEntity =
+                      Text.replace
+                        "objects/one"
+                        "objects/&#١;one"
+                        validXml
+                result <-
+                  MinIOSubprocess.collectListObjectsPages
+                    bucket
+                    prefix
+                    (const (pure (Right unicodeDecimalEntity)))
+                assertListObjectsFailureContains "invalid numeric entity" result
+            , testCase "rejects XML comments, CDATA, and nested markup in required scalar elements" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    validXml =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/one"]
+                        False
+                        Nothing
+                    collect xml =
+                      MinIOSubprocess.collectListObjectsPages
+                        bucket
+                        prefix
+                        (const (pure (Right xml)))
+                    commented =
+                      Text.replace
+                        "<Name>jitml-checkpoints</Name>"
+                        "<Name><!-- spoofed-name -->jitml-checkpoints</Name>"
+                        validXml
+                    cdata =
+                      Text.replace
+                        "<Prefix>objects/</Prefix>"
+                        "<Prefix><![CDATA[objects/]]></Prefix>"
+                        validXml
+                    nested =
+                      Text.replace
+                        "<Prefix>objects/</Prefix>"
+                        "<Prefix><Value>objects/</Value></Prefix>"
+                        validXml
+                commentedResult <- collect commented
+                assertListObjectsFailureContains "XML comments are not allowed" commentedResult
+                cdataResult <- collect cdata
+                assertListObjectsFailureContains "CDATA sections are not allowed" cdataResult
+                nestedResult <- collect nested
+                assertListObjectsFailureContains "nested markup in Prefix" nestedResult
+            , testCase "rejects duplicate fields, malformed documents, and namespace or schema drift" $ do
+                let bucket = BucketName "jitml-checkpoints"
+                    prefix = "objects/"
+                    validXml =
+                      renderListObjectsPageFixture
+                        bucket
+                        prefix
+                        ["objects/one"]
+                        False
+                        Nothing
+                    collect xml =
+                      MinIOSubprocess.collectListObjectsPages
+                        bucket
+                        prefix
+                        (const (pure (Right xml)))
+                    duplicateName =
+                      Text.replace
+                        "</Name>"
+                        "</Name><Name>jitml-checkpoints</Name>"
+                        validXml
+                    malformed =
+                      Text.replace
+                        "</ListBucketResult>"
+                        "</ListBucketResults>"
+                        validXml
+                    wrongNamespace =
+                      Text.replace
+                        "http://s3.amazonaws.com/doc/2006-03-01/"
+                        "http://example.invalid/s3-drift"
+                        validXml
+                    unexpectedElement =
+                      Text.replace
+                        "<KeyCount>1</KeyCount>"
+                        "<EncodingType>url</EncodingType><KeyCount>1</KeyCount>"
+                        validXml
+                duplicateResult <- collect duplicateName
+                assertListObjectsFailureContains "multiple Name elements" duplicateResult
+                malformedResult <- collect malformed
+                assertListObjectsFailureContains "does not match opening element" malformedResult
+                namespaceResult <- collect wrongNamespace
+                assertListObjectsFailureContains "unexpected ListBucketResult namespace" namespaceResult
+                schemaResult <- collect unexpectedElement
+                assertListObjectsFailureContains "unexpected direct ListBucketResult element" schemaResult
             ]
-          assertBool
-            "project store registry declares workflow.status"
-            ("workflow.status" `elem` logicalStores)
-          assertBool
-            "no retired cluster topic"
-            ("persistent://public/default/training.command.cluster" `notElem` topics)
-          assertBool
-            "no retired host topic"
-            ("persistent://public/default/inference.request.host" `notElem` topics)
-      , testCase "BootConfig Dhall loader round-trips the rendered cluster config" $
-          withSystemTempDirectory "jitml-boot-config" $ \root -> do
-            let bootConfig = BootConfig.defaultBootConfig LinuxCUDA BootConfig.Cluster
-                bootConfigPath = root </> "BootConfig.dhall"
-            Text.IO.writeFile bootConfigPath (BootConfig.renderBootConfigDhall bootConfig)
-            loadedConfig <- BootConfig.loadBootConfig bootConfigPath
-            loadedConfig @?= bootConfig
-      , testCase "BootConfig Dhall loader round-trips the rendered Apple host config" $
-          withSystemTempDirectory "jitml-host-boot-config" $ \root -> do
-            let bootConfig =
-                  (BootConfig.defaultBootConfig AppleSilicon BootConfig.Host)
-                    { BootConfig.bootPulsarServiceUrl = "pulsar://127.0.0.1:9090/pulsar"
-                    , BootConfig.bootPulsarAdminUrl = "http://127.0.0.1:9090/pulsar/admin"
-                    , BootConfig.bootMinioEndpoint = "http://127.0.0.1:9090/minio/s3"
-                    , BootConfig.bootImageRegistry = "127.0.0.1:9090/library"
-                    }
-                bootConfigPath = root </> "BootConfig.dhall"
-            Text.IO.writeFile bootConfigPath (BootConfig.renderBootConfigDhall bootConfig)
-            loadedConfig <- BootConfig.loadBootConfig bootConfigPath
-            loadedConfig @?= bootConfig
-      , testCase "daemon subscriptions follow the disjoint Engine/Coordinator role topology (Sprint 12.16)" $ do
-          let linuxEngine =
-                BootConfig.defaultBootConfig LinuxCPU BootConfig.Cluster
-              linuxCoordinator =
-                linuxEngine {BootConfig.bootActiveRole = BootConfig.Coordinator}
-              appleCoordinator =
-                (BootConfig.defaultBootConfig AppleSilicon BootConfig.Cluster)
-                  { BootConfig.bootActiveRole = BootConfig.Coordinator
-                  }
-              appleHostEngine =
-                BootConfig.defaultBootConfig AppleSilicon BootConfig.Host
-              projectSubscriptions =
-                fmap
-                  (\subscription -> (daemonSubscriptionTopicName subscription, daemonSubscriptionName subscription))
-              expectPlan config =
-                case daemonSubscriptionsForBootConfig config of
-                  Left err -> assertFailure ("invalid daemon subscription plan: " <> show err) >> pure []
-                  Right subscriptions -> pure (projectSubscriptions subscriptions)
-
-          linuxEnginePlan <- expectPlan linuxEngine
-          linuxEnginePlan
-            @?= [topologySubscription InferenceRequestRoute LinuxCPU "jitml-engine"]
-
-          linuxCoordinatorPlan <- expectPlan linuxCoordinator
-          linuxCoordinatorPlan
-            @?= [ topologySubscription TrainingCommandRoute LinuxCPU "jitml-coordinator"
-                , topologySubscription TuneCommandRoute LinuxCPU "jitml-coordinator"
-                , topologySubscription RlCommandRoute LinuxCPU "jitml-coordinator"
-                ]
-
-          appleCoordinatorPlan <- expectPlan appleCoordinator
-          appleCoordinatorPlan
-            @?= [ topologySubscription TrainingCommandRoute AppleSilicon "jitml-coordinator"
-                , topologySubscription TuneCommandRoute AppleSilicon "jitml-coordinator"
-                , topologySubscription RlCommandRoute AppleSilicon "jitml-coordinator"
-                , topologySubscription InferenceRequestRoute AppleSilicon "jitml-coordinator"
-                ]
-
-          appleHostPlan <- expectPlan appleHostEngine
-          appleHostPlan
-            @?= [ topologySubscription InferenceHostCommandRoute AppleSilicon "jitml-host"
-                , topologySubscription TrainingHostCommandRoute AppleSilicon "jitml-host"
-                , topologySubscription TuneHostCommandRoute AppleSilicon "jitml-host"
-                , topologySubscription RlHostCommandRoute AppleSilicon "jitml-host"
-                ]
-      , testCase "Coordinator client settings derive in-cluster endpoints from BootConfig (Sprint 12.16)" $ do
-          let settings =
-                ServiceClients.coordinatorClientSettingsForBootConfig
-                  ( (BootConfig.defaultBootConfig LinuxCPU BootConfig.Cluster)
-                      { BootConfig.bootActiveRole = BootConfig.Coordinator
+        , testCase "PulsarWebSocketSubprocess renders the persistent receipt bridge" $ do
+            let settings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge 9091
+                topic = topologyTopic TrainingCommandRoute LinuxCPU
+                (trainingStart, _) =
+                  preparedStartTraining
+                    Training.StartTraining
+                      { Training.stExperimentHash = "pulsar-command-render"
+                      , Training.stDhallObjectKey = "experiments/mnist.dhall"
+                      , Training.stSubstrate = LinuxCPU
+                      , Training.stSeed = 42
+                      , Training.stEpochs = 1
+                      , Training.stBatchSize = 32
+                      , Training.stPlanId = ""
+                      , Training.stResolvedPlan = ""
+                      , Training.stTrainingExamples = 64
+                      , Training.stEvaluationExamples = 16
                       }
-                  )
-              minioSettings = ServiceClients.daemonMinIOSettings settings
-              pulsarSettings = ServiceClients.daemonPulsarSettings settings
-              registrySettings = ServiceClients.daemonRegistrySettings settings
-              kubectlSettings = ServiceClients.daemonKubectlSettings settings
-          MinIOSubprocess.minioEndpoint minioSettings
-            @?= "http://minio.platform.svc.cluster.local:9000"
-          MinIOSubprocess.minioRequestPathPrefix minioSettings @?= ""
-          PulsarWebSocketSubprocess.pulsarWebSocketEndpoint pulsarSettings
-            @?= "ws://pulsar-broker.platform.svc.cluster.local:8080/ws"
-          PulsarWebSocketSubprocess.pulsarAdminEndpoint pulsarSettings
-            @?= "http://pulsar-proxy.platform.svc.cluster.local:80/admin/v2"
-          RegistrySubprocess.registryEndpoint registrySettings
-            @?= "registry.platform.svc.cluster.local:5000"
-          RegistrySubprocess.registryBaseUrl registrySettings
-            @?= "http://registry.platform.svc.cluster.local:5000"
-          kubectlKubeconfig kubectlSettings @?= ""
-      , testCase
-          "Engine client settings retain only Apple host artifact and messaging endpoints (Sprint 12.16)"
-          $ do
-            let lease = EdgePort.EdgePortLease {EdgePort.leasedPort = 9092, EdgePort.leasedHost = "127.0.0.1"}
-                publication = Publication.publicationWithLeasedPort lease (Publication.defaultPublication AppleSilicon)
-                hostConfig = hostBootConfigForPublication publication
-                settings = ServiceClients.engineClientSettingsForBootConfig hostConfig
-                minioSettings = ServiceClients.engineMinIOSettings settings
-                pulsarSettings = ServiceClients.enginePulsarSettings settings
-                rendered = ServiceClients.renderEngineClientSettings settings
-            MinIOSubprocess.minioEndpoint minioSettings @?= "http://127.0.0.1:9092"
-            MinIOSubprocess.minioRequestPathPrefix minioSettings @?= "/minio/s3"
-            PulsarWebSocketSubprocess.pulsarWebSocketEndpoint pulsarSettings
-              @?= "ws://127.0.0.1:9092/pulsar/ws"
+                command = Training.TrainingStart trainingStart
+                borrowedSubscription =
+                  subscriptionFixture topic "jitml-live" FromLatest Borrowed
+                ownedSubscription =
+                  subscriptionFixture topic "jitml-live-owned" FromEarliest Owned
+                publishCommand =
+                  PulsarWebSocketSubprocess.pulsarPublishSubprocess settings topic command
+                consumerCommand =
+                  PulsarWebSocketSubprocess.pulsarConsumerSubprocess settings borrowedSubscription
+                deleteCommand =
+                  PulsarWebSocketSubprocess.pulsarDeleteSubscriptionSubprocess settings ownedSubscription
+                consumerScript = PulsarWebSocketSubprocess.pulsarConsumerBridgeScript
+            PulsarWebSocketSubprocess.pulsarAdminEndpoint settings
+              @?= "http://127.0.0.1:9091/pulsar/admin/v2"
             assertBool
-              "Engine settings omit the image registry"
-              (not ("registry" `Text.isInfixOf` Text.toLower rendered))
-            assertBool "Engine settings omit kubectl" (not ("kubectl" `Text.isInfixOf` Text.toLower rendered))
-      , testCase "CpuFeatures detection picks the right oneDNN micro-kernel knob" $ do
-          features <- detectCpuFeatures
-          assertBool
-            "detected vendor is one of the known classes"
-            (cpuVendor features `elem` ["apple-silicon", "intel-or-amd", "intel", "amd", "unknown"])
-          let knob = microKernelChoice features
-          assertBool
-            "selected knob is one of the linuxCpuKnobs micro-kernel axis choices"
-            (knob `elem` ["onednn-jit-avx512", "onednn-jit-avx2", "onednn-reference"])
-      , testCase "oneDNN runtime probe reports pkg-config and link visibility" $ do
-          probe <- OneDnnRuntime.probeOneDnnRuntime
-          let rendered = OneDnnRuntime.renderOneDnnRuntimeProbe probe
-          assertBool
-            "probe render includes oneDNN runtime section"
-            ("onednn_runtime:" `Text.isInfixOf` rendered)
-          assertBool
-            "probe records pkg-config attempts"
-            (any ("pkg-config --modversion" `Text.isInfixOf`) (OneDnnRuntime.oneDnnRuntimeProbeLog probe))
-          assertBool
-            "probe records header visibility attempts"
-            (any ("test -r /usr/include" `Text.isInfixOf`) (OneDnnRuntime.oneDnnRuntimeProbeLog probe))
-          assertBool
-            "probe records dynamic-linker visibility"
-            (any ("ldconfig -p:" `Text.isInfixOf`) (OneDnnRuntime.oneDnnRuntimeProbeLog probe))
-      , testCase "CUDA runtime probe reports toolchain, device, and link visibility attempts" $ do
-          probe <- CudaRuntime.probeCudaRuntime
-          let rendered = CudaRuntime.renderCudaRuntimeProbe probe
-          assertBool
-            "probe render includes CUDA runtime section"
-            ("cuda_runtime:" `Text.isInfixOf` rendered)
-          assertBool
-            "probe records nvcc attempt"
-            (any ("nvcc --version:" `Text.isInfixOf`) (CudaRuntime.cudaRuntimeProbeLog probe))
-          assertBool
-            "probe records nvidia-smi attempt"
-            (any ("nvidia-smi -L:" `Text.isInfixOf`) (CudaRuntime.cudaRuntimeProbeLog probe))
-          assertBool
-            "probe records dynamic-linker visibility"
-            (any ("ldconfig -p:" `Text.isInfixOf`) (CudaRuntime.cudaRuntimeProbeLog probe))
-      , testCase "Metal runtime probe avoids Swift/Xcode compiler attempts" $ do
-          probe <- MetalRuntime.probeMetalRuntime
-          let rendered = MetalRuntime.renderMetalRuntimeProbe probe
-          assertBool
-            "probe render includes Metal runtime section"
-            ("metal_runtime:" `Text.isInfixOf` rendered)
-          assertBool
-            "probe does not invoke swift"
-            (not (any ("swift --version:" `Text.isInfixOf`) (MetalRuntime.metalRuntimeProbeLog probe)))
-          assertBool
-            "probe does not invoke xcrun"
-            (not (any ("xcrun -find" `Text.isInfixOf`) (MetalRuntime.metalRuntimeProbeLog probe)))
-          assertBool
-            "probe records Metal device visibility attempt"
-            ( any
-                ("system_profiler SPDisplaysDataType:" `Text.isInfixOf`)
-                (MetalRuntime.metalRuntimeProbeLog probe)
-            )
-      , testCase "spawned ./.build/jitml binary matrix against a real workdir" $
-          -- Spawns the real `jitml` binary in a temp workdir, exercising the
-          -- typed Subprocess boundary against the actual executable (not the
-          -- library API). Covers the canonical Sprint 12.2 matrix: --help,
-          -- bootstrap --dry-run, cluster up --dry-run, service --help,
-          -- train --dry-run experiments/mnist.dhall, and the Sprint 9.7
-          -- TPE tuning Dhall render path.
-          withSystemTempDirectory "jitml-spawned-bin" $ \workdir -> do
-            jitmlBinary <- locateJitmlBinary
-            case jitmlBinary of
-              Nothing ->
-                assertFailure
-                  "jitml binary not found; spawned-binary integration matrix requires a built executable"
-              Just binary -> do
-                let runJitml args = do
-                      let cmd =
-                            (subprocess binary args)
-                              { JitML.Sub.Subprocess.subprocessWorkingDirectory = Just workdir
-                              }
-                      runStreaming defaultSubprocessEnv cmd
-                -- --help
-                helpOutcome <- runJitml ["--help"]
-                assertProcessExitCode "--help" ExitSuccess helpOutcome
-                assertProcessStreamContains "--help mentions Usage" ProcessStdout "Usage:" helpOutcome
-                -- bootstrap --linux-cpu --dry-run
-                bootOutcome <- runJitml ["bootstrap", "--linux-cpu", "--dry-run"]
-                assertProcessExitCode "bootstrap --dry-run" ExitSuccess bootOutcome
-                assertProcessStreamContains
-                  "bootstrap --dry-run emits the typed Plan"
-                  ProcessStdout
-                  "Command: jitml bootstrap"
-                  bootOutcome
-                -- cluster up --substrate linux-cpu --dry-run
-                clusterOutcome <-
-                  runJitml ["cluster", "up", "--substrate", "linux-cpu", "--dry-run"]
-                assertProcessExitCode "cluster up --dry-run" ExitSuccess clusterOutcome
-                assertProcessStreamContains
-                  "cluster up --dry-run emits the typed Plan"
-                  ProcessStdout
-                  "Command: jitml cluster up"
-                  clusterOutcome
-                -- Sprint 3.7 — status must fail closed when no live
-                -- publication with readiness evidence exists.
-                missingStatusOutcome <- runJitml ["cluster", "status"]
-                assertProcessExitCode "missing cluster status" (ExitFailure 2) missingStatusOutcome
-                assertProcessStreamContains
-                  "missing publication is not reported ready"
-                  ProcessStderr
-                  "cluster publication is missing"
-                  missingStatusOutcome
-                let runtimeRoot = workdir </> ".build" </> "runtime"
-                    publicationPath = runtimeRoot </> "cluster-publication.json"
-                createDirectoryIfMissing True runtimeRoot
-                ByteString.Lazy.writeFile
-                  publicationPath
-                  (Aeson.encode (Publication.defaultPublication LinuxCPU))
-                defaultStatusOutcome <- runJitml ["cluster", "status"]
-                assertProcessExitCode "default cluster status" (ExitFailure 2) defaultStatusOutcome
-                assertProcessStreamContains
-                  "default-ready publication without evidence is rejected"
-                  ProcessStderr
-                  "no live readiness evidence"
-                  defaultStatusOutcome
-                ByteString.Lazy.writeFile publicationPath "not-json"
-                corruptStatusOutcome <- runJitml ["cluster", "status"]
-                assertProcessExitCode "corrupt cluster status" (ExitFailure 2) corruptStatusOutcome
-                assertProcessStreamContains
-                  "corrupt publication is rejected"
-                  ProcessStderr
-                  "cluster publication is corrupt"
-                  corruptStatusOutcome
-                -- internal gc <hash> exits 3 on no-op
-                gcOutcome <- runJitml ["internal", "gc", "some-experiment-hash"]
-                assertProcessExitCode "gc no-op" (ExitFailure 3) gcOutcome
-                -- Unsafe user-supplied experiment hashes must render through
-                -- InvalidConfig, not the local object-key guard.
-                badGcOutcome <- runJitml ["internal", "gc", "../escape"]
-                assertProcessExitCode "unsafe gc hash" (ExitFailure 2) badGcOutcome
-                assertProcessStreamContains
-                  "unsafe gc hash renders invalid config"
-                  ProcessStderr
-                  "invalid config: gc manifest scan: unsafe object key"
-                  badGcOutcome
-                -- service --help prints the daemon usage line
-                serviceOutcome <- runJitml ["service", "--help"]
-                assertProcessExitCode "service --help" ExitSuccess serviceOutcome
-                assertProcessStreamContains
-                  "service --help mentions the daemon"
-                  ProcessStdout
-                  "Run the jitML daemon"
-                  serviceOutcome
-                assertProcessStreamContains
-                  "service --help exposes the bounded consumer validation mode"
-                  ProcessStdout
-                  "--consume-once"
-                  serviceOutcome
-                -- train --dry-run experiments/mnist.dhall emits the typed Plan
-                -- (resolve the path against the repo root, not the temp workdir).
-                experimentPath <- makeAbsolute "experiments/mnist.dhall"
-                trainOutcome <- runJitml ["train", "--dry-run", Text.pack experimentPath]
-                assertProcessExitCode "train --dry-run" ExitSuccess trainOutcome
-                assertProcessStreamContains
-                  "train --dry-run emits the decode-experiment step"
-                  ProcessStdout
-                  "decode-experiment"
-                  trainOutcome
-                tunePath <- makeAbsolute "experiments/mnist-tune.dhall"
-                tuneOfflineOutcome <- runJitml ["tune", Text.pack tunePath]
-                assertProcessExitCode "offline tune" (ExitFailure 2) tuneOfflineOutcome
-                assertProcessStreamContains
-                  "offline tune requires a live cluster publication"
-                  ProcessStderr
-                  "no live cluster publication"
-                  tuneOfflineOutcome
-                tunePlanOutcome <-
-                  runJitml ["tune", Text.pack tunePath, "--dry-run"]
-                assertProcessExitCode "tune --dry-run" ExitSuccess tunePlanOutcome
-                assertProcessStreamContains
-                  "TPE Dhall tune --dry-run emits the typed decode step"
-                  ProcessStdout
-                  "decode-tuning"
-                  tunePlanOutcome
-                assertProcessStreamContains
-                  "TPE Dhall tune --dry-run preserves the selected config path"
-                  ProcessStdout
-                  (Text.pack tunePath)
-                  tunePlanOutcome
-                -- Sprint 8.10 — `jitml train` is substrate-backed and fails
-                -- closed offline: with no live cluster publication it exits
-                -- non-zero with a typed `TrainingPrerequisiteUnmet` diagnostic
-                -- and prints no synthetic summary. The `--substrate` / `--seed`
-                -- override parse still runs first (the invalid-substrate case
-                -- below proves the parser path); a valid offline run no longer
-                -- prints a summary because there is nothing real to report.
-                trainOfflineOutcome <-
-                  runJitml
-                    [ "train"
-                    , Text.pack experimentPath
-                    , "--substrate"
-                    , "linux-cpu"
-                    , "--seed"
-                    , "42"
-                    ]
-                assertProcessNotSuccessful "offline train fails closed" trainOfflineOutcome
-                assertProcessStreamNotContains
-                  "offline train prints no synthetic final_loss summary"
-                  ProcessStdout
-                  "final_loss"
-                  trainOfflineOutcome
-                assertProcessStreamContains
-                  "offline train diagnostic names the unmet training prerequisite"
-                  ProcessStderr
-                  "training prerequisite unmet"
-                  trainOfflineOutcome
-                -- Sprint 1.12 — tune with --sampler / --trials overrides
-                -- preserves those CLI inputs in the side-effect-free typed
-                -- Plan/Apply rendering. Executed trial artifacts remain a
-                -- live-cluster-only surface.
-                tuneOverrideOutcome <-
-                  runJitml
-                    [ "tune"
-                    , Text.pack tunePath
-                    , "--sampler"
-                    , "Sobol"
-                    , "--trials"
-                    , "2"
-                    , "--dry-run"
-                    ]
-                assertProcessExitCode "tune overrides --dry-run" ExitSuccess tuneOverrideOutcome
-                assertProcessStreamContains
-                  "tune rendered plan uses overridden sampler"
-                  ProcessStdout
-                  "sampler: Sobol"
-                  tuneOverrideOutcome
-                assertProcessStreamContains
-                  "tune rendered plan uses overridden trial count"
-                  ProcessStdout
-                  "trials: 2"
-                  tuneOverrideOutcome
-                -- Trial-only overrides normalize inherited/default
-                -- parallelism to a possible cohort. An explicit invalid
-                -- parallelism remains authoritative and must fail plan
-                -- refinement rather than being silently rewritten.
-                explicitInvalidParallelismOutcome <-
-                  runJitml
-                    [ "tune"
-                    , Text.pack tunePath
-                    , "--trials"
-                    , "2"
-                    , "--parallelism"
-                    , "8"
-                    ]
-                assertProcessNotSuccessful
-                  "explicit invalid tune parallelism fails closed"
-                  explicitInvalidParallelismOutcome
-                assertProcessStreamContains
-                  "explicit invalid tune parallelism names the execution-spec invariant"
-                  ProcessStderr
-                  "tuning parallelism exceeds trial count"
-                  explicitInvalidParallelismOutcome
-                -- Sprint 1.12 — bare substrate aliases (cpu, cuda) fail
-                -- closed with a typed diagnostic naming the canonical
-                -- identifiers per Plan Standards rule B.
-                badSubstrateOutcome <-
-                  runJitml
-                    [ "train"
-                    , Text.pack experimentPath
-                    , "--substrate"
-                    , "cpu"
-                    ]
-                assertProcessNotSuccessful "invalid --substrate exits non-zero" badSubstrateOutcome
-                let diagnostic = processStream ProcessStderr badSubstrateOutcome
-                if "apple-silicon" `Text.isInfixOf` diagnostic
-                  || "linux-cpu" `Text.isInfixOf` diagnostic
-                  then pure ()
-                  else
-                    assertFailure
-                      ( "invalid --substrate diagnostic names no canonical identifier:\n"
-                          <> Text.unpack (renderProcessOutcome badSubstrateOutcome)
-                      )
-      , testCase "SelfPlayBuffer round-trips through filesystem HasMinIO (Sprint 9.5)" $
-          -- Writes a deterministic SelfPlayBuffer to the typed `HasMinIO`
-          -- filesystem instance, reads it back, and asserts the
-          -- transcript hash is stable across the round-trip. Closes the
-          -- MinIO checkpoint round-trip half of Sprint 9.5.
-          withSystemTempDirectory "jitml-selfplay-roundtrip" $ \root ->
-            runFilesystemMinIO root $ do
-              let buffer =
-                    SelfPlay.runSelfPlay
-                      ( SelfPlay.defaultSelfPlayConfig
-                          { SelfPlay.selfPlayGamesPerGeneration = 3
-                          , SelfPlay.selfPlaySimulationsPerMove = 2
-                          }
-                      )
-                  bucket = BucketName "jitml-checkpoints"
-                  bufferKey = ObjectRef bucket (ObjectKey ("selfplay/" <> SelfPlay.bufferTranscriptHash buffer <> ".cbor"))
-                  -- Serialise the buffer by its transcript hash (the canonical
-                  -- content-addressed key it would land at in MinIO).
-                  payload = "selfplay-buffer:" <> SelfPlay.bufferTranscriptHash buffer
-              first <- putBlobIfAbsent bufferKey payload
-              case first of
-                Right (ETag _) -> pure ()
-                Left err ->
-                  liftIO (assertFailure ("expected first putBlobIfAbsent OK, got: " <> show err))
-              -- Re-derive the buffer with the same seed and assert hash equality.
-              let buffer2 =
-                    SelfPlay.runSelfPlay
-                      ( SelfPlay.defaultSelfPlayConfig
-                          { SelfPlay.selfPlayGamesPerGeneration = 3
-                          , SelfPlay.selfPlaySimulationsPerMove = 2
-                          }
-                      )
-              liftIO $
-                SelfPlay.bufferTranscriptHash buffer @?= SelfPlay.bufferTranscriptHash buffer2
-              liftIO $
-                SelfPlay.bufferLength buffer @?= 3
-      , testCase "SelfPlayBuffer CBOR round-trip via writeSelfPlayBuffer / readSelfPlayBuffer (Sprint 13.9)" $
-          -- Sprint 13.9 — write a deterministic SelfPlayBuffer through the
-          -- new `writeSelfPlayBuffer` helper (CBOR-encoded via
-          -- `Codec.Serialise`) and read it back via `readSelfPlayBuffer`.
-          -- Asserts the round-tripped buffer is structurally equal to the
-          -- original (not just hash-equal). Validates the CBOR codec for
-          -- `SelfPlayBuffer`, `SelfPlayGame`, and `GameState` against the
-          -- typed `HasMinIO` filesystem boundary.
-          withSystemTempDirectory "jitml-selfplay-cbor" $ \root ->
-            runFilesystemMinIO root $ do
-              let experimentHash = "exp-selfplay-cbor"
-                  buffer =
-                    SelfPlay.runSelfPlay
-                      ( SelfPlay.defaultSelfPlayConfig
-                          { SelfPlay.selfPlayGamesPerGeneration = 3
-                          , SelfPlay.selfPlaySimulationsPerMove = 2
-                          }
-                      )
-                  contentHash = SelfPlay.bufferTranscriptHash buffer
-              writeResult <- SelfPlay.writeSelfPlayBuffer experimentHash buffer
-              liftIO $ case writeResult of
-                Right (ETag _) -> pure ()
-                Left err ->
-                  assertFailure ("expected writeSelfPlayBuffer OK, got: " <> show err)
-              readResult <- SelfPlay.readSelfPlayBuffer experimentHash contentHash
-              liftIO $ case readResult of
-                Right buffer' -> do
-                  buffer' @?= buffer
-                  SelfPlay.bufferTranscriptHash buffer' @?= contentHash
-                Left err ->
-                  assertFailure ("expected readSelfPlayBuffer OK, got: " <> Text.unpack err)
-      , testCase "GC reaping deletes committed snapshot graphs and durably settles its outbox (Phase 262)" $
-          withSystemTempDirectory "jitml-gc-reap" $ \root ->
-            runFilesystemMinIO root $ do
-              -- Seed three complete writer-protocol snapshots; LastN 1 should
-              -- reap the older two, including each snapshot commit.
-              let experimentHash = "exp-gc"
-                  mkInput tag step =
-                    let payload = Checkpoint.encodeJmw1 [fromIntegral step]
-                        logicalBlobKey =
-                          Checkpoint.blobKey
-                            experimentHash
-                            (WeightCodec.jmw1ContentSha payload)
-                        manifest =
-                          ( Checkpoint.emptyManifest
-                              tag
-                              experimentHash
-                              [ Checkpoint.TensorBlob
-                                  ("t-" <> tag)
-                                  [1]
-                                  logicalBlobKey
-                              ]
-                          )
-                            { Checkpoint.manifestStep = step
+              "typed Pulsar producer targets the topology-owned route"
+              ( "ws://127.0.0.1:9091/pulsar/ws/v2/producer/persistent/public/default/training.command.linux-cpu"
+                  `Text.isInfixOf` renderSubprocess publishCommand
+              )
+            JitML.Sub.Subprocess.subprocessStdin publishCommand
+              @?= Just (Training.renderTrainingCommand command)
+            assertBool
+              "persistent consumer targets the typed topic and opaque subscription name"
+              ( "ws://127.0.0.1:9091/pulsar/ws/v2/consumer/persistent/public/default/training.command.linux-cpu/jitml-live"
+                  `Text.isInfixOf` renderSubprocess consumerCommand
+              )
+            assertBool
+              "persistent consumer requests one pull-mode delivery"
+              ( "receiverQueueSize=1&pullMode=true&subscriptionInitialPosition=Latest"
+                  `Text.isInfixOf` renderSubprocess consumerCommand
+              )
+            assertBool
+              "persistent consumer has no broker ack timeout"
+              (not ("ackTimeoutMillis" `Text.isInfixOf` renderSubprocess consumerCommand))
+            assertBool
+              "bridge keeps broker message ids only in its private receipt map"
+              ( "const receiptToMessageId = new Map();" `Text.isInfixOf` consumerScript
+                  && "receiptToMessageId.set(deliveryId, { receipt, messageId: message.messageId });"
+                    `Text.isInfixOf` consumerScript
+              )
+            assertBool
+              "bridge emits receipt tokens rather than broker message ids"
+              ( "emit({ type: 'delivery', receipt, payloadBase64: message.payload, redeliveryCount });"
+                  `Text.isInfixOf` consumerScript
+              )
+            assertBool
+              "bridge grants exactly one explicit permit at a time"
+              ( "socket.send(JSON.stringify({ type: 'permit', permitMessages: 1 }));"
+                  `Text.isInfixOf` consumerScript
+              )
+            assertBool
+              "bridge accepts one NDJSON settlement from the parent"
+              ( "process.stdin.on('data'" `Text.isInfixOf` consumerScript
+                  && "if (command.type === 'settle')" `Text.isInfixOf` consumerScript
+                  && "emit({ type: 'settled', receipt, settlement });" `Text.isInfixOf` consumerScript
+              )
+            assertBool
+              "bridge supports negative acknowledgement and terminal drain"
+              ( "negativeAcknowledge" `Text.isInfixOf` consumerScript
+                  && "emit({ type: 'drained' });" `Text.isInfixOf` consumerScript
+              )
+            PulsarWebSocketSubprocess.subscriptionCleanupSubprocess settings borrowedSubscription
+              @?= Nothing
+            fmap
+              renderSubprocess
+              (PulsarWebSocketSubprocess.subscriptionCleanupSubprocess settings ownedSubscription)
+              @?= Just (renderSubprocess deleteCommand)
+            assertBool
+              "owned cleanup uses the Pulsar admin endpoint"
+              ( "http://127.0.0.1:9091/pulsar/admin/v2/persistent/public/default/training.command.linux-cpu/subscription/jitml-live-owned?force=true"
+                  `Text.isInfixOf` renderSubprocess deleteCommand
+              )
+            assertBool
+              "owned cleanup follows bounded HTTP(S) redirects"
+              ( all
+                  (`elem` JitML.Sub.Subprocess.subprocessArguments deleteCommand)
+                  ["--location", "--max-redirs", "5", "--proto-redir", "=http,https"]
+              )
+            assertBool
+              "newline subscription encodings are rejected"
+              ( case mkSubscription topic "jitml-live\nforged" FromLatest Owned of
+                  Left _ -> True
+                  Right _ -> False
+              )
+        , testCase "Pulsar bootstrap registers the substrate-scoped topic family (Sprint 5.5)" $ do
+            let topics = fmap PulsarBootstrap.topicName PulsarBootstrap.pulsarTopics
+                statsCommands =
+                  fmap
+                    PulsarBootstrap.pulsarTopicStatsSubprocess
+                    PulsarBootstrap.pulsarTopics
+                logicalStores =
+                  fmap
+                    ProjectConfig.storeLogicalName
+                    (ProjectConfig.projectStores ProjectConfig.defaultProjectConfig)
+            -- The 31 retained protocol topics plus workflow.status in all three
+            -- substrate lanes are derived from the Coordinator topology.
+            length topics @?= 34
+            length statsCommands @?= 34
+            traverse_
+              ( \(topic, command) -> do
+                  let arguments = JitML.Sub.Subprocess.subprocessArguments command
+                      expectedUrl = "http://pulsar-proxy:80/admin/v2/" <> Text.replace "://" "/" topic <> "/stats"
+                  filter (== "--request") arguments @?= ["--request"]
+                  take 2 (dropWhile (/= "--request") arguments) @?= ["--request", "GET"]
+                  take 1 (reverse arguments) @?= [expectedUrl]
+                  assertBool "exact stats GET must not send a request body" ("--data-binary" `notElem` arguments)
+              )
+              (zip topics statsCommands)
+            topicStatsPollDecision 3 (Just "{\"subscriptions\":{}}")
+              @?= TopicStatsObserved
+            topicStatsPollDecision 3 (Just "not-json") @?= TopicStatsRetry
+            topicStatsPollDecision 3 (Just "[]") @?= TopicStatsRetry
+            topicStatsPollDecision 3 Nothing @?= TopicStatsRetry
+            topicStatsPollDecision 1 Nothing @?= TopicStatsExhausted
+            traverse_
+              ( \topic ->
+                  assertBool
+                    ("registered topic " <> Text.unpack topic)
+                    (topic `elem` topics)
+              )
+              [ "persistent://public/default/training.command.apple-silicon"
+              , "persistent://public/default/training.event.apple-silicon"
+              , "persistent://public/default/tune.command.apple-silicon"
+              , "persistent://public/default/tune.event.apple-silicon"
+              , "persistent://public/default/rl.command.apple-silicon"
+              , "persistent://public/default/rl.event.apple-silicon"
+              , "persistent://public/default/inference.request.apple-silicon"
+              , "persistent://public/default/inference.result.apple-silicon"
+              , "persistent://public/default/training.command.linux-cpu"
+              , "persistent://public/default/tune.command.linux-cpu"
+              , "persistent://public/default/rl.command.linux-cpu"
+              , "persistent://public/default/inference.request.linux-cpu"
+              , "persistent://public/default/training.command.linux-cuda"
+              , "persistent://public/default/tune.command.linux-cuda"
+              , "persistent://public/default/rl.command.linux-cuda"
+              , "persistent://public/default/inference.request.linux-cuda"
+              , "persistent://public/default/inference.command.apple-silicon"
+              , "persistent://public/default/training.host-command.apple-silicon"
+              , "persistent://public/default/tune.host-command.apple-silicon"
+              , "persistent://public/default/rl.host-command.apple-silicon"
+              , "persistent://public/default/gc.event.apple-silicon"
+              , "persistent://public/default/gc.event.linux-cpu"
+              , "persistent://public/default/gc.event.linux-cuda"
+              , "persistent://public/default/workflow.status.apple-silicon"
+              , "persistent://public/default/workflow.status.linux-cpu"
+              , "persistent://public/default/workflow.status.linux-cuda"
+              ]
+            assertBool
+              "project store registry declares workflow.status"
+              ("workflow.status" `elem` logicalStores)
+            assertBool
+              "no retired cluster topic"
+              ("persistent://public/default/training.command.cluster" `notElem` topics)
+            assertBool
+              "no retired host topic"
+              ("persistent://public/default/inference.request.host" `notElem` topics)
+        , testCase "BootConfig Dhall loader round-trips the rendered cluster config" $
+            withSystemTempDirectory "jitml-boot-config" $ \root -> do
+              let bootConfig = BootConfig.defaultBootConfig LinuxCUDA BootConfig.Cluster
+                  bootConfigPath = root </> "BootConfig.dhall"
+              Text.IO.writeFile bootConfigPath (BootConfig.renderBootConfigDhall bootConfig)
+              loadedConfig <- BootConfig.loadBootConfig bootConfigPath
+              loadedConfig @?= bootConfig
+        , testCase "BootConfig Dhall loader round-trips the rendered Apple host config" $
+            withSystemTempDirectory "jitml-host-boot-config" $ \root -> do
+              let bootConfig =
+                    (BootConfig.defaultBootConfig AppleSilicon BootConfig.Host)
+                      { BootConfig.bootPulsarServiceUrl = "pulsar://127.0.0.1:9090/pulsar"
+                      , BootConfig.bootPulsarAdminUrl = "http://127.0.0.1:9090/pulsar/admin"
+                      , BootConfig.bootMinioEndpoint = "http://127.0.0.1:9090/minio/s3"
+                      , BootConfig.bootImageRegistry = "127.0.0.1:9090/library"
+                      }
+                  bootConfigPath = root </> "BootConfig.dhall"
+              Text.IO.writeFile bootConfigPath (BootConfig.renderBootConfigDhall bootConfig)
+              loadedConfig <- BootConfig.loadBootConfig bootConfigPath
+              loadedConfig @?= bootConfig
+        , testCase "daemon subscriptions follow the disjoint Engine/Coordinator role topology (Sprint 12.16)" $ do
+            let linuxEngine =
+                  BootConfig.defaultBootConfig LinuxCPU BootConfig.Cluster
+                linuxCoordinator =
+                  linuxEngine {BootConfig.bootActiveRole = BootConfig.Coordinator}
+                appleCoordinator =
+                  (BootConfig.defaultBootConfig AppleSilicon BootConfig.Cluster)
+                    { BootConfig.bootActiveRole = BootConfig.Coordinator
+                    }
+                appleHostEngine =
+                  BootConfig.defaultBootConfig AppleSilicon BootConfig.Host
+                projectSubscriptions =
+                  fmap
+                    (\subscription -> (daemonSubscriptionTopicName subscription, daemonSubscriptionName subscription))
+                expectPlan config =
+                  case daemonSubscriptionsForBootConfig config of
+                    Left err -> assertFailure ("invalid daemon subscription plan: " <> show err) >> pure []
+                    Right subscriptions -> pure (projectSubscriptions subscriptions)
+
+            linuxEnginePlan <- expectPlan linuxEngine
+            linuxEnginePlan
+              @?= [topologySubscription InferenceRequestRoute LinuxCPU "jitml-engine"]
+
+            linuxCoordinatorPlan <- expectPlan linuxCoordinator
+            linuxCoordinatorPlan
+              @?= [ topologySubscription TrainingCommandRoute LinuxCPU "jitml-coordinator"
+                  , topologySubscription TuneCommandRoute LinuxCPU "jitml-coordinator"
+                  , topologySubscription RlCommandRoute LinuxCPU "jitml-coordinator"
+                  ]
+
+            appleCoordinatorPlan <- expectPlan appleCoordinator
+            appleCoordinatorPlan
+              @?= [ topologySubscription TrainingCommandRoute AppleSilicon "jitml-coordinator"
+                  , topologySubscription TuneCommandRoute AppleSilicon "jitml-coordinator"
+                  , topologySubscription RlCommandRoute AppleSilicon "jitml-coordinator"
+                  , topologySubscription InferenceRequestRoute AppleSilicon "jitml-coordinator"
+                  ]
+
+            appleHostPlan <- expectPlan appleHostEngine
+            appleHostPlan
+              @?= [ topologySubscription InferenceHostCommandRoute AppleSilicon "jitml-host"
+                  , topologySubscription TrainingHostCommandRoute AppleSilicon "jitml-host"
+                  , topologySubscription TuneHostCommandRoute AppleSilicon "jitml-host"
+                  , topologySubscription RlHostCommandRoute AppleSilicon "jitml-host"
+                  ]
+        , testCase "Coordinator client settings derive in-cluster endpoints from BootConfig (Sprint 12.16)" $ do
+            let settings =
+                  ServiceClients.coordinatorClientSettingsForBootConfig
+                    ( (BootConfig.defaultBootConfig LinuxCPU BootConfig.Cluster)
+                        { BootConfig.bootActiveRole = BootConfig.Coordinator
+                        }
+                    )
+                minioSettings = ServiceClients.daemonMinIOSettings settings
+                pulsarSettings = ServiceClients.daemonPulsarSettings settings
+                registrySettings = ServiceClients.daemonRegistrySettings settings
+                kubectlSettings = ServiceClients.daemonKubectlSettings settings
+            MinIOSubprocess.minioEndpoint minioSettings
+              @?= "http://minio.platform.svc.cluster.local:9000"
+            MinIOSubprocess.minioRequestPathPrefix minioSettings @?= ""
+            PulsarWebSocketSubprocess.pulsarWebSocketEndpoint pulsarSettings
+              @?= "ws://pulsar-broker.platform.svc.cluster.local:8080/ws"
+            PulsarWebSocketSubprocess.pulsarAdminEndpoint pulsarSettings
+              @?= "http://pulsar-proxy.platform.svc.cluster.local:80/admin/v2"
+            RegistrySubprocess.registryEndpoint registrySettings
+              @?= "registry.platform.svc.cluster.local:5000"
+            RegistrySubprocess.registryBaseUrl registrySettings
+              @?= "http://registry.platform.svc.cluster.local:5000"
+            kubectlKubeconfig kubectlSettings @?= ""
+        , testCase
+            "Engine client settings retain only Apple host artifact and messaging endpoints (Sprint 12.16)"
+            $ do
+              let lease = EdgePort.EdgePortLease {EdgePort.leasedPort = 9092, EdgePort.leasedHost = "127.0.0.1"}
+                  publication = Publication.publicationWithLeasedPort lease (Publication.defaultPublication AppleSilicon)
+                  hostConfig = hostBootConfigForPublication publication
+                  settings = ServiceClients.engineClientSettingsForBootConfig hostConfig
+                  minioSettings = ServiceClients.engineMinIOSettings settings
+                  pulsarSettings = ServiceClients.enginePulsarSettings settings
+                  rendered = ServiceClients.renderEngineClientSettings settings
+              MinIOSubprocess.minioEndpoint minioSettings @?= "http://127.0.0.1:9092"
+              MinIOSubprocess.minioRequestPathPrefix minioSettings @?= "/minio/s3"
+              PulsarWebSocketSubprocess.pulsarWebSocketEndpoint pulsarSettings
+                @?= "ws://127.0.0.1:9092/pulsar/ws"
+              assertBool
+                "Engine settings omit the image registry"
+                (not ("registry" `Text.isInfixOf` Text.toLower rendered))
+              assertBool "Engine settings omit kubectl" (not ("kubectl" `Text.isInfixOf` Text.toLower rendered))
+        , testCase "CpuFeatures detection picks the right oneDNN micro-kernel knob" $ do
+            features <- detectCpuFeatures
+            assertBool
+              "detected vendor is one of the known classes"
+              (cpuVendor features `elem` ["apple-silicon", "intel-or-amd", "intel", "amd", "unknown"])
+            let knob = microKernelChoice features
+            assertBool
+              "selected knob is one of the linuxCpuKnobs micro-kernel axis choices"
+              (knob `elem` ["onednn-jit-avx512", "onednn-jit-avx2", "onednn-reference"])
+        , testCase "oneDNN runtime probe reports pkg-config and link visibility" $ do
+            probe <- OneDnnRuntime.probeOneDnnRuntime
+            let rendered = OneDnnRuntime.renderOneDnnRuntimeProbe probe
+            assertBool
+              "probe render includes oneDNN runtime section"
+              ("onednn_runtime:" `Text.isInfixOf` rendered)
+            assertBool
+              "probe records pkg-config attempts"
+              (any ("pkg-config --modversion" `Text.isInfixOf`) (OneDnnRuntime.oneDnnRuntimeProbeLog probe))
+            assertBool
+              "probe records header visibility attempts"
+              (any ("test -r /usr/include" `Text.isInfixOf`) (OneDnnRuntime.oneDnnRuntimeProbeLog probe))
+            assertBool
+              "probe records dynamic-linker visibility"
+              (any ("ldconfig -p:" `Text.isInfixOf`) (OneDnnRuntime.oneDnnRuntimeProbeLog probe))
+        , testCase "CUDA runtime probe reports toolchain, device, and link visibility attempts" $ do
+            probe <- CudaRuntime.probeCudaRuntime
+            let rendered = CudaRuntime.renderCudaRuntimeProbe probe
+            assertBool
+              "probe render includes CUDA runtime section"
+              ("cuda_runtime:" `Text.isInfixOf` rendered)
+            assertBool
+              "probe records nvcc attempt"
+              (any ("nvcc --version:" `Text.isInfixOf`) (CudaRuntime.cudaRuntimeProbeLog probe))
+            assertBool
+              "probe records nvidia-smi attempt"
+              (any ("nvidia-smi -L:" `Text.isInfixOf`) (CudaRuntime.cudaRuntimeProbeLog probe))
+            assertBool
+              "probe records dynamic-linker visibility"
+              (any ("ldconfig -p:" `Text.isInfixOf`) (CudaRuntime.cudaRuntimeProbeLog probe))
+        , testCase "Metal runtime probe avoids Swift/Xcode compiler attempts" $ do
+            probe <- MetalRuntime.probeMetalRuntime
+            let rendered = MetalRuntime.renderMetalRuntimeProbe probe
+            assertBool
+              "probe render includes Metal runtime section"
+              ("metal_runtime:" `Text.isInfixOf` rendered)
+            assertBool
+              "probe does not invoke swift"
+              (not (any ("swift --version:" `Text.isInfixOf`) (MetalRuntime.metalRuntimeProbeLog probe)))
+            assertBool
+              "probe does not invoke xcrun"
+              (not (any ("xcrun -find" `Text.isInfixOf`) (MetalRuntime.metalRuntimeProbeLog probe)))
+            assertBool
+              "probe records Metal device visibility attempt"
+              ( any
+                  ("system_profiler SPDisplaysDataType:" `Text.isInfixOf`)
+                  (MetalRuntime.metalRuntimeProbeLog probe)
+              )
+        , testCase "spawned ./.build/jitml binary matrix against a real workdir" $
+            -- Spawns the real `jitml` binary in a temp workdir, exercising the
+            -- typed Subprocess boundary against the actual executable (not the
+            -- library API). Covers the canonical Sprint 12.2 matrix: --help,
+            -- bootstrap --dry-run, cluster up --dry-run, service --help,
+            -- train --dry-run experiments/mnist.dhall, and the Sprint 9.7
+            -- TPE tuning Dhall render path.
+            withSystemTempDirectory "jitml-spawned-bin" $ \workdir -> do
+              jitmlBinary <- locateJitmlBinary
+              case jitmlBinary of
+                Nothing ->
+                  assertFailure
+                    "jitml binary not found; spawned-binary integration matrix requires a built executable"
+                Just binary -> do
+                  let runJitml args = do
+                        let cmd =
+                              (subprocess binary args)
+                                { JitML.Sub.Subprocess.subprocessWorkingDirectory = Just workdir
+                                }
+                        runStreaming defaultSubprocessEnv cmd
+                  -- --help
+                  helpOutcome <- runJitml ["--help"]
+                  assertProcessExitCode "--help" ExitSuccess helpOutcome
+                  assertProcessStreamContains "--help mentions Usage" ProcessStdout "Usage:" helpOutcome
+                  -- bootstrap --linux-cpu --dry-run
+                  bootOutcome <- runJitml ["bootstrap", "--linux-cpu", "--dry-run"]
+                  assertProcessExitCode "bootstrap --dry-run" ExitSuccess bootOutcome
+                  assertProcessStreamContains
+                    "bootstrap --dry-run emits the typed Plan"
+                    ProcessStdout
+                    "Command: jitml bootstrap"
+                    bootOutcome
+                  -- cluster up --substrate linux-cpu --dry-run
+                  clusterOutcome <-
+                    runJitml ["cluster", "up", "--substrate", "linux-cpu", "--dry-run"]
+                  assertProcessExitCode "cluster up --dry-run" ExitSuccess clusterOutcome
+                  assertProcessStreamContains
+                    "cluster up --dry-run emits the typed Plan"
+                    ProcessStdout
+                    "Command: jitml cluster up"
+                    clusterOutcome
+                  -- Sprint 3.7 — status must fail closed when no live
+                  -- publication with readiness evidence exists.
+                  missingStatusOutcome <- runJitml ["cluster", "status"]
+                  assertProcessExitCode "missing cluster status" (ExitFailure 2) missingStatusOutcome
+                  assertProcessStreamContains
+                    "missing publication is not reported ready"
+                    ProcessStderr
+                    "cluster publication is missing"
+                    missingStatusOutcome
+                  let runtimeRoot = workdir </> ".build" </> "runtime"
+                      publicationPath = runtimeRoot </> "cluster-publication.json"
+                  createDirectoryIfMissing True runtimeRoot
+                  ByteString.Lazy.writeFile
+                    publicationPath
+                    (Aeson.encode (Publication.defaultPublication LinuxCPU))
+                  defaultStatusOutcome <- runJitml ["cluster", "status"]
+                  assertProcessExitCode "default cluster status" (ExitFailure 2) defaultStatusOutcome
+                  assertProcessStreamContains
+                    "default-ready publication without evidence is rejected"
+                    ProcessStderr
+                    "no live readiness evidence"
+                    defaultStatusOutcome
+                  ByteString.Lazy.writeFile publicationPath "not-json"
+                  corruptStatusOutcome <- runJitml ["cluster", "status"]
+                  assertProcessExitCode "corrupt cluster status" (ExitFailure 2) corruptStatusOutcome
+                  assertProcessStreamContains
+                    "corrupt publication is rejected"
+                    ProcessStderr
+                    "cluster publication is corrupt"
+                    corruptStatusOutcome
+                  removeFile publicationPath
+                  -- internal gc <hash> exits 3 on no-op
+                  gcOutcome <- runJitml ["internal", "gc", "some-experiment-hash"]
+                  assertProcessExitCode "gc no-op" (ExitFailure 3) gcOutcome
+                  -- Unsafe user-supplied experiment hashes must render through
+                  -- InvalidConfig, not the local object-key guard.
+                  badGcOutcome <- runJitml ["internal", "gc", "../escape"]
+                  assertProcessExitCode "unsafe gc hash" (ExitFailure 2) badGcOutcome
+                  assertProcessStreamContains
+                    "unsafe gc hash renders invalid config"
+                    ProcessStderr
+                    "invalid config: gc manifest scan: unsafe object key"
+                    badGcOutcome
+                  -- service --help prints the daemon usage line
+                  serviceOutcome <- runJitml ["service", "--help"]
+                  assertProcessExitCode "service --help" ExitSuccess serviceOutcome
+                  assertProcessStreamContains
+                    "service --help mentions the daemon"
+                    ProcessStdout
+                    "Run the jitML daemon"
+                    serviceOutcome
+                  assertProcessStreamContains
+                    "service --help exposes the bounded consumer validation mode"
+                    ProcessStdout
+                    "--consume-once"
+                    serviceOutcome
+                  -- train --dry-run experiments/mnist.dhall emits the typed Plan
+                  -- (resolve the path against the repo root, not the temp workdir).
+                  experimentPath <- makeAbsolute "experiments/mnist.dhall"
+                  trainOutcome <- runJitml ["train", "--dry-run", Text.pack experimentPath]
+                  assertProcessExitCode "train --dry-run" ExitSuccess trainOutcome
+                  assertProcessStreamContains
+                    "train --dry-run emits the decode-experiment step"
+                    ProcessStdout
+                    "decode-experiment"
+                    trainOutcome
+                  tunePath <- makeAbsolute "experiments/mnist-tune.dhall"
+                  tuneOfflineOutcome <- runJitml ["tune", Text.pack tunePath]
+                  assertProcessExitCode "offline tune" (ExitFailure 2) tuneOfflineOutcome
+                  assertProcessStreamContains
+                    "offline tune requires a live cluster publication"
+                    ProcessStderr
+                    "no live cluster publication"
+                    tuneOfflineOutcome
+                  tunePlanOutcome <-
+                    runJitml ["tune", Text.pack tunePath, "--dry-run"]
+                  assertProcessExitCode "tune --dry-run" ExitSuccess tunePlanOutcome
+                  assertProcessStreamContains
+                    "TPE Dhall tune --dry-run emits the typed decode step"
+                    ProcessStdout
+                    "decode-tuning"
+                    tunePlanOutcome
+                  assertProcessStreamContains
+                    "TPE Dhall tune --dry-run preserves the selected config path"
+                    ProcessStdout
+                    (Text.pack tunePath)
+                    tunePlanOutcome
+                  -- Sprint 8.10 — `jitml train` is substrate-backed and fails
+                  -- closed offline: with no live cluster publication it exits
+                  -- non-zero with a typed `TrainingPrerequisiteUnmet` diagnostic
+                  -- and prints no synthetic summary. The `--substrate` / `--seed`
+                  -- override parse still runs first (the invalid-substrate case
+                  -- below proves the parser path); a valid offline run no longer
+                  -- prints a summary because there is nothing real to report.
+                  trainOfflineOutcome <-
+                    runJitml
+                      [ "train"
+                      , Text.pack experimentPath
+                      , "--substrate"
+                      , "linux-cpu"
+                      , "--seed"
+                      , "42"
+                      ]
+                  assertProcessNotSuccessful "offline train fails closed" trainOfflineOutcome
+                  assertProcessStreamNotContains
+                    "offline train prints no synthetic final_loss summary"
+                    ProcessStdout
+                    "final_loss"
+                    trainOfflineOutcome
+                  assertProcessStreamContains
+                    "offline train diagnostic names the unmet training prerequisite"
+                    ProcessStderr
+                    "training prerequisite unmet"
+                    trainOfflineOutcome
+                  -- Sprint 1.12 — tune with --sampler / --trials overrides
+                  -- preserves those CLI inputs in the side-effect-free typed
+                  -- Plan/Apply rendering. Executed trial artifacts remain a
+                  -- live-cluster-only surface.
+                  tuneOverrideOutcome <-
+                    runJitml
+                      [ "tune"
+                      , Text.pack tunePath
+                      , "--sampler"
+                      , "Sobol"
+                      , "--trials"
+                      , "2"
+                      , "--dry-run"
+                      ]
+                  assertProcessExitCode "tune overrides --dry-run" ExitSuccess tuneOverrideOutcome
+                  assertProcessStreamContains
+                    "tune rendered plan uses overridden sampler"
+                    ProcessStdout
+                    "sampler: Sobol"
+                    tuneOverrideOutcome
+                  assertProcessStreamContains
+                    "tune rendered plan uses overridden trial count"
+                    ProcessStdout
+                    "trials: 2"
+                    tuneOverrideOutcome
+                  -- Trial-only overrides normalize inherited/default
+                  -- parallelism to a possible cohort. An explicit invalid
+                  -- parallelism remains authoritative and must fail plan
+                  -- refinement rather than being silently rewritten.
+                  explicitInvalidParallelismOutcome <-
+                    runJitml
+                      [ "tune"
+                      , Text.pack tunePath
+                      , "--trials"
+                      , "2"
+                      , "--parallelism"
+                      , "8"
+                      ]
+                  assertProcessNotSuccessful
+                    "explicit invalid tune parallelism fails closed"
+                    explicitInvalidParallelismOutcome
+                  assertProcessStreamContains
+                    "explicit invalid tune parallelism names the execution-spec invariant"
+                    ProcessStderr
+                    "tuning parallelism exceeds trial count"
+                    explicitInvalidParallelismOutcome
+                  -- Sprint 1.12 — bare substrate aliases (cpu, cuda) fail
+                  -- closed with a typed diagnostic naming the canonical
+                  -- identifiers per Plan Standards rule B.
+                  badSubstrateOutcome <-
+                    runJitml
+                      [ "train"
+                      , Text.pack experimentPath
+                      , "--substrate"
+                      , "cpu"
+                      ]
+                  assertProcessNotSuccessful "invalid --substrate exits non-zero" badSubstrateOutcome
+                  let diagnostic = processStream ProcessStderr badSubstrateOutcome
+                  if "apple-silicon" `Text.isInfixOf` diagnostic
+                    || "linux-cpu" `Text.isInfixOf` diagnostic
+                    then pure ()
+                    else
+                      assertFailure
+                        ( "invalid --substrate diagnostic names no canonical identifier:\n"
+                            <> Text.unpack (renderProcessOutcome badSubstrateOutcome)
+                        )
+        , testCase "SelfPlayBuffer round-trips through filesystem HasMinIO (Sprint 9.5)" $
+            -- Writes a deterministic SelfPlayBuffer to the typed `HasMinIO`
+            -- filesystem instance, reads it back, and asserts the
+            -- transcript hash is stable across the round-trip. Closes the
+            -- MinIO checkpoint round-trip half of Sprint 9.5.
+            withSystemTempDirectory "jitml-selfplay-roundtrip" $ \root ->
+              runFilesystemMinIO root $ do
+                let buffer =
+                      SelfPlay.runSelfPlay
+                        ( SelfPlay.defaultSelfPlayConfig
+                            { SelfPlay.selfPlayGamesPerGeneration = 3
+                            , SelfPlay.selfPlaySimulationsPerMove = 2
                             }
-                     in (manifest, logicalBlobKey, payload)
-                  inputs =
-                    [ mkInput "old1" 1
-                    , mkInput "old2" 2
-                    , mkInput "fresh" 3
-                    ]
-              prepared <-
-                traverse
-                  ( \(manifest, logicalBlobKey, payload) ->
-                      stageCandidateSnapshot
-                        manifest
-                        [(logicalBlobKey, payload)]
-                  )
-                  inputs
-              let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
-                  plan =
-                    CheckpointStore.buildGcPlan
-                      experimentHash
-                      (CheckpointStore.LastN 1)
-                      manifests
-                      []
-              liftIO $ do
-                CheckpointStore.gcPlanValidationFailures plan @?= []
-                length (CheckpointStore.gcReapEvents plan) @?= 2
-                mapM_
-                  ( \event -> do
-                      length (CheckpointStore.gcReapedObjectKeys event) @?= 2
-                      assertBool
-                        "each reaped snapshot graph includes its durable commit"
-                        ( any
-                            ("/committed.cbor" `Text.isSuffixOf`)
-                            (CheckpointStore.gcReapedObjectKeys event)
                         )
-                  )
-                  (CheckpointStore.gcReapEvents plan)
-              (authorized, result) <-
-                executeUnrootedFixtureGcPlan
-                  experimentHash
-                  (CheckpointStore.LastN 1)
-                  plan
-              liftIO $ do
-                let completed = CheckpointStore.gcCompletedExecutions result
-                length completed @?= 2
-                sum (fmap (length . CheckpointStore.gcObjectDeleteOutcomes) completed) @?= 4
-                CheckpointStore.gcExecutionFailures result @?= []
-              let completedIntents =
-                    fmap
-                      CheckpointStore.gcExecutionIntent
-                      (CheckpointStore.gcCompletedExecutions result)
-              promoted <-
-                CheckpointStore.promoteGcIntents
-                  "linux-cpu"
-                  1_700_000_000_000_000_000
-                  completedIntents
-              liftIO $
-                CheckpointStore.gcPromotionFailures promoted @?= []
-              pendingAfterPromotion <- CheckpointStore.loadGcIntents experimentHash
-              readyAfterPromotion <- CheckpointStore.loadGcReadyEvents experimentHash
-              liftIO $ do
-                pendingAfterPromotion @?= Right completedIntents
-                readyAfterPromotion
-                  @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
-                mapM_
-                  ( \ready -> do
-                      CheckpointStore.gcReadySubstrate ready @?= "linux-cpu"
-                      CheckpointStore.gcReadyTimestampNs ready
-                        @?= 1_700_000_000_000_000_000
-                  )
-                  (CheckpointStore.gcPromotedReadyEvents promoted)
-              retriedPromotion <-
-                CheckpointStore.promoteGcIntents
-                  "linux-cuda"
-                  1_800_000_000_000_000_000
-                  completedIntents
-              liftIO $ do
-                CheckpointStore.gcPromotionFailures retriedPromotion @?= []
-                -- The first durable ready record owns both its original lane
-                -- and timestamp; later reconcilers cannot rewrite either.
-                CheckpointStore.gcPromotedReadyEvents retriedPromotion
-                  @?= CheckpointStore.gcPromotedReadyEvents promoted
-              -- A broker failure is represented by deliberately leaving the
-              -- ready records unacknowledged. A fresh scan must recover both
-              -- the semantic intents and their exact ready timestamp/event
-              -- ids even though the manifests are gone.
-              recoveredIntents <- CheckpointStore.loadGcIntents experimentHash
-              recoveredReady <- CheckpointStore.loadGcReadyEvents experimentHash
-              liftIO $ do
-                recoveredIntents @?= Right completedIntents
-                recoveredReady
-                  @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
-              replayed <- CheckpointStore.executeAuthorizedGcIntents authorized
-              liftIO $ do
-                length (CheckpointStore.gcCompletedExecutions replayed) @?= 2
-                CheckpointStore.gcExecutionFailures replayed @?= []
-              acknowledgements <-
-                traverse
-                  CheckpointStore.acknowledgeGcReadyEvent
-                  (CheckpointStore.gcPromotedReadyEvents promoted)
-              liftIO $ mapM_ (\outcome -> outcome @?= Right ()) acknowledgements
-              repeatedAcknowledgements <-
-                traverse
-                  CheckpointStore.acknowledgeGcReadyEvent
-                  (CheckpointStore.gcPromotedReadyEvents promoted)
-              liftIO $ mapM_ (\outcome -> outcome @?= Right ()) repeatedAcknowledgements
-              readyAfterAcknowledgement <- CheckpointStore.loadGcReadyEvents experimentHash
-              intentsAfterAcknowledgement <- CheckpointStore.loadGcIntents experimentHash
-              publishedAfterAcknowledgement <-
-                CheckpointStore.loadGcPublishedEvents experimentHash
-              liftIO $ do
-                readyAfterAcknowledgement @?= Right []
-                intentsAfterAcknowledgement @?= Right []
-                publishedAfterAcknowledgement
-                  @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
-              promotedAfterPublication <-
-                CheckpointStore.promoteGcIntents
-                  "apple-silicon"
-                  1_900_000_000_000_000_000
-                  completedIntents
-              readyAfterPublishedRetry <- CheckpointStore.loadGcReadyEvents experimentHash
-              publishedAfterRetry <- CheckpointStore.loadGcPublishedEvents experimentHash
-              liftIO $ do
-                CheckpointStore.gcPromotionFailures promotedAfterPublication @?= []
-                CheckpointStore.gcPromotedReadyEvents promotedAfterPublication @?= []
-                readyAfterPublishedRetry @?= Right []
-                publishedAfterRetry
-                  @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
-              objectReads <-
-                traverse
-                  (minioReadBytes . CheckpointStore.checkpointObjectRef)
-                  ( concatMap
-                      CheckpointStore.gcReapedObjectKeys
-                      (CheckpointStore.gcReapEvents plan)
-                  )
-              liftIO $
-                assertBool
-                  "GC removes the exact full object keys stored in manifests"
-                  (all (\case Left _ -> True; Right _ -> False) objectReads)
-      , testCase
-          "generic V1 loadInferenceCheckpoint* via HasMinIO is adopted but rejected by completed admission (Sprint 10.4/10.5)"
-          $ withSystemTempDirectory "jitml-inference-load"
-          $ \root -> do
-            env <- buildEnv defaultGlobalFlags
-            runFilesystemMinIO root $ do
-              let experimentHash = "exp-inf"
-                  weightPayloadLazy = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
-                  (manifest, _expCompleted, blobObjectKey) =
-                    completedLegacySnapshotForPayload
-                      "m1"
-                      experimentHash
-                      "dense"
-                      [2, 2]
-                      1
-                      [("validation_accuracy", 0.91)]
-                      weightPayloadLazy
-                  bucket = BucketName "jitml-checkpoints"
-              liftIO $
-                CheckpointStore.checkpointObjectRef (Checkpoint.latestPointerKey experimentHash)
-                  @?= ObjectRef bucket (ObjectKey (experimentHash <> "/pointers/latest"))
-              _ <-
-                stagePreparedSnapshotAndPointer
-                  manifest
-                  [(blobObjectKey, weightPayloadLazy)]
-              -- Sprint 10.4/10.5 predates the ProductRow-scoped completed
-              -- admission invariant (Sprint 24.x): a generic V1 checkpoint is
-              -- content-addressably staged and adopted, but is never
-              -- inference-eligible. The two HasMinIO inference loaders therefore
-              -- fail closed on these fixtures — the loader-level analogue of the
-              -- live "non-product V1 checkpoint is adopted but rejected by
-              -- completed admission" test.
-              let expectLoaderRejection label expectedInfix result =
-                    case result of
-                      Left err ->
+                    bucket = BucketName "jitml-checkpoints"
+                    bufferKey = ObjectRef bucket (ObjectKey ("selfplay/" <> SelfPlay.bufferTranscriptHash buffer <> ".cbor"))
+                    -- Serialise the buffer by its transcript hash (the canonical
+                    -- content-addressed key it would land at in MinIO).
+                    payload = "selfplay-buffer:" <> SelfPlay.bufferTranscriptHash buffer
+                first <- putBlobIfAbsent bufferKey payload
+                case first of
+                  Right (ETag _) -> pure ()
+                  Left err ->
+                    liftIO (assertFailure ("expected first putBlobIfAbsent OK, got: " <> show err))
+                -- Re-derive the buffer with the same seed and assert hash equality.
+                let buffer2 =
+                      SelfPlay.runSelfPlay
+                        ( SelfPlay.defaultSelfPlayConfig
+                            { SelfPlay.selfPlayGamesPerGeneration = 3
+                            , SelfPlay.selfPlaySimulationsPerMove = 2
+                            }
+                        )
+                liftIO $
+                  SelfPlay.bufferTranscriptHash buffer @?= SelfPlay.bufferTranscriptHash buffer2
+                liftIO $
+                  SelfPlay.bufferLength buffer @?= 3
+        , testCase "SelfPlayBuffer CBOR round-trip via writeSelfPlayBuffer / readSelfPlayBuffer (Sprint 13.9)" $
+            -- Sprint 13.9 — write a deterministic SelfPlayBuffer through the
+            -- new `writeSelfPlayBuffer` helper (CBOR-encoded via
+            -- `Codec.Serialise`) and read it back via `readSelfPlayBuffer`.
+            -- Asserts the round-tripped buffer is structurally equal to the
+            -- original (not just hash-equal). Validates the CBOR codec for
+            -- `SelfPlayBuffer`, `SelfPlayGame`, and `GameState` against the
+            -- typed `HasMinIO` filesystem boundary.
+            withSystemTempDirectory "jitml-selfplay-cbor" $ \root ->
+              runFilesystemMinIO root $ do
+                let experimentHash = "exp-selfplay-cbor"
+                    buffer =
+                      SelfPlay.runSelfPlay
+                        ( SelfPlay.defaultSelfPlayConfig
+                            { SelfPlay.selfPlayGamesPerGeneration = 3
+                            , SelfPlay.selfPlaySimulationsPerMove = 2
+                            }
+                        )
+                    contentHash = SelfPlay.bufferTranscriptHash buffer
+                writeResult <- SelfPlay.writeSelfPlayBuffer experimentHash buffer
+                liftIO $ case writeResult of
+                  Right (ETag _) -> pure ()
+                  Left err ->
+                    assertFailure ("expected writeSelfPlayBuffer OK, got: " <> show err)
+                readResult <- SelfPlay.readSelfPlayBuffer experimentHash contentHash
+                liftIO $ case readResult of
+                  Right buffer' -> do
+                    buffer' @?= buffer
+                    SelfPlay.bufferTranscriptHash buffer' @?= contentHash
+                  Left err ->
+                    assertFailure ("expected readSelfPlayBuffer OK, got: " <> Text.unpack err)
+        , testCase "GC reaping deletes committed snapshot graphs and durably settles its outbox (Phase 262)" $
+            withSystemTempDirectory "jitml-gc-reap" $ \root ->
+              runFilesystemMinIO root $ do
+                -- Seed three complete writer-protocol snapshots; LastN 1 should
+                -- reap the older two, including each snapshot commit.
+                let experimentHash = "exp-gc"
+                    mkInput tag step =
+                      let payload = Checkpoint.encodeJmw1 [fromIntegral step]
+                          logicalBlobKey =
+                            Checkpoint.blobKey
+                              experimentHash
+                              (WeightCodec.jmw1ContentSha payload)
+                          manifest =
+                            ( Checkpoint.emptyManifest
+                                tag
+                                experimentHash
+                                [ Checkpoint.TensorBlob
+                                    ("t-" <> tag)
+                                    [1]
+                                    logicalBlobKey
+                                ]
+                            )
+                              { Checkpoint.manifestStep = step
+                              }
+                       in (manifest, logicalBlobKey, payload)
+                    inputs =
+                      [ mkInput "old1" 1
+                      , mkInput "old2" 2
+                      , mkInput "fresh" 3
+                      ]
+                prepared <-
+                  traverse
+                    ( \(manifest, logicalBlobKey, payload) ->
+                        stageCandidateSnapshot
+                          manifest
+                          [(logicalBlobKey, payload)]
+                    )
+                    inputs
+                let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
+                    plan =
+                      CheckpointStore.buildGcPlan
+                        experimentHash
+                        (CheckpointStore.LastN 1)
+                        manifests
+                        []
+                liftIO $ do
+                  CheckpointStore.gcPlanValidationFailures plan @?= []
+                  length (CheckpointStore.gcReapEvents plan) @?= 2
+                  mapM_
+                    ( \event -> do
+                        length (CheckpointStore.gcReapedObjectKeys event) @?= 2
                         assertBool
-                          (label <> ": got " <> Text.unpack err)
-                          (expectedInfix `Text.isInfixOf` err)
-                      Right values ->
-                        assertFailure
-                          ( label
-                              <> ": generic V1 checkpoint unexpectedly inferred: "
-                              <> show (values :: [Double])
+                          "each reaped snapshot graph includes its durable commit"
+                          ( any
+                              ("/committed.cbor" `Text.isSuffixOf`)
+                              (CheckpointStore.gcReapedObjectKeys event)
                           )
-              ffiInferred <-
-                CheckpointStore.loadInferenceCheckpointWith
-                  (\_modelRef loadedManifest values -> liftIO (runVisibleCheckpointInference env loadedManifest values))
-                  experimentHash
-                  [1.0, 2.0, 3.0]
-              liftIO $
-                expectLoaderRejection
-                  "exp-inf unweighted loader"
-                  "completed V1 admission requires a canonical non-supervised ProductRow experiment"
-                  ffiInferred
-              weightedInferred <-
-                CheckpointStore.loadInferenceCheckpointWithWeights
-                  ( \_modelRef loadedManifest loadedWeights values ->
-                      liftIO
-                        ( runVisibleWeightedCheckpointInference
-                            env
-                            loadedManifest
-                            loadedWeights
-                            values
-                        )
-                  )
-                  experimentHash
-                  [1.0, 2.0, 3.0]
-              liftIO $
-                expectLoaderRejection
-                  "exp-inf weighted loader"
-                  "completed V1 admission requires a canonical non-supervised ProductRow experiment"
-                  weightedInferred
-              graph <- liftIO (either (assertFailure . Text.unpack) pure layerGraphCheckpointFixture)
-              let graphExperimentHash = "exp-inf-layergraph"
-                  graphWeightPayload = Checkpoint.encodeJmw1 [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-                  graphBiasPayload = Checkpoint.encodeJmw1 [0.5, -0.5]
-                  graphWeightKey =
-                    Checkpoint.blobKey graphExperimentHash (WeightCodec.jmw1ContentSha graphWeightPayload)
-                  graphBiasKey =
-                    Checkpoint.blobKey graphExperimentHash (WeightCodec.jmw1ContentSha graphBiasPayload)
-                  graphTensors =
-                    [ Checkpoint.TensorBlob "graph-dense.weights" [2, 3] graphWeightKey
-                    , Checkpoint.TensorBlob "graph-dense.bias" [2] graphBiasKey
-                    ]
-                  graphManifest =
-                    -- A generic V1 layer-graph checkpoint with content-addressed
-                    -- blobs: it binds physically but a completed checkpoint may
-                    -- carry only one exact physical final-weight vector, so this
-                    -- two-tensor generic V1 is rejected at completed admission.
-                    ( completedCheckpointManifest
-                        "m-layergraph"
-                        graphExperimentHash
-                        graphTensors
+                    )
+                    (CheckpointStore.gcReapEvents plan)
+                (authorized, result) <-
+                  executeUnrootedFixtureGcPlan
+                    experimentHash
+                    (CheckpointStore.LastN 1)
+                    plan
+                liftIO $ do
+                  let completed = CheckpointStore.gcCompletedExecutions result
+                  length completed @?= 2
+                  sum (fmap (length . CheckpointStore.gcObjectDeleteOutcomes) completed) @?= 4
+                  CheckpointStore.gcExecutionFailures result @?= []
+                let completedIntents =
+                      fmap
+                        CheckpointStore.gcExecutionIntent
+                        (CheckpointStore.gcCompletedExecutions result)
+                promoted <-
+                  CheckpointStore.promoteGcIntents
+                    "linux-cpu"
+                    1_700_000_000_000_000_000
+                    completedIntents
+                liftIO $
+                  CheckpointStore.gcPromotionFailures promoted @?= []
+                pendingAfterPromotion <- CheckpointStore.loadGcIntents experimentHash
+                readyAfterPromotion <- CheckpointStore.loadGcReadyEvents experimentHash
+                liftIO $ do
+                  pendingAfterPromotion @?= Right completedIntents
+                  readyAfterPromotion
+                    @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
+                  mapM_
+                    ( \ready -> do
+                        CheckpointStore.gcReadySubstrate ready @?= "linux-cpu"
+                        CheckpointStore.gcReadyTimestampNs ready
+                          @?= 1_700_000_000_000_000_000
+                    )
+                    (CheckpointStore.gcPromotedReadyEvents promoted)
+                retriedPromotion <-
+                  CheckpointStore.promoteGcIntents
+                    "linux-cuda"
+                    1_800_000_000_000_000_000
+                    completedIntents
+                liftIO $ do
+                  CheckpointStore.gcPromotionFailures retriedPromotion @?= []
+                  -- The first durable ready record owns both its original lane
+                  -- and timestamp; later reconcilers cannot rewrite either.
+                  CheckpointStore.gcPromotedReadyEvents retriedPromotion
+                    @?= CheckpointStore.gcPromotedReadyEvents promoted
+                -- A broker failure is represented by deliberately leaving the
+                -- ready records unacknowledged. A fresh scan must recover both
+                -- the semantic intents and their exact ready timestamp/event
+                -- ids even though the manifests are gone.
+                recoveredIntents <- CheckpointStore.loadGcIntents experimentHash
+                recoveredReady <- CheckpointStore.loadGcReadyEvents experimentHash
+                liftIO $ do
+                  recoveredIntents @?= Right completedIntents
+                  recoveredReady
+                    @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
+                replayed <- CheckpointStore.executeAuthorizedGcIntents authorized
+                liftIO $ do
+                  length (CheckpointStore.gcCompletedExecutions replayed) @?= 2
+                  CheckpointStore.gcExecutionFailures replayed @?= []
+                acknowledgements <-
+                  traverse
+                    CheckpointStore.acknowledgeGcReadyEvent
+                    (CheckpointStore.gcPromotedReadyEvents promoted)
+                liftIO $ mapM_ (\outcome -> outcome @?= Right ()) acknowledgements
+                repeatedAcknowledgements <-
+                  traverse
+                    CheckpointStore.acknowledgeGcReadyEvent
+                    (CheckpointStore.gcPromotedReadyEvents promoted)
+                liftIO $ mapM_ (\outcome -> outcome @?= Right ()) repeatedAcknowledgements
+                readyAfterAcknowledgement <- CheckpointStore.loadGcReadyEvents experimentHash
+                intentsAfterAcknowledgement <- CheckpointStore.loadGcIntents experimentHash
+                publishedAfterAcknowledgement <-
+                  CheckpointStore.loadGcPublishedEvents experimentHash
+                liftIO $ do
+                  readyAfterAcknowledgement @?= Right []
+                  intentsAfterAcknowledgement @?= Right []
+                  publishedAfterAcknowledgement
+                    @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
+                promotedAfterPublication <-
+                  CheckpointStore.promoteGcIntents
+                    "apple-silicon"
+                    1_900_000_000_000_000_000
+                    completedIntents
+                readyAfterPublishedRetry <- CheckpointStore.loadGcReadyEvents experimentHash
+                publishedAfterRetry <- CheckpointStore.loadGcPublishedEvents experimentHash
+                liftIO $ do
+                  CheckpointStore.gcPromotionFailures promotedAfterPublication @?= []
+                  CheckpointStore.gcPromotedReadyEvents promotedAfterPublication @?= []
+                  readyAfterPublishedRetry @?= Right []
+                  publishedAfterRetry
+                    @?= Right (CheckpointStore.gcPromotedReadyEvents promoted)
+                objectReads <-
+                  traverse
+                    (minioReadBytes . CheckpointStore.checkpointObjectRef)
+                    ( concatMap
+                        CheckpointStore.gcReapedObjectKeys
+                        (CheckpointStore.gcReapEvents plan)
+                    )
+                liftIO $
+                  assertBool
+                    "GC removes the exact full object keys stored in manifests"
+                    (all (\case Left _ -> True; Right _ -> False) objectReads)
+        , testCase
+            "generic V1 loadInferenceCheckpoint* via HasMinIO is adopted but rejected by completed admission (Sprint 10.4/10.5)"
+            $ withSystemTempDirectory "jitml-inference-load"
+            $ \root -> do
+              env <- buildEnv defaultGlobalFlags
+              runFilesystemMinIO root $ do
+                let experimentHash = "exp-inf"
+                    weightPayloadLazy = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
+                    (manifest, _expCompleted, blobObjectKey) =
+                      completedLegacySnapshotForPayload
+                        "m1"
+                        experimentHash
+                        "dense"
+                        [2, 2]
                         1
                         [("validation_accuracy", 0.91)]
-                    )
-                      { Checkpoint.manifestModelFamily = Checkpoint.GenericModelFamily
-                      , Checkpoint.manifestArchitecture =
-                          (Checkpoint.defaultArchitectureMetadata Checkpoint.GenericModelFamily)
-                            { Checkpoint.architectureName = "graph-dense"
-                            , Checkpoint.architectureInputs = [Checkpoint.TensorSpec "input" [3] "F64"]
-                            , Checkpoint.architectureOutputs = [Checkpoint.TensorSpec "logits" [2] "F64"]
-                            , Checkpoint.architectureLayerGraph =
-                                Just (Checkpoint.layerGraphMetadataFromGraph graph)
-                            }
-                      , Checkpoint.manifestWeightLayout =
-                          Checkpoint.NamedTensorWeightLayout (fmap Checkpoint.tensorSpecFromBlob graphTensors)
-                      }
-              _ <-
-                stagePreparedSnapshotAndPointer
-                  graphManifest
-                  [ (graphWeightKey, graphWeightPayload)
-                  , (graphBiasKey, graphBiasPayload)
-                  ]
-              graphInferred <-
-                CheckpointStore.loadInferenceCheckpointWithWeights
-                  ( \_modelRef loadedManifest loadedWeights values ->
-                      liftIO
-                        ( runVisibleWeightedCheckpointInference
-                            env
-                            loadedManifest
-                            loadedWeights
-                            values
-                        )
-                  )
-                  graphExperimentHash
-                  [1.0, 2.0, 3.0]
-              liftIO $
-                expectLoaderRejection
-                  "generic V1 layer-graph loader"
-                  "completed checkpoint admission requires one exact physical final-weight vector"
-                  graphInferred
-              let partialExperimentHash = "exp-inf-partial"
-                  partialBlobObjectKey =
-                    Checkpoint.blobKey
-                      partialExperimentHash
-                      (WeightCodec.jmw1ContentSha weightPayloadLazy)
-                  partialManifest =
-                    Checkpoint.emptyManifest
-                      "m-partial"
-                      partialExperimentHash
-                      [Checkpoint.TensorBlob "dense" [2, 2] partialBlobObjectKey]
-              _ <-
-                stagePreparedSnapshotAndPointer
-                  partialManifest
-                  [(partialBlobObjectKey, weightPayloadLazy)]
-              partialInference <-
-                CheckpointStore.loadInferenceCheckpointWithWeights
-                  ( \_modelRef loadedManifest loadedWeights values ->
-                      liftIO
-                        ( runVisibleWeightedCheckpointInference
-                            env
-                            loadedManifest
-                            loadedWeights
-                            values
-                        )
-                  )
-                  partialExperimentHash
-                  [1.0, 2.0, 3.0]
-              -- The partial manifest carries no completed-training witness, so
-              -- the loader rejects it on manifest-structural completion legality
-              -- before any weight or runner I/O (Sprint 21.3 fail-closed order).
-              liftIO $
-                expectLoaderRejection
-                  "partial checkpoint rejected before weight inference"
-                  "no completed-training witness"
-                  partialInference
-              let badExperimentHash = "exp-inf-shape-mismatch"
-                  badBlobObjectKey =
-                    Checkpoint.blobKey badExperimentHash (WeightCodec.jmw1ContentSha weightPayloadLazy)
-                  badManifest =
-                    completedCheckpointManifest
-                      "m-bad"
-                      badExperimentHash
-                      [Checkpoint.TensorBlob "dense" [2, 3] badBlobObjectKey]
-                      1
-                      [("validation_accuracy", 0.91)]
-              liftIO $
-                case CheckpointStore.prepareCheckpointSnapshot
-                  CheckpointStore.WriterCompletedSnapshot
-                  ( CheckpointStore.WriterLatestPointerIntent
-                      (Checkpoint.latestPointerKey badExperimentHash)
-                  )
-                  badManifest
-                  [(badBlobObjectKey, weightPayloadLazy)] of
-                  Left err ->
-                    assertBool
-                      ("unexpected shape-mismatch preparation error: " <> Text.unpack err)
-                      ("weight blob incompatible for dense" `Text.isInfixOf` err)
-                  Right _ ->
-                    assertFailure
-                      "shape-incompatible payload unexpectedly crossed snapshot preparation"
-      , testCase "inference loader rejects illegal manifests before weight or runner IO (Sprint 21.3)" $
-          withSystemTempDirectory "jitml-inference-fail-closed" $ \root ->
-            runFilesystemMinIO root $ do
-              let physicalPayload = Checkpoint.encodeJmw1 [0.0, 0.0, 0.0, 0.0]
-                  tensorFor experimentHash label =
-                    Checkpoint.TensorBlob
-                      ("dense-" <> label)
-                      [2, 2]
-                      ( Checkpoint.blobKey
-                          experimentHash
-                          (WeightCodec.jmw1ContentSha physicalPayload)
-                      )
-                  declaredManifest experimentHash =
-                    Checkpoint.emptyManifest
-                      "m-declared"
-                      experimentHash
-                      [tensorFor experimentHash "declared"]
-                  partialManifest experimentHash =
-                    ( Checkpoint.emptyManifest
-                        "m-partial"
-                        experimentHash
-                        [tensorFor experimentHash "partial"]
-                    )
-                      { Checkpoint.manifestStep = 1
-                      , Checkpoint.manifestMetrics = [("accuracy", 0.75)]
-                      }
-                  syntheticManifest experimentHash =
-                    ( completedCheckpointManifest
-                        "m-synthetic"
-                        experimentHash
-                        [tensorFor experimentHash "synthetic"]
-                        1
-                        [("validation_accuracy", 0.95)]
-                    )
-                      { Checkpoint.manifestInitialWeightHash = Nothing
-                      , Checkpoint.manifestFinalWeightHash = Nothing
-                      , Checkpoint.manifestUpdateCount = Nothing
-                      , Checkpoint.manifestDatasetShaAtRead = Nothing
-                      }
-                  seededManifest experimentHash =
-                    ( Checkpoint.emptyManifest
-                        "m-seeded"
-                        experimentHash
-                        [tensorFor experimentHash "seeded"]
-                    )
-                      { Checkpoint.manifestStep = 1
-                      , Checkpoint.manifestMetrics =
-                          [ ("panel_seeded_policy_value", 1.0)
-                          , ("seed", 2006.0)
-                          ]
-                      }
-                  failedManifest experimentHash =
-                    ( Checkpoint.emptyManifest
-                        "m-failed"
-                        experimentHash
-                        [tensorFor experimentHash "failed"]
-                    )
-                      { Checkpoint.manifestStep = 1
-                      , Checkpoint.manifestMetrics = [("accuracy", 0.0)]
-                      }
-                  stage experimentHash manifest = do
-                    case Checkpoint.manifestTensors manifest of
-                      [tensor] ->
-                        void
-                          ( stagePreparedSnapshotAndPointer
-                              manifest
-                              [(Checkpoint.tensorBlobKey tensor, physicalPayload)]
-                          )
-                      tensors ->
-                        liftIO
-                          ( assertFailureWithIO
-                              ( "expected one illegal-manifest fixture tensor for "
-                                  <> Text.unpack experimentHash
-                                  <> ", got "
-                                  <> show (length tensors)
-                              )
-                          )
-                  rejectCase (label, experimentHash, manifest, expected) = do
-                    stage experimentHash manifest
-                    runnerInvoked <- liftIO (newIORef False)
-                    result <-
-                      CheckpointStore.loadInferenceCheckpointWithWeights
-                        ( \_modelRef _manifest _weights _values -> do
-                            liftIO (modifyIORef' runnerInvoked (const True))
-                            pure (Right [])
-                        )
-                        experimentHash
-                        [1.0, 2.0, 3.0]
-                    invoked <- liftIO (readIORef runnerInvoked)
-                    liftIO $ do
-                      invoked @?= False
+                        weightPayloadLazy
+                    bucket = BucketName "jitml-checkpoints"
+                liftIO $
+                  CheckpointStore.checkpointObjectRef (Checkpoint.latestPointerKey experimentHash)
+                    @?= ObjectRef bucket (ObjectKey (experimentHash <> "/pointers/latest"))
+                _ <-
+                  stagePreparedSnapshotAndPointer
+                    manifest
+                    [(blobObjectKey, weightPayloadLazy)]
+                adopted <- CheckpointStore.admitLatestCheckpoint experimentHash
+                liftIO $ case adopted of
+                  Left err -> assertFailure ("legacy snapshot was not physically adopted: " <> show err)
+                  Right _ -> pure ()
+                -- Sprint 10.4/10.5 predates the ProductRow-scoped completed
+                -- admission invariant (Sprint 24.x): a generic V1 checkpoint is
+                -- content-addressably staged and adopted, but is never
+                -- inference-eligible. An unbound generic RL completion is rejected
+                -- at the manifest gate because it lacks a PlanId-bound cohort,
+                -- before either loader can fetch weights or invoke inference.
+                let expectLoaderRejection label expectedInfix result =
                       case result of
                         Left err ->
                           assertBool
-                            (Text.unpack label)
-                            (expected `Text.isInfixOf` err)
+                            (label <> ": got " <> Text.unpack err)
+                            (expectedInfix `Text.isInfixOf` err)
                         Right values ->
                           assertFailure
-                            ( "illegal manifest inferred for "
-                                <> Text.unpack label
-                                <> ": "
-                                <> show values
+                            ( label
+                                <> ": generic V1 checkpoint unexpectedly inferred: "
+                                <> show (values :: [Double])
                             )
-              traverse_
-                rejectCase
-                [
-                  ( "declared manifest"
-                  , "exp-21-declared"
-                  , declaredManifest "exp-21-declared"
-                  , "no completed-training witness"
-                  )
-                ,
-                  ( "partial manifest"
-                  , "exp-21-partial"
-                  , partialManifest "exp-21-partial"
-                  , "no completed-training witness"
-                  )
-                ,
-                  ( "synthetic manifest"
-                  , "exp-21-synthetic"
-                  , syntheticManifest "exp-21-synthetic"
-                  , "missing weight-delta evidence"
-                  )
-                ,
-                  ( "seeded manifest"
-                  , "exp-21-seeded"
-                  , seededManifest "exp-21-seeded"
-                  , "no completed-training witness"
-                  )
-                ,
-                  ( "failed-training manifest"
-                  , "exp-21-failed"
-                  , failedManifest "exp-21-failed"
-                  , "no completed-training witness"
-                  )
-                ]
-      , testCase
-          "supervised V1 manifests retain inspection evidence but fail completion refinement (Sprint 24.3)"
-          $ do
-            let manifests =
-                  [ supervisedCompletedManifestFor
-                      ("exp-24-3-complete-" <> SL.problemName problem)
-                      problem
-                  | problem <- SL.canonicalProblems
-                  ]
-            traverse_
-              ( \manifest -> do
-                  Checkpoint.validateSupervisedManifestShapeLayout manifest @?= []
-                  case Checkpoint.manifestCompletedTraining manifest of
-                    Nothing ->
-                      assertFailure
-                        ( "missing CompletedTraining for "
-                            <> Text.unpack (Checkpoint.manifestId manifest)
-                        )
-                    Just completed -> do
-                      Checkpoint.manifestInitialWeightHash manifest
-                        @?= Just (TrainingBudget.completedTrainingInitialWeightHash completed)
-                      Checkpoint.manifestFinalWeightHash manifest
-                        @?= Just (TrainingBudget.completedTrainingFinalWeightHash completed)
-                      Checkpoint.manifestUpdateCount manifest
-                        @?= Just (TrainingBudget.completedTrainingUpdateCount completed)
-                      Checkpoint.manifestDatasetShaAtRead manifest
-                        @?= Just (TrainingBudget.completedTrainingDatasetShaAtRead completed)
+                ffiInferred <-
+                  CheckpointStore.loadInferenceCheckpointWith
+                    (\_modelRef loadedManifest values -> liftIO (runVisibleCheckpointInference env loadedManifest values))
+                    experimentHash
+                    [1.0, 2.0, 3.0]
+                liftIO $
+                  expectLoaderRejection
+                    "exp-inf unweighted loader"
+                    "generic RL completion has no PlanId-bound compiled cohort"
+                    ffiInferred
+                weightedInferred <-
+                  CheckpointStore.loadInferenceCheckpointWithWeights
+                    ( \_modelRef loadedManifest loadedWeights values ->
+                        liftIO
+                          ( runVisibleWeightedCheckpointInference
+                              env
+                              loadedManifest
+                              loadedWeights
+                              values
+                          )
+                    )
+                    experimentHash
+                    [1.0, 2.0, 3.0]
+                liftIO $
+                  expectLoaderRejection
+                    "exp-inf weighted loader"
+                    "generic RL completion has no PlanId-bound compiled cohort"
+                    weightedInferred
+                graph <- liftIO (either (assertFailure . Text.unpack) pure layerGraphCheckpointFixture)
+                let graphExperimentHash = "exp-inf-layergraph"
+                    graphWeightPayload = Checkpoint.encodeJmw1 [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+                    graphBiasPayload = Checkpoint.encodeJmw1 [0.5, -0.5]
+                    graphWeightKey =
+                      Checkpoint.blobKey graphExperimentHash (WeightCodec.jmw1ContentSha graphWeightPayload)
+                    graphBiasKey =
+                      Checkpoint.blobKey graphExperimentHash (WeightCodec.jmw1ContentSha graphBiasPayload)
+                    graphTensors =
+                      [ Checkpoint.TensorBlob "graph-dense.weights" [2, 3] graphWeightKey
+                      , Checkpoint.TensorBlob "graph-dense.bias" [2] graphBiasKey
+                      ]
+                    graphManifest =
+                      -- A generic V1 layer-graph checkpoint with content-addressed
+                      -- blobs: it binds physically but a completed checkpoint may
+                      -- carry only one exact physical final-weight vector, so this
+                      -- two-tensor generic V1 is rejected at completed admission.
+                      -- Its non-RL budget keeps the independent physical-vector
+                      -- guard reachable after the earlier generic RL cohort gate.
+                      ( completedCheckpointManifestWithBudget
+                          TrainingBudget.AlphaZeroSelfPlayBudget
+                          "m-layergraph"
+                          graphExperimentHash
+                          graphTensors
+                          1
+                          [("validation_accuracy", 0.91)]
+                      )
+                        { Checkpoint.manifestModelFamily = Checkpoint.GenericModelFamily
+                        , Checkpoint.manifestArchitecture =
+                            (Checkpoint.defaultArchitectureMetadata Checkpoint.GenericModelFamily)
+                              { Checkpoint.architectureName = "graph-dense"
+                              , Checkpoint.architectureInputs = [Checkpoint.TensorSpec "input" [3] "F64"]
+                              , Checkpoint.architectureOutputs = [Checkpoint.TensorSpec "logits" [2] "F64"]
+                              , Checkpoint.architectureLayerGraph =
+                                  Just (Checkpoint.layerGraphMetadataFromGraph graph)
+                              }
+                        , Checkpoint.manifestWeightLayout =
+                            Checkpoint.NamedTensorWeightLayout (fmap Checkpoint.tensorSpecFromBlob graphTensors)
+                        }
+                _ <-
+                  stagePreparedSnapshotAndPointer
+                    graphManifest
+                    [ (graphWeightKey, graphWeightPayload)
+                    , (graphBiasKey, graphBiasPayload)
+                    ]
+                graphInferred <-
+                  CheckpointStore.loadInferenceCheckpointWithWeights
+                    ( \_modelRef loadedManifest loadedWeights values ->
+                        liftIO
+                          ( runVisibleWeightedCheckpointInference
+                              env
+                              loadedManifest
+                              loadedWeights
+                              values
+                          )
+                    )
+                    graphExperimentHash
+                    [1.0, 2.0, 3.0]
+                liftIO $
+                  expectLoaderRejection
+                    "generic V1 layer-graph loader"
+                    "completed checkpoint admission requires one exact physical final-weight vector"
+                    graphInferred
+                let partialExperimentHash = "exp-inf-partial"
+                    partialBlobObjectKey =
+                      Checkpoint.blobKey
+                        partialExperimentHash
+                        (WeightCodec.jmw1ContentSha weightPayloadLazy)
+                    partialManifest =
+                      Checkpoint.emptyManifest
+                        "m-partial"
+                        partialExperimentHash
+                        [Checkpoint.TensorBlob "dense" [2, 2] partialBlobObjectKey]
+                _ <-
+                  stagePreparedSnapshotAndPointer
+                    partialManifest
+                    [(partialBlobObjectKey, weightPayloadLazy)]
+                partialInference <-
+                  CheckpointStore.loadInferenceCheckpointWithWeights
+                    ( \_modelRef loadedManifest loadedWeights values ->
+                        liftIO
+                          ( runVisibleWeightedCheckpointInference
+                              env
+                              loadedManifest
+                              loadedWeights
+                              values
+                          )
+                    )
+                    partialExperimentHash
+                    [1.0, 2.0, 3.0]
+                -- The partial manifest carries no completed-training witness, so
+                -- the loader rejects it on manifest-structural completion legality
+                -- before any weight or runner I/O (Sprint 21.3 fail-closed order).
+                liftIO $
+                  expectLoaderRejection
+                    "partial checkpoint rejected before weight inference"
+                    "no completed-training witness"
+                    partialInference
+                let badExperimentHash = "exp-inf-shape-mismatch"
+                    badBlobObjectKey =
+                      Checkpoint.blobKey badExperimentHash (WeightCodec.jmw1ContentSha weightPayloadLazy)
+                    badManifest =
+                      completedCheckpointManifest
+                        "m-bad"
+                        badExperimentHash
+                        [Checkpoint.TensorBlob "dense" [2, 3] badBlobObjectKey]
+                        1
+                        [("validation_accuracy", 0.91)]
+                liftIO $
+                  case CheckpointStore.prepareCheckpointSnapshot
+                    CheckpointStore.WriterCompletedSnapshot
+                    ( CheckpointStore.WriterLatestPointerIntent
+                        (Checkpoint.latestPointerKey badExperimentHash)
+                    )
+                    badManifest
+                    [(badBlobObjectKey, weightPayloadLazy)] of
+                    Left err ->
                       assertBool
-                        "supervised manifest records convergence metrics"
-                        (not (null (TrainingBudget.completedTrainingMetrics completed)))
-                      case Checkpoint.validateCheckpointCompletion manifest of
-                        Left Checkpoint.SupervisedRuntimeArtifactMissing -> pure ()
-                        Left err ->
-                          assertFailure
-                            ( "expected categorical supervised V1 inspection-only rejection, got: "
-                                <> Text.unpack (Checkpoint.renderCheckpointCompletionValidationError err)
+                        ("unexpected shape-mismatch preparation error: " <> Text.unpack err)
+                        ("weight blob incompatible for dense" `Text.isInfixOf` err)
+                    Right _ ->
+                      assertFailure
+                        "shape-incompatible payload unexpectedly crossed snapshot preparation"
+        , testCase "inference loader rejects illegal manifests before weight or runner IO (Sprint 21.3)" $
+            withSystemTempDirectory "jitml-inference-fail-closed" $ \root ->
+              runFilesystemMinIO root $ do
+                let physicalPayload = Checkpoint.encodeJmw1 [0.0, 0.0, 0.0, 0.0]
+                    tensorFor experimentHash label =
+                      Checkpoint.TensorBlob
+                        ("dense-" <> label)
+                        [2, 2]
+                        ( Checkpoint.blobKey
+                            experimentHash
+                            (WeightCodec.jmw1ContentSha physicalPayload)
+                        )
+                    declaredManifest experimentHash =
+                      Checkpoint.emptyManifest
+                        "m-declared"
+                        experimentHash
+                        [tensorFor experimentHash "declared"]
+                    partialManifest experimentHash =
+                      ( Checkpoint.emptyManifest
+                          "m-partial"
+                          experimentHash
+                          [tensorFor experimentHash "partial"]
+                      )
+                        { Checkpoint.manifestStep = 1
+                        , Checkpoint.manifestMetrics = [("accuracy", 0.75)]
+                        }
+                    syntheticManifest experimentHash =
+                      ( completedCheckpointManifest
+                          "m-synthetic"
+                          experimentHash
+                          [tensorFor experimentHash "synthetic"]
+                          1
+                          [("validation_accuracy", 0.95)]
+                      )
+                        { Checkpoint.manifestInitialWeightHash = Nothing
+                        , Checkpoint.manifestFinalWeightHash = Nothing
+                        , Checkpoint.manifestUpdateCount = Nothing
+                        , Checkpoint.manifestDatasetShaAtRead = Nothing
+                        }
+                    seededManifest experimentHash =
+                      ( Checkpoint.emptyManifest
+                          "m-seeded"
+                          experimentHash
+                          [tensorFor experimentHash "seeded"]
+                      )
+                        { Checkpoint.manifestStep = 1
+                        , Checkpoint.manifestMetrics =
+                            [ ("panel_seeded_policy_value", 1.0)
+                            , ("seed", 2006.0)
+                            ]
+                        }
+                    failedManifest experimentHash =
+                      ( Checkpoint.emptyManifest
+                          "m-failed"
+                          experimentHash
+                          [tensorFor experimentHash "failed"]
+                      )
+                        { Checkpoint.manifestStep = 1
+                        , Checkpoint.manifestMetrics = [("accuracy", 0.0)]
+                        }
+                    stage experimentHash manifest = do
+                      case Checkpoint.manifestTensors manifest of
+                        [tensor] ->
+                          void
+                            ( stagePreparedSnapshotAndPointer
+                                manifest
+                                [(Checkpoint.tensorBlobKey tensor, physicalPayload)]
                             )
-                        Right _ ->
-                          assertFailure
-                            "supervised V1 manifest unexpectedly satisfied completion refinement"
-              )
-              manifests
-      , testCase
-          "supervised V1 loader categorically rejects all historical family manifests before IO (Sprint 24.3)"
-          $ withSystemTempDirectory "jitml-supervised-manifest-reject"
-          $ \root ->
-            runFilesystemMinIO root $
+                        tensors ->
+                          liftIO
+                            ( assertFailureWithIO
+                                ( "expected one illegal-manifest fixture tensor for "
+                                    <> Text.unpack experimentHash
+                                    <> ", got "
+                                    <> show (length tensors)
+                                )
+                            )
+                    rejectCase (label, experimentHash, manifest, expected) = do
+                      stage experimentHash manifest
+                      runnerInvoked <- liftIO (newIORef False)
+                      result <-
+                        CheckpointStore.loadInferenceCheckpointWithWeights
+                          ( \_modelRef _manifest _weights _values -> do
+                              liftIO (modifyIORef' runnerInvoked (const True))
+                              pure (Right [])
+                          )
+                          experimentHash
+                          [1.0, 2.0, 3.0]
+                      invoked <- liftIO (readIORef runnerInvoked)
+                      liftIO $ do
+                        invoked @?= False
+                        case result of
+                          Left err ->
+                            assertBool
+                              (Text.unpack label)
+                              (expected `Text.isInfixOf` err)
+                          Right values ->
+                            assertFailure
+                              ( "illegal manifest inferred for "
+                                  <> Text.unpack label
+                                  <> ": "
+                                  <> show values
+                              )
+                traverse_
+                  rejectCase
+                  [
+                    ( "declared manifest"
+                    , "exp-21-declared"
+                    , declaredManifest "exp-21-declared"
+                    , "no completed-training witness"
+                    )
+                  ,
+                    ( "partial manifest"
+                    , "exp-21-partial"
+                    , partialManifest "exp-21-partial"
+                    , "no completed-training witness"
+                    )
+                  ,
+                    ( "synthetic manifest"
+                    , "exp-21-synthetic"
+                    , syntheticManifest "exp-21-synthetic"
+                    , "missing weight-delta evidence"
+                    )
+                  ,
+                    ( "seeded manifest"
+                    , "exp-21-seeded"
+                    , seededManifest "exp-21-seeded"
+                    , "no completed-training witness"
+                    )
+                  ,
+                    ( "failed-training manifest"
+                    , "exp-21-failed"
+                    , failedManifest "exp-21-failed"
+                    , "no completed-training witness"
+                    )
+                  ]
+        , testCase
+            "supervised V1 manifests retain inspection evidence but fail completion refinement (Sprint 24.3)"
+            $ do
+              let manifests =
+                    [ supervisedCompletedManifestFor
+                        ("exp-24-3-complete-" <> SL.problemName problem)
+                        problem
+                    | problem <- SL.canonicalProblems
+                    ]
               traverse_
-                ( \problem ->
-                    traverse_
-                      (rejectSupervisedManifestCase problem)
-                      (supervisedIllegalManifestCases problem)
+                ( \manifest -> do
+                    Checkpoint.validateSupervisedManifestShapeLayout manifest @?= []
+                    case Checkpoint.manifestCompletedTraining manifest of
+                      Nothing ->
+                        assertFailure
+                          ( "missing CompletedTraining for "
+                              <> Text.unpack (Checkpoint.manifestId manifest)
+                          )
+                      Just completed -> do
+                        Checkpoint.manifestInitialWeightHash manifest
+                          @?= Just (TrainingBudget.completedTrainingInitialWeightHash completed)
+                        Checkpoint.manifestFinalWeightHash manifest
+                          @?= Just (TrainingBudget.completedTrainingFinalWeightHash completed)
+                        Checkpoint.manifestUpdateCount manifest
+                          @?= Just (TrainingBudget.completedTrainingUpdateCount completed)
+                        Checkpoint.manifestDatasetShaAtRead manifest
+                          @?= Just (TrainingBudget.completedTrainingDatasetShaAtRead completed)
+                        assertBool
+                          "supervised manifest records convergence metrics"
+                          (not (null (TrainingBudget.completedTrainingMetrics completed)))
+                        case Checkpoint.validateCheckpointCompletion manifest of
+                          Left Checkpoint.SupervisedRuntimeArtifactMissing -> pure ()
+                          Left err ->
+                            assertFailure
+                              ( "expected categorical supervised V1 inspection-only rejection, got: "
+                                  <> Text.unpack (Checkpoint.renderCheckpointCompletionValidationError err)
+                              )
+                          Right _ ->
+                            assertFailure
+                              "supervised V1 manifest unexpectedly satisfied completion refinement"
                 )
-                SL.canonicalProblems
-      , testCase "checkpoint browse serving selection requires Store admission" $ do
-          let experimentHash = "exp-checkpoint-browser-negative"
-              completeBlob = Checkpoint.blobKey experimentHash "blob-complete"
-              partialBlob = Checkpoint.blobKey experimentHash "blob-partial"
-              syntheticBlob = Checkpoint.blobKey experimentHash "blob-synthetic"
-              seededBlob = Checkpoint.blobKey experimentHash "blob-seeded"
-              failedBlob = Checkpoint.blobKey experimentHash "blob-failed"
-              completedManifest =
-                completedCheckpointManifest
-                  "m-complete"
-                  experimentHash
-                  [Checkpoint.TensorBlob "dense" [2, 2] completeBlob]
-                  3
-                  [("validation_accuracy", 0.95)]
-              partialManifest =
-                ( Checkpoint.emptyManifest
-                    "m-partial"
+                manifests
+        , testCase
+            "supervised V1 loader categorically rejects all historical family manifests before IO (Sprint 24.3)"
+            $ withSystemTempDirectory "jitml-supervised-manifest-reject"
+            $ \root ->
+              runFilesystemMinIO root $
+                traverse_
+                  ( \problem ->
+                      traverse_
+                        (rejectSupervisedManifestCase problem)
+                        (supervisedIllegalManifestCases problem)
+                  )
+                  SL.canonicalProblems
+        , testCase "checkpoint browse serving selection requires Store admission" $ do
+            let experimentHash = "exp-checkpoint-browser-negative"
+                completeBlob = Checkpoint.blobKey experimentHash "blob-complete"
+                partialBlob = Checkpoint.blobKey experimentHash "blob-partial"
+                syntheticBlob = Checkpoint.blobKey experimentHash "blob-synthetic"
+                seededBlob = Checkpoint.blobKey experimentHash "blob-seeded"
+                failedBlob = Checkpoint.blobKey experimentHash "blob-failed"
+                completedManifest =
+                  completedCheckpointManifest
+                    "m-complete"
                     experimentHash
-                    [Checkpoint.TensorBlob "dense" [2, 2] partialBlob]
-                )
-                  { Checkpoint.manifestStep = 3
-                  , Checkpoint.manifestMetrics = [("accuracy", 0.95)]
-                  }
-              syntheticManifest =
-                ( completedCheckpointManifest
-                    "m-synthetic"
-                    experimentHash
-                    [Checkpoint.TensorBlob "dense" [2, 2] syntheticBlob]
+                    [Checkpoint.TensorBlob "dense" [2, 2] completeBlob]
                     3
                     [("validation_accuracy", 0.95)]
-                )
-                  { Checkpoint.manifestInitialWeightHash = Nothing
-                  , Checkpoint.manifestFinalWeightHash = Nothing
-                  , Checkpoint.manifestUpdateCount = Nothing
-                  , Checkpoint.manifestDatasetShaAtRead = Nothing
-                  }
-              seededManifest =
-                ( Checkpoint.emptyManifest
-                    "m-seeded"
-                    experimentHash
-                    [Checkpoint.TensorBlob "dense" [2, 2] seededBlob]
-                )
-                  { Checkpoint.manifestStep = 3
-                  , Checkpoint.manifestMetrics =
-                      [ ("panel_seeded_policy_value", 1.0)
-                      , ("seed", 2006.0)
-                      ]
-                  }
-              failedManifest =
-                ( Checkpoint.emptyManifest
-                    "m-failed"
-                    experimentHash
-                    [Checkpoint.TensorBlob "dense" [2, 2] failedBlob]
-                )
-                  { Checkpoint.manifestStep = 3
-                  , Checkpoint.manifestMetrics = [("accuracy", 0.0)]
-                  }
-              completedSha = Checkpoint.manifestContentSha completedManifest
-              partialSha = Checkpoint.manifestContentSha partialManifest
-              syntheticSha = Checkpoint.manifestContentSha syntheticManifest
-              seededSha = Checkpoint.manifestContentSha seededManifest
-              failedSha = Checkpoint.manifestContentSha failedManifest
-              summaries =
-                [ Text.intercalate
-                    "\t"
-                    [ experimentHash
-                    , experimentHash
-                    , completedSha
-                    , "3"
-                    , "generic"
-                    , "1"
-                    , "eligible"
-                    , "test-budget"
-                    , "validation_accuracy=0.95"
-                    , "jitml-tensorboard/test"
-                    ]
-                ]
-          workloadSource <- Text.IO.readFile "src/JitML/Service/Workload.hs"
-          catalogueSource <-
-            Text.IO.readFile "src/JitML/Product/BrowserCatalogue.hs"
-          assertBool
-            "serving browse does not delegate to authenticated catalogue selection"
-            ( "BrowserCatalogue.readSelectedProductBrowserCatalogue"
-                `Text.isInfixOf` workloadSource
-            )
-          assertBool
-            "authenticated catalogue selection does not re-admit immutable manifest addresses"
-            ("CheckpointStore.admitCheckpointAt" `Text.isInfixOf` catalogueSource)
-          assertBool
-            "authenticated catalogue selection does not require completed Store admission"
-            ( "CheckpointStore.requireAdmittedCompletedCheckpoint"
-                `Text.isInfixOf` catalogueSource
-            )
-          assertBool
-            "serving browse bypasses Store via structural completion refinement"
-            ( not ("validateCheckpointCompletion" `Text.isInfixOf` workloadSource)
-                && not ("validateCheckpointCompletion" `Text.isInfixOf` catalogueSource)
-            )
-          length summaries @?= 1
-          assertBool
-            "completed checkpoint appears in browser selector summary"
-            (any (completedSha `Text.isInfixOf`) summaries)
-          assertBool
-            "partial checkpoint is hidden from browser selector summary"
-            (not (any (partialSha `Text.isInfixOf`) summaries))
-          assertBool
-            "synthetic checkpoint is hidden from browser selector summary"
-            (not (any (syntheticSha `Text.isInfixOf`) summaries))
-          assertBool
-            "seeded checkpoint is hidden from browser selector summary"
-            (not (any (seededSha `Text.isInfixOf`) summaries))
-          assertBool
-            "failed-training checkpoint is hidden from browser selector summary"
-            (not (any (failedSha `Text.isInfixOf`) summaries))
-          assertBool
-            "selector summary carries the eligibility marker"
-            (any ("\teligible\t" `Text.isInfixOf`) summaries)
-      , testCase "Dhall numerics schema decodes against the full Haskell catalog" $ do
-          -- Decodes dhall/numerics/Schema.dhall through `Dhall.inputFile`
-          -- and asserts the resulting NumericsCatalog matches the
-          -- expected catalog generated from `JitML.Numerics.Catalog`. This
-          -- is the Sprint 12.2 Dhall-to-typed-record decode coverage.
-          catalog <- Numerics.loadNumericsCatalog "."
-          Numerics.validateNumericsCatalog catalog @?= Right ()
-      , testCase "Subprocess stdin pipes payload to the child process" $ do
-          -- `cat` echoes stdin to stdout. The typed boundary's stdin
-          -- payload (subprocessWithStdin) feeds bytes into the child.
-          outcome <-
-            runStreaming
-              defaultSubprocessEnv
-              (JitML.Sub.Subprocess.subprocessWithStdin "/bin/cat" [] "stdin-ok\n")
-          assertProcessExitCode "stdin fixture" ExitSuccess outcome
-          assertProcessStreamEquals "stdin fixture" ProcessStdout "stdin-ok\n" outcome
-      , testCase "writeCheckpointSidecar puts TbCheckpointMarker via HasMinIO (Sprint 4.6)" $
-          withSystemTempDirectory "jitml-tb-sidecar" $ \root ->
-            runFilesystemMinIO root $ do
-              let marker =
-                    TensorBoard.TbCheckpointMarker
-                      { TensorBoard.tcmStep = 200
-                      , TensorBoard.tcmEpoch = 5
-                      , TensorBoard.tcmManifestSha = "sha-tb-1"
-                      , TensorBoard.tcmExperimentSha = "exp-tb"
-                      , TensorBoard.tcmTrialSha = Nothing
-                      , TensorBoard.tcmRunUuid = "run-tb"
-                      , TensorBoard.tcmMetricsAtStep = [("loss", 0.42)]
-                      }
-              writeResult <-
-                TbSidecar.writeCheckpointSidecar "exp-tb" 200 "sha-tb-1" marker
-              case writeResult of
-                Right _ -> pure ()
-                Left err ->
-                  liftIO (assertFailure ("expected sidecar PUT OK, got: " <> show err))
-              let bucket = BucketName "jitml-tensorboard"
-                  key = TensorBoard.checkpointSidecarKey "exp-tb" 200 "sha-tb-1"
-                  ref = ObjectRef bucket (ObjectKey key)
-              readback <- minioReadBytes ref
-              liftIO $
-                case readback of
-                  Right bytes ->
-                    assertBool
-                      "TbCheckpointMarker round-trip CBOR is non-empty"
-                      (Data.ByteString.length bytes > 0)
-                  Left err ->
-                    assertFailure ("expected sidecar read OK, got: " <> show err)
-      , testCase "leaseEdgePort binds 127.0.0.1 on the first available candidate (Sprint 3.5)" $ do
-          lease <- EdgePort.leaseEdgePort [49997, 49998, 49999]
-          case lease of
-            Just l -> do
-              assertBool
-                "leased port is one of the candidates"
-                (EdgePort.leasedPort l `elem` [49997, 49998, 49999])
-              EdgePort.leasedHost l @?= "127.0.0.1"
-            Nothing -> assertFailure "expected at least one port to be bindable"
-      , testCase "publicationWithLeasedPort rewrites edge_port + pulsar/minio URLs (Sprint 3.5)" $ do
-          -- The bridge from `leaseEdgePort`'s probe to the JSON
-          -- publication consumed by downstream substrates. The default
-          -- per-substrate publication uses the canonical 9090; after
-          -- the lease binds 9092, the publication's edge_port + Pulsar
-          -- URL + MinIO URL all reflect the leased port.
-          let lease = EdgePort.EdgePortLease {EdgePort.leasedPort = 9092, EdgePort.leasedHost = "127.0.0.1"}
-              base = Publication.defaultPublication LinuxCPU
-              relocated = Publication.publicationWithLeasedPort lease base
-          Publication.publicationEdgePort relocated @?= 9092
-          assertBool
-            "pulsar URL carries the leased port"
-            (":9092/pulsar" `Text.isInfixOf` Publication.publicationPulsarUrl relocated)
-          assertBool
-            "minio URL carries the leased port"
-            (":9092/minio/s3" `Text.isInfixOf` Publication.publicationMinioUrl relocated)
-          -- Substrate identity preserved.
-          Publication.publicationSubstrate relocated @?= LinuxCPU
-      , testCase "live publication requires exact role and public-edge readiness evidence" $ do
-          let linuxBase = Publication.defaultPublication LinuxCPU
-              linuxLive = Publication.markPublicationLive linuxBase
-              missingCoordinator =
-                linuxLive
-                  { Publication.publicationComponents =
-                      filter
-                        ((/= "jitml-coordinator") . fst)
-                        (Publication.publicationComponents linuxLive)
-                  }
-              duplicateCoordinator =
-                linuxLive
-                  { Publication.publicationComponents =
-                      ("jitml-coordinator", "ready")
-                        : Publication.publicationComponents linuxLive
-                  }
-              edgeNotReady =
-                linuxLive
-                  { Publication.publicationComponents =
-                      [ if name == "edge" then (name, "not-ready") else (name, status)
-                      | (name, status) <- Publication.publicationComponents linuxLive
-                      ]
-                  }
-              appleBase = Publication.defaultPublication AppleSilicon
-              appleLive = Publication.markPublicationLive appleBase
-              appleWithFalseClusterEngine =
-                appleLive
-                  { Publication.publicationComponents =
-                      ("jitml-engine", "ready")
-                        : Publication.publicationComponents appleLive
-                  }
-          fmap fst (Publication.publicationComponents linuxBase)
-            @?= Publication.requiredPublicationComponents LinuxCPU
-          fmap fst (Publication.publicationComponents appleBase)
-            @?= Publication.requiredPublicationComponents AppleSilicon
-          assertBool
-            "exact Engine, Coordinator, and edge rows should mint live evidence"
-            (Publication.publicationHasLiveEvidence linuxLive)
-          assertBool
-            "a missing Coordinator row must invalidate a forged live marker"
-            (not (Publication.publicationHasLiveEvidence missingCoordinator))
-          assertBool
-            "a duplicate Coordinator row must invalidate a forged live marker"
-            (not (Publication.publicationHasLiveEvidence duplicateCoordinator))
-          assertBool
-            "a not-ready public edge row must invalidate a forged live marker"
-            (not (Publication.publicationHasLiveEvidence edgeNotReady))
-          validateLivePublication linuxLive @?= Right linuxLive
-          traverse_
-            ( \(label, invalidPublication) ->
-                assertBool
-                  (Text.unpack label <> " must fail the Live test publication gate")
-                  ( case validateLivePublication invalidPublication of
-                      Left _ -> True
-                      Right _ -> False
+                partialManifest =
+                  ( Checkpoint.emptyManifest
+                      "m-partial"
+                      experimentHash
+                      [Checkpoint.TensorBlob "dense" [2, 2] partialBlob]
                   )
-            )
-            [ ("missing Coordinator evidence", missingCoordinator)
-            , ("duplicate Coordinator evidence", duplicateCoordinator)
-            , ("not-ready public edge evidence", edgeNotReady)
-            ]
-          Publication.publicationEvidence (Publication.markPublicationLive edgeNotReady)
-            @?= Nothing
-          assertBool
-            "Apple cluster publication should require Coordinator and edge readiness"
-            (Publication.publicationHasLiveEvidence appleLive)
-          assertBool
-            "Apple publication must not claim the zero-replica clustered Engine"
-            ( "jitml-engine"
-                `notElem` fmap fst (Publication.publicationComponents appleLive)
-            )
-          assertBool
-            "an extra false-ready Apple Engine row must invalidate live evidence"
-            (not (Publication.publicationHasLiveEvidence appleWithFalseClusterEngine))
-      , testCase "typed Kind presence probe matches the exact target cluster (Sprint 2.9 reopened)" $ do
-          renderSubprocess Helm.kindGetClustersSubprocess @?= "kind get clusters"
-          presentOutcome <-
-            runStreaming
-              defaultSubprocessEnv
-              (subprocess "printf" ["jitml-linux-cpu\\njitml-linux-cuda\\n"])
-          resolveKindClusterPresence LinuxCPU presentOutcome
-            @?= Right KindClusterPresent
-          similarlyNamedOutcome <-
-            runStreaming
-              defaultSubprocessEnv
-              (subprocess "printf" ["jitml-linux-cpu-backup\\n"])
-          resolveKindClusterPresence LinuxCPU similarlyNamedOutcome
-            @?= Right KindClusterAbsent
-          emptyOutcome <-
-            runStreaming
-              defaultSubprocessEnv
-              (subprocess "printf" ["No kind clusters found.\\n"])
-          resolveKindClusterPresence LinuxCPU emptyOutcome
-            @?= Right KindClusterAbsent
-          failedOutcome <-
-            runStreaming defaultSubprocessEnv (subprocess "false" [])
-          case resolveKindClusterPresence LinuxCPU failedOutcome of
-            Left (LiveStepProcessFailure label _failure) ->
-              label @?= "kind get clusters"
-            observed ->
-              assertFailure
-                ( "expected typed Kind probe process failure, got: "
-                    <> show observed
-                )
-      , testCase
-          "retained Kind recovery reuses its occupied edge port and clears stale live evidence (Sprint 2.9 reopened)"
-          $ withOccupiedLoopbackPort
-          $ \edgePort ->
-            withSystemTempDirectory "jitml-kind-recovery" $ \root -> do
-              let lease =
+                    { Checkpoint.manifestStep = 3
+                    , Checkpoint.manifestMetrics = [("accuracy", 0.95)]
+                    }
+                syntheticManifest =
+                  ( completedCheckpointManifest
+                      "m-synthetic"
+                      experimentHash
+                      [Checkpoint.TensorBlob "dense" [2, 2] syntheticBlob]
+                      3
+                      [("validation_accuracy", 0.95)]
+                  )
+                    { Checkpoint.manifestInitialWeightHash = Nothing
+                    , Checkpoint.manifestFinalWeightHash = Nothing
+                    , Checkpoint.manifestUpdateCount = Nothing
+                    , Checkpoint.manifestDatasetShaAtRead = Nothing
+                    }
+                seededManifest =
+                  ( Checkpoint.emptyManifest
+                      "m-seeded"
+                      experimentHash
+                      [Checkpoint.TensorBlob "dense" [2, 2] seededBlob]
+                  )
+                    { Checkpoint.manifestStep = 3
+                    , Checkpoint.manifestMetrics =
+                        [ ("panel_seeded_policy_value", 1.0)
+                        , ("seed", 2006.0)
+                        ]
+                    }
+                failedManifest =
+                  ( Checkpoint.emptyManifest
+                      "m-failed"
+                      experimentHash
+                      [Checkpoint.TensorBlob "dense" [2, 2] failedBlob]
+                  )
+                    { Checkpoint.manifestStep = 3
+                    , Checkpoint.manifestMetrics = [("accuracy", 0.0)]
+                    }
+                completedSha = Checkpoint.manifestContentSha completedManifest
+                partialSha = Checkpoint.manifestContentSha partialManifest
+                syntheticSha = Checkpoint.manifestContentSha syntheticManifest
+                seededSha = Checkpoint.manifestContentSha seededManifest
+                failedSha = Checkpoint.manifestContentSha failedManifest
+                summaries =
+                  [ Text.intercalate
+                      "\t"
+                      [ experimentHash
+                      , experimentHash
+                      , completedSha
+                      , "3"
+                      , "generic"
+                      , "1"
+                      , "eligible"
+                      , "test-budget"
+                      , "validation_accuracy=0.95"
+                      , "jitml-tensorboard/test"
+                      ]
+                  ]
+            workloadSource <- Text.IO.readFile "src/JitML/Service/Workload.hs"
+            catalogueSource <-
+              Text.IO.readFile "src/JitML/Product/BrowserCatalogue.hs"
+            assertBool
+              "serving browse does not delegate to authenticated catalogue selection"
+              ( "BrowserCatalogue.readSelectedProductBrowserCatalogue"
+                  `Text.isInfixOf` workloadSource
+              )
+            assertBool
+              "authenticated catalogue selection does not re-admit immutable manifest addresses"
+              ("CheckpointStore.admitCheckpointAt" `Text.isInfixOf` catalogueSource)
+            assertBool
+              "authenticated catalogue selection does not require completed Store admission"
+              ( "CheckpointStore.requireAdmittedCompletedCheckpoint"
+                  `Text.isInfixOf` catalogueSource
+              )
+            assertBool
+              "serving browse bypasses Store via structural completion refinement"
+              ( not ("validateCheckpointCompletion" `Text.isInfixOf` workloadSource)
+                  && not ("validateCheckpointCompletion" `Text.isInfixOf` catalogueSource)
+              )
+            length summaries @?= 1
+            assertBool
+              "completed checkpoint appears in browser selector summary"
+              (any (completedSha `Text.isInfixOf`) summaries)
+            assertBool
+              "partial checkpoint is hidden from browser selector summary"
+              (not (any (partialSha `Text.isInfixOf`) summaries))
+            assertBool
+              "synthetic checkpoint is hidden from browser selector summary"
+              (not (any (syntheticSha `Text.isInfixOf`) summaries))
+            assertBool
+              "seeded checkpoint is hidden from browser selector summary"
+              (not (any (seededSha `Text.isInfixOf`) summaries))
+            assertBool
+              "failed-training checkpoint is hidden from browser selector summary"
+              (not (any (failedSha `Text.isInfixOf`) summaries))
+            assertBool
+              "selector summary carries the eligibility marker"
+              (any ("\teligible\t" `Text.isInfixOf`) summaries)
+        , testCase "Dhall numerics schema decodes against the full Haskell catalog" $ do
+            -- Decodes dhall/numerics/Schema.dhall through `Dhall.inputFile`
+            -- and asserts the resulting NumericsCatalog matches the
+            -- expected catalog generated from `JitML.Numerics.Catalog`. This
+            -- is the Sprint 12.2 Dhall-to-typed-record decode coverage.
+            catalog <- Numerics.loadNumericsCatalog "."
+            Numerics.validateNumericsCatalog catalog @?= Right ()
+        , testCase "Subprocess stdin pipes payload to the child process" $ do
+            -- `cat` echoes stdin to stdout. The typed boundary's stdin
+            -- payload (subprocessWithStdin) feeds bytes into the child.
+            outcome <-
+              runStreaming
+                defaultSubprocessEnv
+                (JitML.Sub.Subprocess.subprocessWithStdin "/bin/cat" [] "stdin-ok\n")
+            assertProcessExitCode "stdin fixture" ExitSuccess outcome
+            assertProcessStreamEquals "stdin fixture" ProcessStdout "stdin-ok\n" outcome
+        , testCase "writeCheckpointSidecar puts TbCheckpointMarker via HasMinIO (Sprint 4.6)" $
+            withSystemTempDirectory "jitml-tb-sidecar" $ \root ->
+              runFilesystemMinIO root $ do
+                let marker =
+                      TensorBoard.TbCheckpointMarker
+                        { TensorBoard.tcmStep = 200
+                        , TensorBoard.tcmEpoch = 5
+                        , TensorBoard.tcmManifestSha = "sha-tb-1"
+                        , TensorBoard.tcmExperimentSha = "exp-tb"
+                        , TensorBoard.tcmTrialSha = Nothing
+                        , TensorBoard.tcmRunUuid = "run-tb"
+                        , TensorBoard.tcmMetricsAtStep = [("loss", 0.42)]
+                        }
+                writeResult <-
+                  TbSidecar.writeCheckpointSidecar "exp-tb" 200 "sha-tb-1" marker
+                case writeResult of
+                  Right _ -> pure ()
+                  Left err ->
+                    liftIO (assertFailure ("expected sidecar PUT OK, got: " <> show err))
+                let bucket = BucketName "jitml-tensorboard"
+                    key = TensorBoard.checkpointSidecarKey "exp-tb" 200 "sha-tb-1"
+                    ref = ObjectRef bucket (ObjectKey key)
+                readback <- minioReadBytes ref
+                liftIO $
+                  case readback of
+                    Right bytes ->
+                      assertBool
+                        "TbCheckpointMarker round-trip CBOR is non-empty"
+                        (Data.ByteString.length bytes > 0)
+                    Left err ->
+                      assertFailure ("expected sidecar read OK, got: " <> show err)
+        , testCase "leaseEdgePort binds 127.0.0.1 on the first available candidate (Sprint 3.5)" $ do
+            lease <- EdgePort.leaseEdgePort [49997, 49998, 49999]
+            case lease of
+              Just l -> do
+                assertBool
+                  "leased port is one of the candidates"
+                  (EdgePort.leasedPort l `elem` [49997, 49998, 49999])
+                EdgePort.leasedHost l @?= "127.0.0.1"
+              Nothing -> assertFailure "expected at least one port to be bindable"
+        , testCase "publicationWithLeasedPort rewrites edge_port + pulsar/minio URLs (Sprint 3.5)" $ do
+            -- The bridge from `leaseEdgePort`'s probe to the JSON
+            -- publication consumed by downstream substrates. The default
+            -- per-substrate publication uses the canonical 9090; after
+            -- the lease binds 9092, the publication's edge_port + Pulsar
+            -- URL + MinIO URL all reflect the leased port.
+            let lease = EdgePort.EdgePortLease {EdgePort.leasedPort = 9092, EdgePort.leasedHost = "127.0.0.1"}
+                base = Publication.defaultPublication LinuxCPU
+                relocated = Publication.publicationWithLeasedPort lease base
+            Publication.publicationEdgePort relocated @?= 9092
+            assertBool
+              "pulsar URL carries the leased port"
+              (":9092/pulsar" `Text.isInfixOf` Publication.publicationPulsarUrl relocated)
+            assertBool
+              "minio URL carries the leased port"
+              (":9092/minio/s3" `Text.isInfixOf` Publication.publicationMinioUrl relocated)
+            -- Substrate identity preserved.
+            Publication.publicationSubstrate relocated @?= LinuxCPU
+        , testCase "live publication requires exact role and public-edge readiness evidence" $ do
+            let linuxBase = Publication.defaultPublication LinuxCPU
+                linuxLive = Publication.markPublicationLive linuxBase
+                missingCoordinator =
+                  linuxLive
+                    { Publication.publicationComponents =
+                        filter
+                          ((/= "jitml-coordinator") . fst)
+                          (Publication.publicationComponents linuxLive)
+                    }
+                duplicateCoordinator =
+                  linuxLive
+                    { Publication.publicationComponents =
+                        ("jitml-coordinator", "ready")
+                          : Publication.publicationComponents linuxLive
+                    }
+                edgeNotReady =
+                  linuxLive
+                    { Publication.publicationComponents =
+                        [ if name == "edge" then (name, "not-ready") else (name, status)
+                        | (name, status) <- Publication.publicationComponents linuxLive
+                        ]
+                    }
+                appleBase = Publication.defaultPublication AppleSilicon
+                appleLive = Publication.markPublicationLive appleBase
+                appleWithFalseClusterEngine =
+                  appleLive
+                    { Publication.publicationComponents =
+                        ("jitml-engine", "ready")
+                          : Publication.publicationComponents appleLive
+                    }
+            fmap fst (Publication.publicationComponents linuxBase)
+              @?= Publication.requiredPublicationComponents LinuxCPU
+            fmap fst (Publication.publicationComponents appleBase)
+              @?= Publication.requiredPublicationComponents AppleSilicon
+            assertBool
+              "exact Engine, Coordinator, and edge rows should mint live evidence"
+              (Publication.publicationHasLiveEvidence linuxLive)
+            assertBool
+              "a missing Coordinator row must invalidate a forged live marker"
+              (not (Publication.publicationHasLiveEvidence missingCoordinator))
+            assertBool
+              "a duplicate Coordinator row must invalidate a forged live marker"
+              (not (Publication.publicationHasLiveEvidence duplicateCoordinator))
+            assertBool
+              "a not-ready public edge row must invalidate a forged live marker"
+              (not (Publication.publicationHasLiveEvidence edgeNotReady))
+            validateLivePublication linuxLive @?= Right linuxLive
+            traverse_
+              ( \(label, invalidPublication) ->
+                  assertBool
+                    (Text.unpack label <> " must fail the Live test publication gate")
+                    ( case validateLivePublication invalidPublication of
+                        Left _ -> True
+                        Right _ -> False
+                    )
+              )
+              [ ("missing Coordinator evidence", missingCoordinator)
+              , ("duplicate Coordinator evidence", duplicateCoordinator)
+              , ("not-ready public edge evidence", edgeNotReady)
+              ]
+            Publication.publicationEvidence (Publication.markPublicationLive edgeNotReady)
+              @?= Nothing
+            assertBool
+              "Apple cluster publication should require Coordinator and edge readiness"
+              (Publication.publicationHasLiveEvidence appleLive)
+            assertBool
+              "Apple publication must not claim the zero-replica clustered Engine"
+              ( "jitml-engine"
+                  `notElem` fmap fst (Publication.publicationComponents appleLive)
+              )
+            assertBool
+              "an extra false-ready Apple Engine row must invalidate live evidence"
+              (not (Publication.publicationHasLiveEvidence appleWithFalseClusterEngine))
+        , testCase "typed Kind presence probe matches the exact target cluster (Sprint 2.9 reopened)" $ do
+            renderSubprocess Helm.kindGetClustersSubprocess @?= "kind get clusters"
+            presentOutcome <-
+              runStreaming
+                defaultSubprocessEnv
+                (subprocess "printf" ["jitml-linux-cpu\\njitml-linux-cuda\\n"])
+            resolveKindClusterPresence LinuxCPU presentOutcome
+              @?= Right KindClusterPresent
+            similarlyNamedOutcome <-
+              runStreaming
+                defaultSubprocessEnv
+                (subprocess "printf" ["jitml-linux-cpu-backup\\n"])
+            resolveKindClusterPresence LinuxCPU similarlyNamedOutcome
+              @?= Right KindClusterAbsent
+            emptyOutcome <-
+              runStreaming
+                defaultSubprocessEnv
+                (subprocess "printf" ["No kind clusters found.\\n"])
+            resolveKindClusterPresence LinuxCPU emptyOutcome
+              @?= Right KindClusterAbsent
+            failedOutcome <-
+              runStreaming defaultSubprocessEnv (subprocess "false" [])
+            case resolveKindClusterPresence LinuxCPU failedOutcome of
+              Left (LiveStepProcessFailure label _failure) ->
+                label @?= "kind get clusters"
+              observed ->
+                assertFailure
+                  ( "expected typed Kind probe process failure, got: "
+                      <> show observed
+                  )
+        , testCase
+            "retained Kind recovery reuses its occupied edge port and clears stale live evidence (Sprint 2.9 reopened)"
+            $ withOccupiedLoopbackPort
+            $ \edgePort ->
+              withSystemTempDirectory "jitml-kind-recovery" $ \root -> do
+                let lease =
+                      EdgePort.EdgePortLease
+                        { EdgePort.leasedPort = edgePort
+                        , EdgePort.leasedHost = "127.0.0.1"
+                        }
+                    livePublication =
+                      Publication.markPublicationLive $
+                        Publication.publicationWithLeasedPort
+                          lease
+                          (Publication.defaultPublication LinuxCPU)
+                    publicationPath =
+                      root </> ".build" </> "runtime" </> "cluster-publication.json"
+                createDirectoryIfMissing True (root </> ".build" </> "runtime")
+                ByteString.Lazy.writeFile publicationPath (Aeson.encode livePublication)
+                firstRecovery <-
+                  prepareLiveKindRecovery root LinuxCPU KindClusterPresent
+                case firstRecovery of
+                  Left failure ->
+                    assertFailure ("retained Kind recovery failed: " <> show failure)
+                  Right (kindAction, recoveredLease, recoveryPublication) -> do
+                    kindAction @?= ReuseLiveKindCluster
+                    EdgePort.leasedPort recoveredLease @?= edgePort
+                    Publication.publicationEvidence recoveryPublication @?= Nothing
+                    assertBool
+                      "recovery publication reports every component as reconciling"
+                      ( all
+                          ((== "reconciling") . snd)
+                          (Publication.publicationComponents recoveryPublication)
+                      )
+                liveAfterRecovery <- readExistingLivePublication root
+                liveAfterRecovery @?= Nothing
+                persistedBytes <- ByteString.Lazy.readFile publicationPath
+                persistedRecovery <-
+                  case eitherDecode persistedBytes of
+                    Left err ->
+                      assertFailureWithIO
+                        ("failed to decode persisted Kind recovery publication: " <> err)
+                    Right publication -> pure publication
+                Publication.publicationEdgePort persistedRecovery @?= edgePort
+                Publication.publicationEvidence persistedRecovery @?= Nothing
+                retryRecovery <-
+                  prepareLiveKindRecovery root LinuxCPU KindClusterPresent
+                case retryRecovery of
+                  Left failure ->
+                    assertFailure
+                      ("evidence-free retained Kind retry failed: " <> show failure)
+                  Right (kindAction, recoveredLease, _) -> do
+                    kindAction @?= ReuseLiveKindCluster
+                    EdgePort.leasedPort recoveredLease @?= edgePort
+        , testCase
+            "retained Kind selection is non-mutating and port-aware materialization is stable (Sprint 3.7)"
+            $ withSystemTempDirectory "jitml-kind-port-aware"
+            $ \root -> do
+              let edgePort = 19091
+                  lease =
                     EdgePort.EdgePortLease
                       { EdgePort.leasedPort = edgePort
                       , EdgePort.leasedHost = "127.0.0.1"
@@ -5388,1271 +5461,1263 @@ main = do
                       Publication.publicationWithLeasedPort
                         lease
                         (Publication.defaultPublication LinuxCPU)
-                  publicationPath =
-                    root </> ".build" </> "runtime" </> "cluster-publication.json"
-              createDirectoryIfMissing True (root </> ".build" </> "runtime")
+                  runtimeRoot = root </> ".build" </> "runtime"
+                  publicationPath = runtimeRoot </> "cluster-publication.json"
+                  kindPath = root </> "kind" </> "cluster-linux-cpu.yaml"
+                  gatewayPath = root </> "chart" </> "templates" </> "gateway-jitml-edge.yaml"
+                  envoyPath = root </> "chart" </> "templates" </> "envoyproxy-jitml-edge.yaml"
+              createDirectoryIfMissing True runtimeRoot
               ByteString.Lazy.writeFile publicationPath (Aeson.encode livePublication)
-              firstRecovery <-
-                prepareLiveKindRecovery root LinuxCPU KindClusterPresent
-              case firstRecovery of
+              before <- ByteString.Lazy.readFile publicationPath
+              selected <- selectLiveKindRecovery root LinuxCPU KindClusterPresent
+              case selected of
                 Left failure ->
-                  assertFailure ("retained Kind recovery failed: " <> show failure)
+                  assertFailure ("retained Kind selection failed: " <> show failure)
                 Right (kindAction, recoveredLease, recoveryPublication) -> do
                   kindAction @?= ReuseLiveKindCluster
                   EdgePort.leasedPort recoveredLease @?= edgePort
                   Publication.publicationEvidence recoveryPublication @?= Nothing
-                  assertBool
-                    "recovery publication reports every component as reconciling"
-                    ( all
-                        ((== "reconciling") . snd)
-                        (Publication.publicationComponents recoveryPublication)
-                    )
-              liveAfterRecovery <- readExistingLivePublication root
-              liveAfterRecovery @?= Nothing
-              persistedBytes <- ByteString.Lazy.readFile publicationPath
-              persistedRecovery <-
-                case eitherDecode persistedBytes of
-                  Left err ->
-                    assertFailureWithIO
-                      ("failed to decode persisted Kind recovery publication: " <> err)
-                  Right publication -> pure publication
-              Publication.publicationEdgePort persistedRecovery @?= edgePort
-              Publication.publicationEvidence persistedRecovery @?= Nothing
-              retryRecovery <-
-                prepareLiveKindRecovery root LinuxCPU KindClusterPresent
-              case retryRecovery of
-                Left failure ->
-                  assertFailure
-                    ("evidence-free retained Kind retry failed: " <> show failure)
-                Right (kindAction, recoveredLease, _) -> do
-                  kindAction @?= ReuseLiveKindCluster
-                  EdgePort.leasedPort recoveredLease @?= edgePort
-      , testCase
-          "retained Kind selection is non-mutating and port-aware materialization is stable (Sprint 3.7)"
-          $ withSystemTempDirectory "jitml-kind-port-aware"
-          $ \root -> do
-            let edgePort = 19091
-                lease =
-                  EdgePort.EdgePortLease
-                    { EdgePort.leasedPort = edgePort
-                    , EdgePort.leasedHost = "127.0.0.1"
-                    }
-                livePublication =
-                  Publication.markPublicationLive $
-                    Publication.publicationWithLeasedPort
-                      lease
-                      (Publication.defaultPublication LinuxCPU)
-                runtimeRoot = root </> ".build" </> "runtime"
-                publicationPath = runtimeRoot </> "cluster-publication.json"
-                kindPath = root </> "kind" </> "cluster-linux-cpu.yaml"
-                gatewayPath = root </> "chart" </> "templates" </> "gateway-jitml-edge.yaml"
-                envoyPath = root </> "chart" </> "templates" </> "envoyproxy-jitml-edge.yaml"
-            createDirectoryIfMissing True runtimeRoot
-            ByteString.Lazy.writeFile publicationPath (Aeson.encode livePublication)
-            before <- ByteString.Lazy.readFile publicationPath
-            selected <- selectLiveKindRecovery root LinuxCPU KindClusterPresent
-            case selected of
-              Left failure ->
-                assertFailure ("retained Kind selection failed: " <> show failure)
-              Right (kindAction, recoveredLease, recoveryPublication) -> do
-                kindAction @?= ReuseLiveKindCluster
-                EdgePort.leasedPort recoveredLease @?= edgePort
-                Publication.publicationEvidence recoveryPublication @?= Nothing
-            ByteString.Lazy.readFile publicationPath >>= (@?= before)
-            first <- materializeBootstrapFilesForPort root LinuxCPU edgePort
-            second <- materializeBootstrapFilesForPort root LinuxCPU edgePort
-            first @?= True
-            second @?= False
-            rendered <-
-              Text.concat
-                <$> traverse Text.IO.readFile [kindPath, gatewayPath, envoyPath]
-            assertBool
-              "every live edge-coordinate-bearing materialization uses the recovered port"
-              (Text.count (Text.pack (show edgePort)) rendered >= 3)
-            ByteString.Lazy.readFile publicationPath >>= (@?= before)
-      , testCase
-          "retained Kind recovery rejects mismatched state without rewriting its authority (Sprint 2.9 reopened)"
-          $ withSystemTempDirectory "jitml-kind-recovery-mismatch"
-          $ \root -> do
-            let lease =
-                  EdgePort.EdgePortLease
-                    { EdgePort.leasedPort = 9092
-                    , EdgePort.leasedHost = "127.0.0.1"
-                    }
-                mismatchedPublication =
-                  Publication.markPublicationLive $
-                    Publication.publicationWithLeasedPort
-                      lease
-                      (Publication.defaultPublication AppleSilicon)
-                publicationPath =
-                  root </> ".build" </> "runtime" </> "cluster-publication.json"
-            createDirectoryIfMissing True (root </> ".build" </> "runtime")
-            ByteString.Lazy.writeFile publicationPath (Aeson.encode mismatchedPublication)
-            before <- ByteString.Lazy.readFile publicationPath
-            mismatchResult <-
-              prepareLiveKindRecovery root LinuxCPU KindClusterPresent
-            case mismatchResult of
-              Left (LiveStepInvariantFailure label message) -> do
-                assertBool
-                  "failure identifies retained-cluster recovery"
-                  ("kind cluster recovery" `Text.isPrefixOf` label)
-                assertBool
-                  "failure names the persisted substrate mismatch"
-                  ("apple-silicon" `Text.isInfixOf` message)
-              observed ->
-                assertFailure
-                  ("expected typed mismatched-recovery failure, got: " <> show observed)
-            after <- ByteString.Lazy.readFile publicationPath
-            after @?= before
-      , testCase
-          "retained Kind recovery rejects missing, corrupt, or inconsistent coordinates (Sprint 2.9 reopened)"
-          $ withSystemTempDirectory "jitml-kind-recovery-invalid"
-          $ \root -> do
-            let missingRoot = root </> "missing"
-                missingPath =
-                  missingRoot </> ".build" </> "runtime" </> "cluster-publication.json"
-            missingResult <-
-              prepareLiveKindRecovery missingRoot LinuxCPU KindClusterPresent
-            case missingResult of
-              Left (LiveStepInvariantFailure _ message) ->
-                assertBool
-                  "missing recovery authority is named"
-                  ("missing" `Text.isInfixOf` message)
-              observed ->
-                assertFailure
-                  ("expected missing recovery authority failure, got: " <> show observed)
-            missingWasCreated <- doesFileExist missingPath
-            missingWasCreated @?= False
-
-            let corruptRoot = root </> "corrupt"
-                corruptPath =
-                  corruptRoot </> ".build" </> "runtime" </> "cluster-publication.json"
-                corruptBytes = "{not-json"
-            createDirectoryIfMissing True (corruptRoot </> ".build" </> "runtime")
-            ByteString.Lazy.writeFile corruptPath corruptBytes
-            corruptResult <-
-              prepareLiveKindRecovery corruptRoot LinuxCPU KindClusterPresent
-            case corruptResult of
-              Left (LiveStepInvariantFailure _ message) ->
-                assertBool
-                  "corrupt recovery authority is named"
-                  ("invalid" `Text.isInfixOf` message)
-              observed ->
-                assertFailure
-                  ("expected corrupt recovery authority failure, got: " <> show observed)
-            ByteString.Lazy.readFile corruptPath >>= (@?= corruptBytes)
-
-            let inconsistentRoot = root </> "inconsistent"
-                inconsistentPath =
-                  inconsistentRoot </> ".build" </> "runtime" </> "cluster-publication.json"
-                lease =
-                  EdgePort.EdgePortLease
-                    { EdgePort.leasedPort = 9092
-                    , EdgePort.leasedHost = "127.0.0.1"
-                    }
-                inconsistentPublication =
-                  ( Publication.markPublicationLive $
-                      Publication.publicationWithLeasedPort
-                        lease
-                        (Publication.defaultPublication LinuxCPU)
-                  )
-                    { Publication.publicationPulsarUrl =
-                        "pulsar://127.0.0.1:9091/pulsar"
-                    }
-                inconsistentBytes = Aeson.encode inconsistentPublication
-            createDirectoryIfMissing True (inconsistentRoot </> ".build" </> "runtime")
-            ByteString.Lazy.writeFile inconsistentPath inconsistentBytes
-            inconsistentResult <-
-              prepareLiveKindRecovery inconsistentRoot LinuxCPU KindClusterPresent
-            case inconsistentResult of
-              Left (LiveStepInvariantFailure _ message) ->
-                assertBool
-                  "inconsistent recovery URL is named"
-                  ("Pulsar URL" `Text.isInfixOf` message)
-              observed ->
-                assertFailure
-                  ("expected inconsistent recovery failure, got: " <> show observed)
-            ByteString.Lazy.readFile inconsistentPath >>= (@?= inconsistentBytes)
-      , testCase "selectLiveLease skips a stale occupied publication port (Sprint 15.2)" $
-          withOccupiedLoopbackPort $ \stalePort ->
-            withSystemTempDirectory "jitml-stale-publication" $ \root -> do
-              let staleLease =
+              ByteString.Lazy.readFile publicationPath >>= (@?= before)
+              first <- materializeBootstrapFilesForPort root LinuxCPU edgePort
+              second <- materializeBootstrapFilesForPort root LinuxCPU edgePort
+              first @?= True
+              second @?= False
+              rendered <-
+                Text.concat
+                  <$> traverse Text.IO.readFile [kindPath, gatewayPath, envoyPath]
+              assertBool
+                "every live edge-coordinate-bearing materialization uses the recovered port"
+                (Text.count (Text.pack (show edgePort)) rendered >= 3)
+              ByteString.Lazy.readFile publicationPath >>= (@?= before)
+        , testCase
+            "retained Kind recovery rejects mismatched state without rewriting its authority (Sprint 2.9 reopened)"
+            $ withSystemTempDirectory "jitml-kind-recovery-mismatch"
+            $ \root -> do
+              let lease =
                     EdgePort.EdgePortLease
-                      { EdgePort.leasedPort = stalePort
+                      { EdgePort.leasedPort = 9092
                       , EdgePort.leasedHost = "127.0.0.1"
                       }
-                  stalePublication =
+                  mismatchedPublication =
                     Publication.markPublicationLive $
                       Publication.publicationWithLeasedPort
-                        staleLease
+                        lease
                         (Publication.defaultPublication AppleSilicon)
-                  runtimeRoot = root </> ".build" </> "runtime"
-              createDirectoryIfMissing True runtimeRoot
-              ByteString.Lazy.writeFile
-                (runtimeRoot </> "cluster-publication.json")
-                (Aeson.encode stalePublication)
-              lease <- selectLiveLease root AppleSilicon
-              assertBool
-                "selected lease must not trust an occupied stale publication port"
-                (EdgePort.leasedPort lease /= stalePort)
-              EdgePort.leasedHost lease @?= "127.0.0.1"
-      , testCase "dispatchCheckpointDone routes a marker through HasMinIO (Sprint 4.6)" $
-          -- The Consumer-domain entry point: given a typed
-          -- `TbCheckpointMarker` (the in-memory sidecar shape derived from a
-          -- typed CheckpointDone training event), `dispatchCheckpointDone` derives the
-          -- sidecar key from the marker's own fields and writes the
-          -- CBOR bytes through `HasMinIO.putBlobBytesIfAbsent`.
-          withSystemTempDirectory "jitml-dispatch-ckpt" $ \root ->
-            runFilesystemMinIO root $ do
-              let marker =
-                    TensorBoard.TbCheckpointMarker
-                      { TensorBoard.tcmStep = 1234
-                      , TensorBoard.tcmEpoch = 5
-                      , TensorBoard.tcmManifestSha = "sha-abc"
-                      , TensorBoard.tcmExperimentSha = "exp-xyz"
-                      , TensorBoard.tcmTrialSha = Nothing
-                      , TensorBoard.tcmRunUuid = "run-1"
-                      , TensorBoard.tcmMetricsAtStep = [("loss", 0.5)]
+                  publicationPath =
+                    root </> ".build" </> "runtime" </> "cluster-publication.json"
+              createDirectoryIfMissing True (root </> ".build" </> "runtime")
+              ByteString.Lazy.writeFile publicationPath (Aeson.encode mismatchedPublication)
+              before <- ByteString.Lazy.readFile publicationPath
+              mismatchResult <-
+                prepareLiveKindRecovery root LinuxCPU KindClusterPresent
+              case mismatchResult of
+                Left (LiveStepInvariantFailure label message) -> do
+                  assertBool
+                    "failure identifies retained-cluster recovery"
+                    ("kind cluster recovery" `Text.isPrefixOf` label)
+                  assertBool
+                    "failure names the persisted substrate mismatch"
+                    ("apple-silicon" `Text.isInfixOf` message)
+                observed ->
+                  assertFailure
+                    ("expected typed mismatched-recovery failure, got: " <> show observed)
+              after <- ByteString.Lazy.readFile publicationPath
+              after @?= before
+        , testCase
+            "retained Kind recovery rejects missing, corrupt, or inconsistent coordinates (Sprint 2.9 reopened)"
+            $ withSystemTempDirectory "jitml-kind-recovery-invalid"
+            $ \root -> do
+              let missingRoot = root </> "missing"
+                  missingPath =
+                    missingRoot </> ".build" </> "runtime" </> "cluster-publication.json"
+              missingResult <-
+                prepareLiveKindRecovery missingRoot LinuxCPU KindClusterPresent
+              case missingResult of
+                Left (LiveStepInvariantFailure _ message) ->
+                  assertBool
+                    "missing recovery authority is named"
+                    ("missing" `Text.isInfixOf` message)
+                observed ->
+                  assertFailure
+                    ("expected missing recovery authority failure, got: " <> show observed)
+              missingWasCreated <- doesFileExist missingPath
+              missingWasCreated @?= False
+
+              let corruptRoot = root </> "corrupt"
+                  corruptPath =
+                    corruptRoot </> ".build" </> "runtime" </> "cluster-publication.json"
+                  corruptBytes = "{not-json"
+              createDirectoryIfMissing True (corruptRoot </> ".build" </> "runtime")
+              ByteString.Lazy.writeFile corruptPath corruptBytes
+              corruptResult <-
+                prepareLiveKindRecovery corruptRoot LinuxCPU KindClusterPresent
+              case corruptResult of
+                Left (LiveStepInvariantFailure _ message) ->
+                  assertBool
+                    "corrupt recovery authority is named"
+                    ("invalid" `Text.isInfixOf` message)
+                observed ->
+                  assertFailure
+                    ("expected corrupt recovery authority failure, got: " <> show observed)
+              ByteString.Lazy.readFile corruptPath >>= (@?= corruptBytes)
+
+              let inconsistentRoot = root </> "inconsistent"
+                  inconsistentPath =
+                    inconsistentRoot </> ".build" </> "runtime" </> "cluster-publication.json"
+                  lease =
+                    EdgePort.EdgePortLease
+                      { EdgePort.leasedPort = 9092
+                      , EdgePort.leasedHost = "127.0.0.1"
                       }
-              result <- TbSidecar.dispatchCheckpointDone marker
-              case result of
-                Right _ -> pure ()
-                Left err -> liftIO (assertFailure ("dispatch failed: " <> show err))
-              -- Verify the sidecar landed at the canonical key.
-              let expectedKey = TensorBoard.checkpointSidecarKey "exp-xyz" 1234 "sha-abc"
+                  inconsistentPublication =
+                    ( Publication.markPublicationLive $
+                        Publication.publicationWithLeasedPort
+                          lease
+                          (Publication.defaultPublication LinuxCPU)
+                    )
+                      { Publication.publicationPulsarUrl =
+                          "pulsar://127.0.0.1:9091/pulsar"
+                      }
+                  inconsistentBytes = Aeson.encode inconsistentPublication
+              createDirectoryIfMissing True (inconsistentRoot </> ".build" </> "runtime")
+              ByteString.Lazy.writeFile inconsistentPath inconsistentBytes
+              inconsistentResult <-
+                prepareLiveKindRecovery inconsistentRoot LinuxCPU KindClusterPresent
+              case inconsistentResult of
+                Left (LiveStepInvariantFailure _ message) ->
+                  assertBool
+                    "inconsistent recovery URL is named"
+                    ("Pulsar URL" `Text.isInfixOf` message)
+                observed ->
+                  assertFailure
+                    ("expected inconsistent recovery failure, got: " <> show observed)
+              ByteString.Lazy.readFile inconsistentPath >>= (@?= inconsistentBytes)
+        , testCase "selectLiveLease skips a stale occupied publication port (Sprint 15.2)" $
+            withOccupiedLoopbackPort $ \stalePort ->
+              withSystemTempDirectory "jitml-stale-publication" $ \root -> do
+                let staleLease =
+                      EdgePort.EdgePortLease
+                        { EdgePort.leasedPort = stalePort
+                        , EdgePort.leasedHost = "127.0.0.1"
+                        }
+                    stalePublication =
+                      Publication.markPublicationLive $
+                        Publication.publicationWithLeasedPort
+                          staleLease
+                          (Publication.defaultPublication AppleSilicon)
+                    runtimeRoot = root </> ".build" </> "runtime"
+                createDirectoryIfMissing True runtimeRoot
+                ByteString.Lazy.writeFile
+                  (runtimeRoot </> "cluster-publication.json")
+                  (Aeson.encode stalePublication)
+                lease <- selectLiveLease root AppleSilicon
+                assertBool
+                  "selected lease must not trust an occupied stale publication port"
+                  (EdgePort.leasedPort lease /= stalePort)
+                EdgePort.leasedHost lease @?= "127.0.0.1"
+        , testCase "dispatchCheckpointDone routes a marker through HasMinIO (Sprint 4.6)" $
+            -- The Consumer-domain entry point: given a typed
+            -- `TbCheckpointMarker` (the in-memory sidecar shape derived from a
+            -- typed CheckpointDone training event), `dispatchCheckpointDone` derives the
+            -- sidecar key from the marker's own fields and writes the
+            -- CBOR bytes through `HasMinIO.putBlobBytesIfAbsent`.
+            withSystemTempDirectory "jitml-dispatch-ckpt" $ \root ->
+              runFilesystemMinIO root $ do
+                let marker =
+                      TensorBoard.TbCheckpointMarker
+                        { TensorBoard.tcmStep = 1234
+                        , TensorBoard.tcmEpoch = 5
+                        , TensorBoard.tcmManifestSha = "sha-abc"
+                        , TensorBoard.tcmExperimentSha = "exp-xyz"
+                        , TensorBoard.tcmTrialSha = Nothing
+                        , TensorBoard.tcmRunUuid = "run-1"
+                        , TensorBoard.tcmMetricsAtStep = [("loss", 0.5)]
+                        }
+                result <- TbSidecar.dispatchCheckpointDone marker
+                case result of
+                  Right _ -> pure ()
+                  Left err -> liftIO (assertFailure ("dispatch failed: " <> show err))
+                -- Verify the sidecar landed at the canonical key.
+                let expectedKey = TensorBoard.checkpointSidecarKey "exp-xyz" 1234 "sha-abc"
+                    ref =
+                      ObjectRef
+                        (BucketName "jitml-tensorboard")
+                        (ObjectKey expectedKey)
+                bytesResult <- minioReadBytes ref
+                case bytesResult of
+                  Right bytes ->
+                    liftIO $
+                      assertBool
+                        "dispatched sidecar is non-empty"
+                        (Data.ByteString.length bytes > 0)
+                  Left err ->
+                    liftIO (assertFailure ("expected sidecar read OK: " <> show err))
+        , testCase "typed CheckpointDone writes a TensorBoard sidecar (Sprint 4.6)" $
+            withSystemTempDirectory "jitml-daemon-tb-dispatch" $ \root -> do
+              let checkpoint =
+                    Training.CheckpointDone
+                      { Training.cdExperimentHash = "exp-daemon"
+                      , Training.cdManifestSha = "manifest-daemon"
+                      , Training.cdStep = 77
+                      , Training.cdPointerKey = "jitml-checkpoints/exp-daemon/latest"
+                      , Training.cdEpoch = 3
+                      , Training.cdTrialSha = Just "trial-1"
+                      , Training.cdRunUuid = "run-daemon"
+                      , Training.cdMetricsAtStep = [("loss", 0.125)]
+                      }
+                  expectedKey =
+                    TensorBoard.checkpointSidecarKey
+                      "exp-daemon"
+                      77
+                      "manifest-daemon"
                   ref =
                     ObjectRef
                       (BucketName "jitml-tensorboard")
                       (ObjectKey expectedKey)
-              bytesResult <- minioReadBytes ref
-              case bytesResult of
+              (dispatchResult, readResult) <-
+                runFilesystemMinIO root $ do
+                  result <-
+                    void
+                      <$> TbSidecar.dispatchCheckpointDone
+                        (TbSidecar.checkpointDoneToMarker checkpoint)
+                  bytes <- minioReadBytes ref
+                  pure (result, bytes)
+              dispatchResult @?= Right ()
+              case readResult of
                 Right bytes ->
-                  liftIO $
-                    assertBool
-                      "dispatched sidecar is non-empty"
-                      (Data.ByteString.length bytes > 0)
+                  assertBool
+                    "daemon dispatcher wrote a non-empty sidecar"
+                    (Data.ByteString.length bytes > 0)
                 Left err ->
-                  liftIO (assertFailure ("expected sidecar read OK: " <> show err))
-      , testCase "typed CheckpointDone writes a TensorBoard sidecar (Sprint 4.6)" $
-          withSystemTempDirectory "jitml-daemon-tb-dispatch" $ \root -> do
-            let checkpoint =
-                  Training.CheckpointDone
-                    { Training.cdExperimentHash = "exp-daemon"
-                    , Training.cdManifestSha = "manifest-daemon"
-                    , Training.cdStep = 77
-                    , Training.cdPointerKey = "jitml-checkpoints/exp-daemon/latest"
-                    , Training.cdEpoch = 3
-                    , Training.cdTrialSha = Just "trial-1"
-                    , Training.cdRunUuid = "run-daemon"
-                    , Training.cdMetricsAtStep = [("loss", 0.125)]
-                    }
-                expectedKey =
-                  TensorBoard.checkpointSidecarKey
-                    "exp-daemon"
-                    77
-                    "manifest-daemon"
-                ref =
-                  ObjectRef
-                    (BucketName "jitml-tensorboard")
-                    (ObjectKey expectedKey)
-            (dispatchResult, readResult) <-
-              runFilesystemMinIO root $ do
-                result <-
-                  void
-                    <$> TbSidecar.dispatchCheckpointDone
-                      (TbSidecar.checkpointDoneToMarker checkpoint)
-                bytes <- minioReadBytes ref
-                pure (result, bytes)
-            dispatchResult @?= Right ()
-            case readResult of
-              Right bytes ->
-                assertBool
-                  "daemon dispatcher wrote a non-empty sidecar"
-                  (Data.ByteString.length bytes > 0)
-              Left err ->
-                assertFailure ("expected daemon sidecar read OK: " <> show err)
-      , testCase "TensorBoard writer flushes TFRecord shards through HasMinIO (Sprint 4.6)" $
-          withSystemTempDirectory "jitml-tb-writer" $ \root -> do
-            let state0 = TensorBoard.emptyTensorBoardWriterState "exp-writer" "writer-a" 0 10
-                event =
-                  TensorBoard.TensorBoardEvent
-                    { TensorBoard.tbWallTime = 10
-                    , TensorBoard.tbStep = 1
-                    , TensorBoard.tbTag = "loss"
-                    , TensorBoard.tbValue = 0.5
-                    }
-                limits =
-                  TensorBoard.defaultShardRotationLimits
-                    { TensorBoard.shardExplicitFlush = True
-                    }
-                ref = TensorBoard.tensorBoardShardObjectRef state0
-            (writeResult, readResult, duplicateResult) <-
-              runFilesystemMinIO root $ do
-                written <- TensorBoard.writeTensorBoardEvent 10 limits state0 event
-                bytes <- minioReadBytes ref
-                duplicate <- TensorBoard.writeTensorBoardEvent 10 limits state0 event
-                pure (written, bytes, duplicate)
-            case writeResult of
-              Right (Just (TensorBoard.TensorBoardFlushStored storedRef _), state1) -> do
-                storedRef @?= ref
-                TensorBoard.tbwsShardSeq state1 @?= 1
-              other ->
-                assertFailure ("expected stored shard, got: " <> show other)
-            case readResult of
-              Right bytes ->
-                assertBool
-                  "TFRecord shard includes TensorBoard file-version event"
-                  (Text.Encoding.encodeUtf8 "brain.Event:2" `Data.ByteString.isInfixOf` bytes)
-              Left err ->
-                assertFailure ("expected TensorBoard shard read OK: " <> show err)
-            case duplicateResult of
-              Right (Just (TensorBoard.TensorBoardFlushAlreadyPresent duplicateRef), _) ->
-                duplicateRef @?= ref
-              other ->
-                assertFailure ("expected duplicate shard to be idempotent, got: " <> show other)
-      , testCase "dockerMirrorPlan emits build + tag + push subprocesses (Sprint 3.5)" $ do
-          let localTag = "jitml:local"
-              registryTag = "127.0.0.1:9091/library/jitml:dev"
-              plan = DockerImage.dockerMirrorPlan localTag "." registryTag
-              rendered = fmap renderSubprocess plan
-          length plan @?= 3
-          assertBool
-            "first step builds"
-            (any ("docker build" `Text.isPrefixOf`) rendered)
-          assertBool
-            "second step tags for the registry"
-            (any (registryTag `Text.isInfixOf`) rendered)
-          assertBool
-            "third step pushes"
-            (any ("docker push" `Text.isInfixOf`) rendered)
-      , testCase "dockerBuildAndKindLoadPlan emits explicit Kind image load subprocesses (Sprint 3.5)" $ do
-          let plan = DockerImage.dockerBuildAndKindLoadPlan LinuxCPU "jitml:local" "."
-              rendered = fmap renderSubprocess plan
-          length plan @?= 2
-          assertBool
-            "first step builds the local image"
-            (any ("docker build -t jitml:local" `Text.isInfixOf`) rendered)
-          assertBool
-            "second step loads the image into the substrate Kind cluster"
-            (any ("kind load docker-image jitml:local --name jitml-linux-cpu" `Text.isInfixOf`) rendered)
-      , testCase "helm phased rollout installs packaged dependency archives (Sprint 3.5)" $ do
-          let rendered = Text.unlines (fmap renderSubprocess (Helm.helmPhasedRolloutPlan "chart"))
-          assertBool
-            "MinIO install uses direct subchart values"
-            ("--values chart/values/minio.yaml" `Text.isInfixOf` rendered)
-          assertBool
-            "Pulsar install uses direct subchart values"
-            ("--values chart/values/pulsar.yaml" `Text.isInfixOf` rendered)
-          assertBool
-            "Helm installs use an explicit wait timeout for slow HA rollouts"
-            ("--wait --timeout=900s" `Text.isInfixOf` rendered)
-          assertBool
-            "Envoy install uses gateway-helm dependency archive"
-            ("chart/charts/gateway-helm-1.2.6.tgz" `Text.isInfixOf` rendered)
-          assertBool
-            "jitml-service install uses checked-in local chart"
-            ("chart/local/jitml-service" `Text.isInfixOf` rendered)
-          assertBool
-            "retired mirror placeholder is absent from the Helm release plan"
-            (not ("jitml-mirror" `Text.isInfixOf` rendered))
-          for_ Helm.phasedReleases $ \release -> do
-            let arguments = subprocessArguments (Helm.helmInstallSubprocess release "chart")
-                selectedValues = [path | "--values" : path : _ <- List.tails arguments]
-                overlay = ".build/conf/cluster/resources/" <> Helm.releaseName release <> ".yaml"
-                authored = maybe [] (\path -> ["chart/" <> Text.pack path]) (Helm.releaseValuesFile release)
-            selectedValues @?= authored <> [overlay]
-      , testCase "local-topology: Pulsar manual PVs match chart-generated PVC names" $ do
-          let renderedPVs = Text.unlines (fmap Storage.renderManualPV Storage.manualPVs)
-          assertBool
-            "BookKeeper journal PVC claimRef"
-            ("name: pulsar-bookie-journal-pulsar-bookie-0" `Text.isInfixOf` renderedPVs)
-          assertBool
-            "BookKeeper ledgers PVC claimRef"
-            ("name: pulsar-bookie-ledgers-pulsar-bookie-0" `Text.isInfixOf` renderedPVs)
-          assertBool
-            "ZooKeeper data PVC claimRef"
-            ("name: pulsar-zookeeper-data-pulsar-zookeeper-0" `Text.isInfixOf` renderedPVs)
-          assertBool
-            "stale single-volume BookKeeper claimRefs are absent"
-            (not ("data-pulsar-bookkeeper" `Text.isInfixOf` renderedPVs))
-          pulsarValues <- Text.IO.readFile "chart/values/pulsar.yaml"
-          assertBool
-            "ZooKeeper storage class is set at the chart's data-volume leaf"
-            ("    data:\n      size: 10Gi\n      storageClassName: jitml-manual" `Text.isInfixOf` pulsarValues)
-          assertBool
-            "BookKeeper journal storage class is set at the chart's journal leaf"
-            ("    journal:\n      size: 10Gi\n      storageClassName: jitml-manual" `Text.isInfixOf` pulsarValues)
-          assertBool
-            "BookKeeper ledgers storage class is set at the chart's ledgers leaf"
-            ("    ledgers:\n      size: 20Gi\n      storageClassName: jitml-manual" `Text.isInfixOf` pulsarValues)
-      , testCase "local-topology: default profile materializes the exact four-PV inventory" $ do
-          -- Four, not six: the two harbor-pg volumes left with Harbor, whose
-          -- Postgres was the only service-managed database.
-          let targetPVs = Storage.manualPVsFor Resources.defaultClusterResources
-          length targetPVs @?= 4
-          fmap Storage.pvStatefulSet targetPVs
-            @?= [ "minio"
-                , "pulsar-bookie-journal"
-                , "pulsar-bookie-ledgers"
-                , "pulsar-zookeeper-data"
-                ]
-          assertBool "target profile contains only replica zero" (all ((== 0) . Storage.pvReplica) targetPVs)
-          fmap Storage.pvClaimRefName targetPVs
-            @?= [ Just "minio"
-                , Just "pulsar-bookie-journal-pulsar-bookie-0"
-                , Just "pulsar-bookie-ledgers-pulsar-bookie-0"
-                , Just "pulsar-zookeeper-data-pulsar-zookeeper-0"
-                ]
-          Resources.validateLocalPlatformTopology Resources.defaultClusterResources @?= Right ()
-          let drifted =
-                Resources.defaultClusterResources
-                  { Resources.minio =
-                      (Resources.minio Resources.defaultClusterResources)
-                        { Resources.budgetReplicas = 4
-                        }
-                  }
-          Resources.validateLocalPlatformTopology drifted
-            @?= Left "local platform topology requires exactly one replica for: minio"
-      , testCase "jitml-service local chart carries current Dhall config surface" $ do
-          configMap <- Text.IO.readFile "chart/local/jitml-service/templates/configmap.yaml"
-          deployment <- Text.IO.readFile "chart/local/jitml-service/templates/deployment.yaml"
-          rbac <- Text.IO.readFile "chart/local/jitml-service/templates/rbac.yaml"
-          service <- Text.IO.readFile "chart/local/jitml-service/templates/service.yaml"
-          assertBool
-            "local chart renders typed Residency constructors"
-            ("residency = < Cluster | Host >.Cluster" `Text.isInfixOf` configMap)
-          assertBool
-            "local chart gives Engine and Coordinator disjoint service accounts"
-            ( "serviceAccountName: jitml-engine" `Text.isInfixOf` deployment
-                && "serviceAccountName: jitml-coordinator" `Text.isInfixOf` deployment
-            )
-          assertBool
-            "local chart preserves the immutable app-only Engine selector"
-            ( "selector:\n    matchLabels:\n      app: jitml-service\n  template:"
-                `Text.isInfixOf` deployment
-            )
-          Text.count "jitml.role: engine" deployment @?= 1
-          assertBool
-            "local chart does not mount a Kubernetes API token into Engine"
-            ("automountServiceAccountToken: false" `Text.isInfixOf` deployment)
-          Text.count "automountServiceAccountToken: false" deployment @?= 1
-          Text.count "startupProbe:" deployment @?= 2
-          Text.count
-            "startupProbe:\n            httpGet:\n              path: /healthz\n              port: 8080\n            periodSeconds: 5\n            timeoutSeconds: 2\n            failureThreshold: 60"
-            deployment
-            @?= 2
-          assertBool
-            "local chart exposes HA engine replica values"
-            (".Values.engineReplicas" `Text.isInfixOf` deployment)
-          assertBool
-            "local chart labels Engine pods as numerical compute"
-            ( "jitml.compute: {{ if eq .Values.substrate \"apple-silicon\" }}\"false\"{{ else }}\"true\"{{ end }}"
-                `Text.isInfixOf` deployment
-            )
-          assertBool
-            "local chart scopes service Engine anti-affinity"
-            ("jitml.compute-scope: service" `Text.isInfixOf` deployment)
-          assertBool
-            "local chart pins Linux Engine pods to compute nodes"
-            ("jitml.node-role/compute: \"true\"" `Text.isInfixOf` deployment)
-          assertBool
-            "local chart grants namespace-scoped daemon kubectl access"
-            ( "kind: RoleBinding" `Text.isInfixOf` rbac
-                && not ("resources: [\"*\"]" `Text.isInfixOf` rbac)
-                && not ("verbs: [\"*\"]" `Text.isInfixOf` rbac)
-            )
-          assertBool
-            "Coordinator Role can reconcile each per-run ConfigMap and Job"
-            ( "  - apiGroups: [\"batch\"]\n    resources: [\"jobs\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\", \"patch\", \"delete\"]"
-                `Text.isInfixOf` rbac
-                && "  - apiGroups: [\"\"]\n    resources: [\"configmaps\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\", \"patch\", \"delete\"]"
-                  `Text.isInfixOf` rbac
-            )
-          assertBool
-            "Coordinator alone is bound to the namespace Role"
-            ( "subjects:\n  - kind: ServiceAccount\n    name: jitml-coordinator"
-                `Text.isInfixOf` rbac
-                && Text.count "name: jitml-engine" rbac == 1
-            )
-          assertBool
-            "local chart exposes the Coordinator HTTP endpoint"
-            ( "app: jitml-coordinator" `Text.isInfixOf` service
-                && "jitml.role: coordinator" `Text.isInfixOf` service
-            )
-          assertBool
-            "local chart renders typed InferenceMode constructors"
-            ("< SelfInference | ForwardToHost >.SelfInference" `Text.isInfixOf` configMap)
-          assertBool
-            "local chart restores the operational dynamic retry policy"
-            ( ">.ExponentialN { attempts = 5, baseMillis = 50, capMillis = 2000 }"
-                `Text.isInfixOf` configMap
-            )
-          assertBool
-            "local chart restores the operational dynamic log filter"
-            ("logLevel = < Debug | Info | Warn | Error >.Info" `Text.isInfixOf` configMap)
-          assertBool
-            "local chart restores operational inference batching and latency controls"
-            ( "inferenceBatchSize = 64" `Text.isInfixOf` configMap
-                && "inferenceMaxLatencyMillis = 5000" `Text.isInfixOf` configMap
-            )
-          assertBool
-            "local chart uses current dedup cache size field"
-            ("dedupCacheSize = 4096" `Text.isInfixOf` configMap)
-          assertBool
-            "local chart uses current dedup cache ttl field"
-            ("dedupCacheTtlSeconds = 3600" `Text.isInfixOf` configMap)
-          assertBool
-            "build VM fields are absent from current LiveConfig"
-            (not ("buildVm" `Text.isInfixOf` configMap))
-          assertBool
-            "old unqualified Residency value is absent"
-            (not ("residency = Cluster" `Text.isInfixOf` configMap))
-          assertBool
-            "retired structural retry record remains absent"
-            (not ("retry = { maxAttempts" `Text.isInfixOf` configMap))
-          Text.count
-            "checksum/live-config: {{ include (print $.Template.BasePath \"/configmap.yaml\") . | sha256sum | quote }}"
-            deployment
-            @?= 2
-      , testCase "Helm pod-template checksums change with rendered LiveConfig" $
-          withSystemTempDirectory "jitml-live-config-checksum" $ \root -> do
-            let serviceProbe = root </> "service"
-                changedServiceProbe = root </> "service-changed"
-                demoProbe = root </> "demo"
-                changedDemoProbe = root </> "demo-changed"
-            serviceChecksums <-
-              renderHelmLiveConfigChecksums
-                "chart/local/jitml-service"
-                serviceProbe
-                "5000"
-            changedServiceChecksums <-
-              renderHelmLiveConfigChecksums
-                "chart/local/jitml-service"
-                changedServiceProbe
-                "5001"
-            demoChecksums <-
-              renderHelmLiveConfigChecksums
-                "chart/local/jitml-demo"
-                demoProbe
-                "5000"
-            changedDemoChecksums <-
-              renderHelmLiveConfigChecksums
-                "chart/local/jitml-demo"
-                changedDemoProbe
-                "5001"
-            length serviceChecksums @?= 2
-            length changedServiceChecksums @?= 2
-            length demoChecksums @?= 1
-            length changedDemoChecksums @?= 1
-            assertBool
-              "Engine and Coordinator receive deterministic SHA-256 annotations"
-              (all ((== 64) . Text.length) (serviceChecksums <> changedServiceChecksums))
-            assertBool
-              "Webapp receives a deterministic SHA-256 annotation"
-              (all ((== 64) . Text.length) (demoChecksums <> changedDemoChecksums))
-            assertBool
-              "changing only service LiveConfig changes both app pod templates"
-              (and (zipWith (/=) serviceChecksums changedServiceChecksums))
-            assertBool
-              "changing only Webapp LiveConfig changes its pod template"
-              (and (zipWith (/=) demoChecksums changedDemoChecksums))
-      , testCase "checked-in service manifests equal one substrate materialization" $ do
-          configMap <- Text.IO.readFile "chart/templates/configmap-jitml-service.yaml"
-          deployment <- Text.IO.readFile "chart/templates/deployment-jitml-service.yaml"
-          rbac <- Text.IO.readFile "chart/templates/rbac-jitml-service.yaml"
-          let materializedPair substrate =
-                ( ServiceConfigMap.renderServiceConfigMaps
-                    (BootConfig.defaultBootConfig substrate BootConfig.Cluster)
-                    LiveConfig.defaultLiveConfig
-                , ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources substrate
-                )
-              validMaterializations =
-                fmap materializedPair [AppleSilicon, LinuxCPU, LinuxCUDA]
-          assertBool
-            "ConfigMap and Deployment come from the same substrate materialization"
-            ((configMap, deployment) `elem` validMaterializations)
-          Text.count
-            "checksum/live-config: {{ include (print $.Template.BasePath \"/configmap-jitml-service.yaml\") . | sha256sum | quote }}"
-            deployment
-            @?= 2
-          rbac @?= ServiceConfigMap.renderServiceRBAC
-      , testCase "Pulsar direct values are wait-safe for local Kind" $ do
-          directValues <- Text.IO.readFile "chart/values/pulsar.yaml"
-          umbrellaValues <- Text.IO.readFile "chart/values.yaml"
-          assertBool
-            "direct Pulsar values avoid LoadBalancer waits"
-            ("type: ClusterIP" `Text.isInfixOf` directValues)
-          assertBool
-            "umbrella Pulsar values avoid LoadBalancer waits"
-            ("type: ClusterIP" `Text.isInfixOf` umbrellaValues)
-          assertBool
-            "direct Pulsar values do not request a LoadBalancer"
-            (not ("type: LoadBalancer" `Text.isInfixOf` directValues))
-          assertBool
-            "direct Pulsar preserves the reconciled topology while topics are idle"
-            ("brokerDeleteInactiveTopicsEnabled: \"false\"" `Text.isInfixOf` directValues)
-          assertBool
-            "umbrella Pulsar preserves the reconciled topology while topics are idle"
-            ("brokerDeleteInactiveTopicsEnabled: \"false\"" `Text.isInfixOf` umbrellaValues)
-          assertBool
-            "direct Pulsar rolls retained brokers when their config changes"
-            ("restartPodsOnConfigMapChange: true" `Text.isInfixOf` directValues)
-          assertBool
-            "umbrella Pulsar rolls retained brokers when their config changes"
-            ("restartPodsOnConfigMapChange: true" `Text.isInfixOf` umbrellaValues)
-      , testCase "local-topology: platform values use one-instance MinIO and Pulsar (Phase 53)" $ do
-          minioValues <- Text.IO.readFile "chart/values/minio.yaml"
-          pulsarValues <- Text.IO.readFile "chart/values/pulsar.yaml"
-          umbrellaValues <- Text.IO.readFile "chart/values.yaml"
-          assertBool "direct MinIO is standalone" ("mode: standalone" `Text.isInfixOf` minioValues)
-          assertBool "direct MinIO has one replica" ("replicas: 1" `Text.isInfixOf` minioValues)
-          assertBool
-            "direct MinIO liveness is tolerant of local live-test load"
-            ( "livenessProbe:\n  enabled: true\n  initialDelaySeconds: 30\n  periodSeconds: 10\n  timeoutSeconds: 20\n  failureThreshold: 12"
-                `Text.isInfixOf` minioValues
-            )
-          assertBool
-            "direct MinIO readiness is tolerant of local live-test load"
-            ( "readinessProbe:\n  enabled: true\n  periodSeconds: 10\n  timeoutSeconds: 10\n  failureThreshold: 12"
-                `Text.isInfixOf` minioValues
-            )
-          assertBool
-            "direct MinIO uses manual persistent storage"
-            ("storageClass: jitml-manual" `Text.isInfixOf` minioValues)
-          assertBool
-            "direct standalone MinIO uses provisioning buckets"
-            ("provisioning:\n  enabled: true\n  buckets:" `Text.isInfixOf` minioValues)
-          assertBool
-            "direct MinIO does not use divergent defaultBuckets"
-            (not ("defaultBuckets:" `Text.isInfixOf` minioValues))
-          assertBool
-            "direct MinIO provisions the image-registry bucket"
-            ("- name: harbor-registry" `Text.isInfixOf` minioValues)
-          assertBool
-            "direct MinIO bucket provisioning does not issue versioning commands"
-            ("versioning: Unchanged" `Text.isInfixOf` minioValues)
-          assertBool
-            "direct Pulsar has one ZooKeeper"
-            ("zookeeper:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
-          assertBool
-            "direct Pulsar has one BookKeeper"
-            ("bookkeeper:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
-          assertBool
-            "direct Pulsar has one Broker"
-            ("broker:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
-          assertBool
-            "direct Pulsar has one Proxy"
-            ("proxy:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
-          assertBool
-            "umbrella values use standalone MinIO"
-            ("minio:\n  mode: standalone\n  replicas: 1" `Text.isInfixOf` umbrellaValues)
-          assertBool
-            "umbrella values use one Pulsar broker"
-            ("broker:\n    replicaCount: 1" `Text.isInfixOf` umbrellaValues)
-          mapM_
-            ( \key ->
-                assertBool
-                  ("direct Pulsar pins " <> Text.unpack key)
-                  ((key <> ": \"1\"") `Text.isInfixOf` pulsarValues)
-            )
-            [ "managedLedgerDefaultEnsembleSize"
-            , "managedLedgerDefaultWriteQuorum"
-            , "managedLedgerDefaultAckQuorum"
-            ]
-      , testCase
-          "local-topology: live phased rollout caps and mounts the two Kind nodes (Phase 42)"
-          $ do
-            let rollout = livePhasedRolloutSubprocesses LinuxCPU "chart"
-                rendered = fmap renderSubprocess rollout
-                commandText = Text.unlines rendered
-                appleRollout = livePhasedRolloutSubprocesses AppleSilicon "chart"
-                projectionPlan = StatefulPV.statefulPVFreshInstallSubprocesses LinuxCPU Resources.defaultClusterResources
-                appleProjectionPlan = StatefulPV.statefulPVFreshInstallSubprocesses AppleSilicon Resources.defaultClusterResources
-                publicReadyzProbe =
-                  renderSubprocess (publicReadyzSubprocessForPort 9091)
-            assertBool
-              "live rollout creates Kind first"
-              ("kind create cluster --name jitml-linux-cpu" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout writes the Kind create-time kubeconfig outside the repo-local bind mount"
-              ("--kubeconfig /tmp/jitml-kind-create-linux-cpu.kubeconfig" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout uses the repo-local kubeconfig for downstream kubectl steps"
-              ("--kubeconfig ./.build/jitml.kubeconfig" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout raises the Kind node inotify cap before Helm waits"
-              ( "docker exec jitml-linux-cpu-control-plane sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_queued_events=65536"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout raises worker inotify caps before Helm waits"
-              ( "docker exec jitml-linux-cpu-worker sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_queued_events=65536"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout caps both local Kind nodes"
-              ( "docker update --memory 12884901888 --memory-swap 12884901888 --cpus 4 jitml-linux-cpu-control-plane"
-                  `Text.isInfixOf` commandText
-                  && "docker update --memory 12884901888 --memory-swap 12884901888 --cpus 4 jitml-linux-cpu-worker"
-                    `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout contains no higher-index workers"
-              (not ("worker2" `Text.isInfixOf` commandText || "worker3" `Text.isInfixOf` commandText))
-            assertBool
-              "live rollout restarts kube-proxy after the inotify cap is applied"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig delete pod -n kube-system -l k8s-app=kube-proxy --ignore-not-found"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "linux-cpu live rollout persists the complete startup bundle and initializes both nodes"
-              (not (null projectionPlan) && projectionPlan `List.isSubsequenceOf` rollout)
-            -- The node-local projection bundle is an early fresh-node step.
-            -- CUDA retains its separate Postgres ownership behavior; an empty
-            -- registry must never emit chown without a path operand.
-            assertBool
-              "linux-cpu live rollout emits no Postgres ownership fixup while the registry is empty"
-              (not ("chown -R 26:26" `Text.isInfixOf` commandText))
-            assertBool
-              "linux-cuda live rollout emits no Postgres ownership fixup while the registry is empty"
-              ( not
-                  ( "chown -R 26:26"
-                      `Text.isInfixOf` Text.unlines
-                        ( fmap
-                            renderSubprocess
-                            ( kindPrepareStatefulPvSubprocesses
-                                LinuxCUDA
-                                Resources.defaultClusterResources
-                            )
-                        )
-                  )
-              )
-            for_
-              ["jitml-linux-cpu-control-plane", "jitml-linux-cpu-worker"]
-              $ \node -> do
-                let initialize = StatefulPV.statefulPVInitializeSubprocess node Storage.manualPVs
-                    reload = subprocess "docker" ["exec", node, "systemctl", "daemon-reload"]
-                    startProjection = subprocess "docker" ["exec", node, "systemctl", "start", StatefulPV.statefulPVServiceName]
-                assertBool
-                  "each CPU node initializes once, reloads its bundle and starts projection before rollout"
-                  ( [initialize, reload, startProjection] `List.isSubsequenceOf` rollout
-                      && length (filter (== initialize) rollout) == 1
-                  )
-            assertBool
-              "apple-silicon live rollout persists the complete startup bundle and initializes both nodes"
-              (not (null appleProjectionPlan) && appleProjectionPlan `List.isSubsequenceOf` appleRollout)
-            assertBool
-              "live rollout can warm-load the cached registry image before Helm waits"
-              ( "kind load docker-image docker.io/library/registry:2 --name jitml-linux-cpu"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies manual storage manifests"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/storageclass-jitml-manual.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies the GatewayClass before the Gateway"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/gatewayclass-jitml.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies the generated Gateway"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/gateway-jitml-edge.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies generated HTTPRoutes"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/httproute-demo-api.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies the registry route"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/httproute-registry.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            publicReadyzProbe
-              @?= "curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --retry 30 --retry-delay 2 --retry-max-time 180 --retry-connrefused --retry-all-errors http://127.0.0.1:9091/readyz"
-            assertBool
-              "live rollout executes the bounded public Coordinator readiness probe"
-              (publicReadyzProbe `Text.isInfixOf` commandText)
-            let (beforePublicReadyz, _fromPublicReadyz) =
-                  Text.breakOn publicReadyzProbe commandText
-            assertBool
-              "public Coordinator readiness is checked only after its HTTPRoute is applied"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/httproute-jitml-service-readyz.yaml"
-                  `Text.isInfixOf` beforePublicReadyz
-              )
-            assertBool
-              "live rollout builds jitml image"
-              ("docker build -t jitml:local" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout loads jitml image into Kind"
-              ("kind load docker-image jitml:local --name jitml-linux-cpu" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout retags jitml:local as jitml-demo:local instead of rebuilding"
-              ("docker tag jitml:local jitml-demo:local" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout does not run a second docker build for jitml-demo:local"
-              (not ("docker build -t jitml-demo:local" `Text.isInfixOf` commandText))
-            assertBool
-              "live rollout loads demo image into Kind"
-              ("kind load docker-image jitml-demo:local --name jitml-linux-cpu" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout threads substrate into local charts"
-              ("--set substrate=linux-cpu" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout applies generated Grafana dashboards"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/grafana-dashboard-daemon-health.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies the generated Prometheus ScrapeConfig"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/prometheus-scrapeconfig-jitml.yaml"
-                  `Text.isInfixOf` commandText
-              )
-            -- MinIO is the first Helm release now that Harbor is gone, and it
-            -- is what provides the bucket the registry stores layers in.
-            let (beforeMinio, _fromMinio) =
-                  Text.breakOn "helm upgrade --install minio chart/charts/minio-14.8.5.tgz" commandText
-            assertBool
-              "live rollout installs no Harbor release"
-              (not ("--install harbor " `Text.isInfixOf` commandText))
-            -- The registry is a repo-owned local chart, and its S3 backend is
-            -- the bucket MinIO provisions, so it must install after MinIO is
-            -- ready. Asserting the ordering catches a registry that would
-            -- crash-loop against a bucket that does not exist yet.
-            assertBool
-              "live rollout installs the registry release"
-              ("--install registry chart/local/registry" `Text.isInfixOf` commandText)
-            assertBool
-              "live rollout installs MinIO before the registry"
-              ( Text.breakOn "--install minio " commandText `seq`
-                  ( Text.length (fst (Text.breakOn "--install minio " commandText))
-                      < Text.length (fst (Text.breakOn "--install registry " commandText))
-                  )
-              )
-            assertBool
-              "live rollout warm-loads cached third-party images before the first Helm release"
-              ( "kind load docker-image docker.io/library/registry:2 --name jitml-linux-cpu"
-                  `Text.isInfixOf` beforeMinio
-              )
-            assertBool
-              "live rollout applies the inotify cap before the first Helm release"
-              ( "docker exec jitml-linux-cpu-control-plane sysctl -w fs.inotify.max_user_instances=1024"
-                  `Text.isInfixOf` beforeMinio
-              )
-            let manualStorage =
-                  subprocess
-                    "kubectl"
-                    [ "--kubeconfig"
-                    , "./.build/jitml.kubeconfig"
-                    , "apply"
-                    , "-f"
-                    , "chart/templates/storageclass-jitml-manual.yaml"
-                    ]
-                beforeManualStorage =
-                  takeWhile
-                    (/= manualStorage)
-                    rollout
-                beforeFirstInotify =
-                  takeWhile
-                    (not . Text.isInfixOf "fs.inotify.max_user_instances=" . renderSubprocess)
-                    rollout
-            assertBool
-              "live rollout installs and starts persistent PV projection before manual storage manifests"
-              (manualStorage `elem` rollout && projectionPlan `List.isSubsequenceOf` beforeManualStorage)
-            assertBool
-              "live rollout installs persistent PV projection before later node calibration steps"
-              (projectionPlan `List.isSubsequenceOf` beforeFirstInotify)
-            -- Sprint 4.8: the registry bucket existence probe moved from a
-            -- `mc ls ... >/dev/null` chain in the rendered subprocess list to
-            -- typed Haskell IO (`runMinioBucketReadinessIO`), which
-            -- `liveExecutePhasedRollout` runs between the phases.
-            --
-            -- With the Postgres registry empty there is no cluster to wait on,
-            -- so the rollout must emit no PerconaPGCluster wait at all.
-            assertBool
-              "live rollout waits on no PerconaPGCluster while the registry is empty"
-              (not ("wait perconapgcluster/" `Text.isInfixOf` commandText))
-            -- Sprint 2.9: the postgres schema grant moved from an embedded `sh
-            -- -c` subprocess to a typed Haskell IO step in
-            -- `JitML.Bootstrap.postgresSchemaGrantIO`, so it no longer appears
-            -- in the rendered subprocess list. Ordering is preserved by
-            -- `liveExecutePhasedRollout`, which runs the grant between the
-            -- pre-grant and post-grant subprocess phases.
-            let (beforeFinalService, _fromFinalService) =
-                  Text.breakOn "helm upgrade --install jitml-service chart/local/jitml-service" commandText
-            assertBool
-              "live rollout loads local images before installing final workloads"
-              ("kind load docker-image jitml-demo:local --name jitml-linux-cpu" `Text.isInfixOf` beforeFinalService)
-            let serviceInstall =
-                  listToMaybe
-                    [ renderedCommand
-                    | renderedCommand <- rendered
-                    , "helm upgrade --install jitml-service chart/local/jitml-service"
-                        `Text.isInfixOf` renderedCommand
-                    ]
-                demoInstall =
-                  listToMaybe
-                    [ renderedCommand
-                    | renderedCommand <- rendered
-                    , "helm upgrade --install jitml-demo chart/local/jitml-demo"
-                        `Text.isInfixOf` renderedCommand
-                    ]
-            for_ [serviceInstall, demoInstall] $ \case
-              Nothing -> assertFailure "live rollout omitted a repo-owned app Helm release"
-              Just installCommand ->
-                assertBool
-                  "repo-owned app Helm applies without waiting on a stale same-tag pod"
-                  (not ("--wait" `Text.isInfixOf` installCommand))
-            let (beforeEngineReadiness, _fromEngineReadiness) =
-                  Text.breakOn "rollout status deployment/jitml-service" commandText
-            assertBool
-              "repo-owned app Helm apply precedes the explicit rollout readiness phase"
-              ( "helm upgrade --install jitml-demo chart/local/jitml-demo"
-                  `Text.isInfixOf` beforeEngineReadiness
-              )
-            let (beforeObservabilityManifests, _fromObservabilityManifests) =
-                  Text.breakOn
-                    "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/grafana-dashboard-training-throughput.yaml"
-                    commandText
-            assertBool
-              "live rollout installs kube-prometheus-stack before applying dashboard ConfigMaps"
-              ( "helm upgrade --install kube-prometheus-stack"
-                  `Text.isInfixOf` beforeObservabilityManifests
-              )
-            assertBool
-              "live rollout installs jitml-service before applying Prometheus scrape config"
-              ( "helm upgrade --install jitml-service chart/local/jitml-service"
-                  `Text.isInfixOf` beforeObservabilityManifests
-              )
-            -- Sprint 4.8: the per-bucket MinIO readiness check and the Pulsar
-            -- topic create loop moved from `sh -c` subprocesses in the rollout
-            -- list to typed Haskell IO (`runMinioBucketReadinessIO` /
-            -- `runPulsarTopicCreatesIO`). `liveExecutePhasedRollout` runs them
-            -- between the pre-grant / grant / post-grant subprocess phases,
-            -- so they no longer appear in the rendered subprocess text.
-            assertBool
-              "live rollout waits for MinIO deployment readiness before topic bootstrap"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig -n platform rollout status deployment/minio --timeout=300s"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout waits for Pulsar broker readiness through the platform readiness phase"
-              ( "kubectl --kubeconfig ./.build/jitml.kubeconfig -n platform rollout status statefulset/pulsar-broker --timeout=300s"
-                  `Text.isInfixOf` commandText
-              )
-            assertBool
-              "live rollout applies no PerconaPGCluster manifest while the registry is empty"
-              (not ("apply -n platform -f -" `Text.isInfixOf` commandText))
-            assertBool
-              "retired mirror placeholder chart is not executed by the live path"
-              (not ("helm upgrade --install jitml-mirror" `Text.isInfixOf` commandText))
-            assertBool
-              "live rollout does not rely on the in-cluster registry DNS name for local image publication"
-              (not ("docker push registry.platform.svc.cluster.local" `Text.isInfixOf` commandText))
-      , testCase "RegistrySubprocess uses explicit local registry settings (Phase 269)" $ do
-          -- Every call is addressed at the explicit local edge and carries the
-          -- explicit docker host/config, so nothing here can silently fall back
-          -- to the invoking user's docker context or to a default registry.
-          let settings =
-                (RegistrySubprocess.registrySettingsForLocalEdge 9091)
-                  { RegistrySubprocess.registryDockerHost = Just "unix:///explicit/docker.sock"
-                  }
-              imageRef = ImageRef "127.0.0.1:9091/library/jitml:phase4"
-              listCommand = RegistrySubprocess.registryCatalogSubprocess settings
-              statusCommand =
-                RegistrySubprocess.registryManifestStatusSubprocess settings "library/jitml" "phase4"
-              putCommand =
-                RegistrySubprocess.registryManifestPutSubprocess
-                  settings
-                  "library/jitml"
-                  "ready"
-                  "application/vnd.docker.distribution.manifest.v2+json"
-                  "{\"mediaType\":\"application/vnd.docker.distribution.manifest.v2+json\"}"
-          renderSubprocess (RegistrySubprocess.registryManifestInspectSubprocess settings imageRef)
-            @?= "docker --host unix:///explicit/docker.sock --config ./.build/docker/registry manifest inspect 127.0.0.1:9091/library/jitml:phase4"
-          assertBool
-            "catalogue listing uses the Registry v2 catalog endpoint"
-            ("http://127.0.0.1:9091/v2/_catalog?n=100" `Text.isInfixOf` renderSubprocess listCommand)
-          assertBool
-            "existence is a manifest HEAD, not a docker manifest inspect"
-            ( "http://127.0.0.1:9091/v2/library/jitml/manifests/phase4"
-                `Text.isInfixOf` renderSubprocess statusCommand
-                && "--head" `Text.isInfixOf` renderSubprocess statusCommand
-            )
-          assertBool
-            "existence requests a schema-2 manifest rather than the legacy schema 1"
-            ( "Accept: application/vnd.docker.distribution.manifest.v2+json"
-                `Text.isInfixOf` renderSubprocess statusCommand
-            )
-          assertBool
-            "tagging re-PUTs the manifest under the target tag"
-            ( "http://127.0.0.1:9091/v2/library/jitml/manifests/ready"
-                `Text.isInfixOf` renderSubprocess putCommand
-                && "--request PUT" `Text.isInfixOf` renderSubprocess putCommand
-            )
-          assertBool
-            "tagging declares the manifest's own media type"
-            ( "Content-Type: application/vnd.docker.distribution.manifest.v2+json"
-                `Text.isInfixOf` renderSubprocess putCommand
-            )
-          -- The registry runs unauthenticated, so no call may present a
-          -- credential. A `--user` here would mean the deployment grew an auth
-          -- surface the chart does not configure.
-          assertBool
-            "no registry call presents credentials"
-            ( not
-                ( any
-                    (("--user" `Text.isInfixOf`) . renderSubprocess)
-                    [listCommand, statusCommand, putCommand]
-                )
-            )
-      , testCase "cluster down uses the typed Kind delete subprocess (Sprint 2.9)" $ do
-          let rendered = renderSubprocess (Helm.kindDeleteSubprocess LinuxCPU)
-          -- Sprint 2.9: kindDelete is now a typed single command; the prior
-          -- existence-check + exit-3 no-op lived in `sh -c`. The caller (cluster
-          -- down) handles the missing-cluster error path.
-          assertBool
-            "cluster down deletes the substrate Kind cluster"
-            ("kind delete cluster --name jitml-linux-cpu" `Text.isInfixOf` rendered)
-      , testCase "platform readiness checks cover Phase 4 service rollouts" $ do
-          let rendered = Text.unlines (fmap renderSubprocess Readiness.platformReadinessSubprocesses)
-          assertBool "registry readiness" ("rollout status deployment/registry" `Text.isInfixOf` rendered)
-          assertBool "MinIO readiness" ("rollout status deployment/minio" `Text.isInfixOf` rendered)
-          assertBool "Pulsar readiness" ("rollout status statefulset/pulsar-broker" `Text.isInfixOf` rendered)
-          assertBool
-            "Prometheus readiness"
-            ("rollout status statefulset/prometheus-kube-prometheus-stack-prometheus" `Text.isInfixOf` rendered)
-          assertBool
-            "TensorBoard readiness"
-            ("rollout status deployment/tensorboard" `Text.isInfixOf` rendered)
-          assertBool
-            "jitML Engine service readiness"
-            ("rollout status deployment/jitml-service" `Text.isInfixOf` rendered)
-          assertBool
-            "jitML Coordinator readiness"
-            ("rollout status deployment/jitml-coordinator" `Text.isInfixOf` rendered)
-          assertBool
-            "no PerconaPGCluster readiness while the registry is empty"
-            (not ("wait perconapgcluster/" `Text.isInfixOf` rendered))
-          assertBool
-            "NVIDIA RuntimeClass check"
-            ("get runtimeclass nvidia" `Text.isInfixOf` rendered)
-          assertBool
-            "MinIO bucket readiness exec"
-            ("exec -n platform deployment/minio" `Text.isInfixOf` rendered)
-          -- Sprint 4.8: the typed final-gate `minioBucketReadinessSubprocess`
-          -- runs a single `kubectl exec deployment/minio -- env
-          -- MC_HOST_jitml-minio=... mc ls jitml-minio` (no in-pod shell). The
-          -- bootstrap-time per-bucket retry loop moved to typed Haskell IO in
-          -- `JitML.Cluster.Readiness.runMinioBucketReadinessIO`, called by
-          -- `JitML.Bootstrap.liveExecutePhasedRollout` between the pre-grant
-          -- and grant phases.
-          assertBool
-            "MinIO readiness gate uses the typed env-var alias hand-off"
-            ("MC_HOST_jitml-minio=http://minio:minioadmin@" `Text.isInfixOf` rendered)
-          assertBool
-            "MinIO readiness gate calls mc against jitml-minio"
-            ("/opt/bitnami/minio-client/bin/mc ls jitml-minio" `Text.isInfixOf` rendered)
-      , testCase "jitml-service cardinality is one numerical worker per Kubernetes node (Sprint 5.16)" $ do
-          let appleDeployment =
-                ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources AppleSilicon
-              cpuDeployment =
-                ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources LinuxCPU
-              cudaDeployment =
-                ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources LinuxCUDA
-          assertBool
-            "apple-silicon does not request the NVIDIA RuntimeClass"
-            (not ("runtimeClassName: nvidia" `Text.isInfixOf` appleDeployment))
-          assertBool
-            "linux-cpu does not request the NVIDIA RuntimeClass"
-            (not ("runtimeClassName: nvidia" `Text.isInfixOf` cpuDeployment))
-          assertBool
-            "linux-cuda requests the NVIDIA RuntimeClass"
-            ("runtimeClassName: nvidia" `Text.isInfixOf` cudaDeployment)
-          assertBool
-            "linux-cuda asks the NVIDIA runtime for visible devices"
-            ("NVIDIA_VISIBLE_DEVICES" `Text.isInfixOf` cudaDeployment)
-          assertBool
-            "linux-cuda restricts NVIDIA driver capabilities to compute and utility"
-            ("NVIDIA_DRIVER_CAPABILITIES" `Text.isInfixOf` cudaDeployment)
-          assertBool
-            "linux-cpu does not set NVIDIA runtime environment"
-            (not ("NVIDIA_VISIBLE_DEVICES" `Text.isInfixOf` cpuDeployment))
-          assertBool
-            "linux-cpu service has one Engine replica per local worker"
-            ("replicas: 1" `Text.isInfixOf` cpuDeployment)
-          let expandedResources =
-                Resources.defaultClusterResources
-                  { Resources.workerCount = 2
-                  , Resources.jitmlService =
-                      (Resources.jitmlService Resources.defaultClusterResources)
-                        { Resources.budgetReplicas = 2
-                        }
-                  }
-              expandedDeployment =
-                ServiceConfigMap.renderServiceDeployment expandedResources LinuxCPU
-          assertBool
-            "Linux Engine replicas derive from the typed profile"
-            ("replicas: 2" `Text.isInfixOf` expandedDeployment)
-          ServiceConfigMap.renderServiceValues expandedResources
-            @?= Text.unlines
-              [ "substrate: linux-cpu"
-              , "edgePort: 9090"
-              , "engineReplicas: 2"
-              , ""
-              , "image:"
-              , "  repository: jitml"
-              , "  tag: local"
-              ]
-          Resources.validateEngineTopology expandedResources @?= Right ()
-          Resources.validateEngineTopology
-            ( expandedResources
-                { Resources.jitmlService =
-                    (Resources.jitmlService expandedResources)
-                      { Resources.budgetReplicas = 3
+                  assertFailure ("expected daemon sidecar read OK: " <> show err)
+        , testCase "TensorBoard writer flushes TFRecord shards through HasMinIO (Sprint 4.6)" $
+            withSystemTempDirectory "jitml-tb-writer" $ \root -> do
+              let state0 = TensorBoard.emptyTensorBoardWriterState "exp-writer" "writer-a" 0 10
+                  event =
+                    TensorBoard.TensorBoardEvent
+                      { TensorBoard.tbWallTime = 10
+                      , TensorBoard.tbStep = 1
+                      , TensorBoard.tbTag = "loss"
+                      , TensorBoard.tbValue = 0.5
                       }
-                }
-            )
-            @?= Left "engine topology requires replicas <= workerCount (3 > 2)"
-          assertBool
-            "apple-silicon has no cluster Engine and one non-compute Coordinator"
-            ( "name: jitml-service\n  namespace: platform\nspec:\n  replicas: 0" `Text.isInfixOf` appleDeployment
-                && "name: jitml-coordinator" `Text.isInfixOf` appleDeployment
-                && "replicas: 1" `Text.isInfixOf` appleDeployment
-                && "jitml.compute: \"false\"" `Text.isInfixOf` appleDeployment
-            )
-          assertBool
-            "jitml-service labels Linux Engine pods as numerical compute"
-            ("jitml.compute: \"true\"" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "jitml-service labels Linux Engine pods with service compute scope"
-            ("jitml.compute-scope: service" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "jitml-service pins Linux Engine pods to compute nodes"
-            ("jitml.node-role/compute: \"true\"" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "apple-silicon service does not pin to in-cluster compute workers"
-            (not ("nodeSelector:" `Text.isInfixOf` appleDeployment))
-          assertBool
-            "jitml-service uses required pod anti-affinity for one compute pod per node"
-            ("requiredDuringSchedulingIgnoredDuringExecution" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "jitml-service rolling update avoids surge over compute cardinality"
-            ("maxSurge: 0" `Text.isInfixOf` cpuDeployment && "maxUnavailable: 1" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "Engine and Coordinator pin their disjoint service accounts"
-            ( "serviceAccountName: jitml-engine" `Text.isInfixOf` cpuDeployment
-                && "serviceAccountName: jitml-coordinator" `Text.isInfixOf` cpuDeployment
-            )
-          assertBool
-            "rendered Engine selector remains app-only across chart upgrades"
-            ( "selector:\n    matchLabels:\n      app: jitml-service\n  template:"
-                `Text.isInfixOf` cpuDeployment
-            )
-          Text.count "jitml.role: engine" cpuDeployment @?= 1
-          Text.count "startupProbe:" cpuDeployment @?= 2
-          Text.count "livenessProbe:" cpuDeployment @?= 2
-          Text.count "failureThreshold: 60" cpuDeployment @?= 2
-          assertBool
-            "jitml-service anti-affinity is keyed by hostname"
-            ("topologyKey: kubernetes.io/hostname" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "jitml-service anti-affinity matches service-scope compute pods"
-            ("jitml.compute-scope: service" `Text.isInfixOf` cpuDeployment)
-          assertBool
-            "jitml-service uses hard topology spread for HA compute workers"
-            ( "topologySpreadConstraints:" `Text.isInfixOf` cpuDeployment
-                && "whenUnsatisfiable: DoNotSchedule" `Text.isInfixOf` cpuDeployment
-            )
-          assertBool
-            "jitml-service does not rely on advisory anti-affinity"
-            (not ("preferredDuringSchedulingIgnoredDuringExecution" `Text.isInfixOf` cpuDeployment))
-      , testCase "Apple host BootConfig is patched from cluster publication (Sprint 3.5)" $ do
-          let lease = EdgePort.EdgePortLease {EdgePort.leasedPort = 9092, EdgePort.leasedHost = "127.0.0.1"}
-              publication = Publication.publicationWithLeasedPort lease (Publication.defaultPublication AppleSilicon)
-              hostConfig = hostBootConfigForPublication publication
-          BootConfig.bootPulsarServiceUrl hostConfig @?= Publication.publicationPulsarUrl publication
-          BootConfig.bootMinioEndpoint hostConfig @?= Publication.publicationMinioUrl publication
-          BootConfig.bootPulsarAdminUrl hostConfig @?= "http://127.0.0.1:9092/pulsar/admin"
-          BootConfig.bootImageRegistry hostConfig @?= "127.0.0.1:9092/library"
-      , testCase "Tune resume-from-partial-sweep via HasMinIO (Sprint 9.7)" $
-          withSystemTempDirectory "jitml-tune-resume" $ \root ->
-            runFilesystemMinIO root $ do
-              let experimentHash = "exp-tune-resume"
-                  transcripts =
-                    zipWith
-                      ( \seed trialIndex ->
-                          Tune.terminalTrialTranscript
-                            experimentHash
-                            seed
-                            (Tune.trialObjectiveResult Tune.Grid trialIndex)
+                  limits =
+                    TensorBoard.defaultShardRotationLimits
+                      { TensorBoard.shardExplicitFlush = True
+                      }
+                  ref = TensorBoard.tensorBoardShardObjectRef state0
+              (writeResult, readResult, duplicateResult) <-
+                runFilesystemMinIO root $ do
+                  written <- TensorBoard.writeTensorBoardEvent 10 limits state0 event
+                  bytes <- minioReadBytes ref
+                  duplicate <- TensorBoard.writeTensorBoardEvent 10 limits state0 event
+                  pure (written, bytes, duplicate)
+              case writeResult of
+                Right (Just (TensorBoard.TensorBoardFlushStored storedRef _), state1) -> do
+                  storedRef @?= ref
+                  TensorBoard.tbwsShardSeq state1 @?= 1
+                other ->
+                  assertFailure ("expected stored shard, got: " <> show other)
+              case readResult of
+                Right bytes ->
+                  assertBool
+                    "TFRecord shard includes TensorBoard file-version event"
+                    (Text.Encoding.encodeUtf8 "brain.Event:2" `Data.ByteString.isInfixOf` bytes)
+                Left err ->
+                  assertFailure ("expected TensorBoard shard read OK: " <> show err)
+              case duplicateResult of
+                Right (Just (TensorBoard.TensorBoardFlushAlreadyPresent duplicateRef), _) ->
+                  duplicateRef @?= ref
+                other ->
+                  assertFailure ("expected duplicate shard to be idempotent, got: " <> show other)
+        , testCase "dockerMirrorPlan emits build + tag + push subprocesses (Sprint 3.5)" $ do
+            let localTag = "jitml:local"
+                registryTag = "127.0.0.1:9091/library/jitml:dev"
+                plan = DockerImage.dockerMirrorPlan localTag "." registryTag
+                rendered = fmap renderSubprocess plan
+            length plan @?= 3
+            assertBool
+              "first step builds"
+              (any ("docker build" `Text.isPrefixOf`) rendered)
+            assertBool
+              "second step tags for the registry"
+              (any (registryTag `Text.isInfixOf`) rendered)
+            assertBool
+              "third step pushes"
+              (any ("docker push" `Text.isInfixOf`) rendered)
+        , testCase "dockerBuildAndKindLoadPlan emits explicit Kind image load subprocesses (Sprint 3.5)" $ do
+            let plan = DockerImage.dockerBuildAndKindLoadPlan LinuxCPU "jitml:local" "."
+                rendered = fmap renderSubprocess plan
+            length plan @?= 2
+            assertBool
+              "first step builds the local image"
+              (any ("docker build -t jitml:local" `Text.isInfixOf`) rendered)
+            assertBool
+              "second step loads the image into the substrate Kind cluster"
+              (any ("kind load docker-image jitml:local --name jitml-linux-cpu" `Text.isInfixOf`) rendered)
+        , testCase "helm phased rollout installs packaged dependency archives (Sprint 3.5)" $ do
+            let rendered = Text.unlines (fmap renderSubprocess (Helm.helmPhasedRolloutPlan "chart"))
+            assertBool
+              "MinIO install uses direct subchart values"
+              ("--values chart/values/minio.yaml" `Text.isInfixOf` rendered)
+            assertBool
+              "Pulsar install uses direct subchart values"
+              ("--values chart/values/pulsar.yaml" `Text.isInfixOf` rendered)
+            assertBool
+              "Helm installs use an explicit wait timeout for slow HA rollouts"
+              ("--wait --timeout=900s" `Text.isInfixOf` rendered)
+            assertBool
+              "Envoy install uses gateway-helm dependency archive"
+              ("chart/charts/gateway-helm-1.2.6.tgz" `Text.isInfixOf` rendered)
+            assertBool
+              "jitml-service install uses checked-in local chart"
+              ("chart/local/jitml-service" `Text.isInfixOf` rendered)
+            assertBool
+              "retired mirror placeholder is absent from the Helm release plan"
+              (not ("jitml-mirror" `Text.isInfixOf` rendered))
+            for_ Helm.phasedReleases $ \release -> do
+              let arguments = subprocessArguments (Helm.helmInstallSubprocess release "chart")
+                  selectedValues = [path | "--values" : path : _ <- List.tails arguments]
+                  overlay = ".build/conf/cluster/resources/" <> Helm.releaseName release <> ".yaml"
+                  authored = maybe [] (\path -> ["chart/" <> Text.pack path]) (Helm.releaseValuesFile release)
+              selectedValues @?= authored <> [overlay]
+        , testCase "local-topology: Pulsar manual PVs match chart-generated PVC names" $ do
+            let renderedPVs = Text.unlines (fmap Storage.renderManualPV Storage.manualPVs)
+            assertBool
+              "BookKeeper journal PVC claimRef"
+              ("name: pulsar-bookie-journal-pulsar-bookie-0" `Text.isInfixOf` renderedPVs)
+            assertBool
+              "BookKeeper ledgers PVC claimRef"
+              ("name: pulsar-bookie-ledgers-pulsar-bookie-0" `Text.isInfixOf` renderedPVs)
+            assertBool
+              "ZooKeeper data PVC claimRef"
+              ("name: pulsar-zookeeper-data-pulsar-zookeeper-0" `Text.isInfixOf` renderedPVs)
+            assertBool
+              "stale single-volume BookKeeper claimRefs are absent"
+              (not ("data-pulsar-bookkeeper" `Text.isInfixOf` renderedPVs))
+            pulsarValues <- Text.IO.readFile "chart/values/pulsar.yaml"
+            assertBool
+              "ZooKeeper storage class is set at the chart's data-volume leaf"
+              ("    data:\n      size: 10Gi\n      storageClassName: jitml-manual" `Text.isInfixOf` pulsarValues)
+            assertBool
+              "BookKeeper journal storage class is set at the chart's journal leaf"
+              ("    journal:\n      size: 10Gi\n      storageClassName: jitml-manual" `Text.isInfixOf` pulsarValues)
+            assertBool
+              "BookKeeper ledgers storage class is set at the chart's ledgers leaf"
+              ("    ledgers:\n      size: 20Gi\n      storageClassName: jitml-manual" `Text.isInfixOf` pulsarValues)
+        , testCase "local-topology: default profile materializes the exact four-PV inventory" $ do
+            -- Four, not six: the two harbor-pg volumes left with Harbor, whose
+            -- Postgres was the only service-managed database.
+            let targetPVs = Storage.manualPVsFor Resources.defaultClusterResources
+            length targetPVs @?= 4
+            fmap Storage.pvStatefulSet targetPVs
+              @?= [ "minio"
+                  , "pulsar-bookie-journal"
+                  , "pulsar-bookie-ledgers"
+                  , "pulsar-zookeeper-data"
+                  ]
+            assertBool "target profile contains only replica zero" (all ((== 0) . Storage.pvReplica) targetPVs)
+            fmap Storage.pvClaimRefName targetPVs
+              @?= [ Just "minio"
+                  , Just "pulsar-bookie-journal-pulsar-bookie-0"
+                  , Just "pulsar-bookie-ledgers-pulsar-bookie-0"
+                  , Just "pulsar-zookeeper-data-pulsar-zookeeper-0"
+                  ]
+            Resources.validateLocalPlatformTopology Resources.defaultClusterResources @?= Right ()
+            let drifted =
+                  Resources.defaultClusterResources
+                    { Resources.minio =
+                        (Resources.minio Resources.defaultClusterResources)
+                          { Resources.budgetReplicas = 4
+                          }
+                    }
+            Resources.validateLocalPlatformTopology drifted
+              @?= Left "local platform topology requires exactly one replica for: minio"
+        , testCase "jitml-service local chart carries current Dhall config surface" $ do
+            configMap <- Text.IO.readFile "chart/local/jitml-service/templates/configmap.yaml"
+            deployment <- Text.IO.readFile "chart/local/jitml-service/templates/deployment.yaml"
+            rbac <- Text.IO.readFile "chart/local/jitml-service/templates/rbac.yaml"
+            service <- Text.IO.readFile "chart/local/jitml-service/templates/service.yaml"
+            assertBool
+              "local chart renders typed Residency constructors"
+              ("residency = < Cluster | Host >.Cluster" `Text.isInfixOf` configMap)
+            assertBool
+              "local chart gives Engine and Coordinator disjoint service accounts"
+              ( "serviceAccountName: jitml-engine" `Text.isInfixOf` deployment
+                  && "serviceAccountName: jitml-coordinator" `Text.isInfixOf` deployment
+              )
+            assertBool
+              "local chart preserves the immutable app-only Engine selector"
+              ( "selector:\n    matchLabels:\n      app: jitml-service\n  template:"
+                  `Text.isInfixOf` deployment
+              )
+            Text.count "jitml.role: engine" deployment @?= 1
+            assertBool
+              "local chart does not mount a Kubernetes API token into Engine"
+              ("automountServiceAccountToken: false" `Text.isInfixOf` deployment)
+            Text.count "automountServiceAccountToken: false" deployment @?= 1
+            Text.count "startupProbe:" deployment @?= 2
+            Text.count
+              "startupProbe:\n            httpGet:\n              path: /healthz\n              port: 8080\n            periodSeconds: 5\n            timeoutSeconds: 2\n            failureThreshold: 60"
+              deployment
+              @?= 2
+            assertBool
+              "local chart exposes HA engine replica values"
+              (".Values.engineReplicas" `Text.isInfixOf` deployment)
+            assertBool
+              "local chart labels Engine pods as numerical compute"
+              ( "jitml.compute: {{ if eq .Values.substrate \"apple-silicon\" }}\"false\"{{ else }}\"true\"{{ end }}"
+                  `Text.isInfixOf` deployment
+              )
+            assertBool
+              "local chart scopes service Engine anti-affinity"
+              ("jitml.compute-scope: service" `Text.isInfixOf` deployment)
+            assertBool
+              "local chart pins Linux Engine pods to compute nodes"
+              ("jitml.node-role/compute: \"true\"" `Text.isInfixOf` deployment)
+            assertBool
+              "local chart grants namespace-scoped daemon kubectl access"
+              ( "kind: RoleBinding" `Text.isInfixOf` rbac
+                  && not ("resources: [\"*\"]" `Text.isInfixOf` rbac)
+                  && not ("verbs: [\"*\"]" `Text.isInfixOf` rbac)
+              )
+            assertBool
+              "Coordinator Role can reconcile each per-run ConfigMap and Job"
+              ( "  - apiGroups: [\"batch\"]\n    resources: [\"jobs\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\", \"patch\", \"delete\"]"
+                  `Text.isInfixOf` rbac
+                  && "  - apiGroups: [\"\"]\n    resources: [\"configmaps\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\", \"patch\", \"delete\"]"
+                    `Text.isInfixOf` rbac
+              )
+            assertBool
+              "Coordinator alone is bound to the namespace Role"
+              ( "subjects:\n  - kind: ServiceAccount\n    name: jitml-coordinator"
+                  `Text.isInfixOf` rbac
+                  && Text.count "name: jitml-engine" rbac == 1
+              )
+            assertBool
+              "local chart exposes the Coordinator HTTP endpoint"
+              ( "app: jitml-coordinator" `Text.isInfixOf` service
+                  && "jitml.role: coordinator" `Text.isInfixOf` service
+              )
+            assertBool
+              "local chart renders typed InferenceMode constructors"
+              ("< SelfInference | ForwardToHost >.SelfInference" `Text.isInfixOf` configMap)
+            assertBool
+              "local chart restores the operational dynamic retry policy"
+              ( ">.ExponentialN { attempts = 5, baseMillis = 50, capMillis = 2000 }"
+                  `Text.isInfixOf` configMap
+              )
+            assertBool
+              "local chart restores the operational dynamic log filter"
+              ("logLevel = < Debug | Info | Warn | Error >.Info" `Text.isInfixOf` configMap)
+            assertBool
+              "local chart restores operational inference batching and latency controls"
+              ( "inferenceBatchSize = 64" `Text.isInfixOf` configMap
+                  && "inferenceMaxLatencyMillis = 5000" `Text.isInfixOf` configMap
+              )
+            assertBool
+              "local chart uses current dedup cache size field"
+              ("dedupCacheSize = 4096" `Text.isInfixOf` configMap)
+            assertBool
+              "local chart uses current dedup cache ttl field"
+              ("dedupCacheTtlSeconds = 3600" `Text.isInfixOf` configMap)
+            assertBool
+              "build VM fields are absent from current LiveConfig"
+              (not ("buildVm" `Text.isInfixOf` configMap))
+            assertBool
+              "old unqualified Residency value is absent"
+              (not ("residency = Cluster" `Text.isInfixOf` configMap))
+            assertBool
+              "retired structural retry record remains absent"
+              (not ("retry = { maxAttempts" `Text.isInfixOf` configMap))
+            Text.count
+              "checksum/live-config: {{ include (print $.Template.BasePath \"/configmap.yaml\") . | sha256sum | quote }}"
+              deployment
+              @?= 2
+        , testCase "Helm pod-template checksums change with rendered LiveConfig" $
+            withSystemTempDirectory "jitml-live-config-checksum" $ \root -> do
+              let serviceProbe = root </> "service"
+                  changedServiceProbe = root </> "service-changed"
+                  demoProbe = root </> "demo"
+                  changedDemoProbe = root </> "demo-changed"
+              serviceChecksums <-
+                renderHelmLiveConfigChecksums
+                  "chart/local/jitml-service"
+                  serviceProbe
+                  "5000"
+              changedServiceChecksums <-
+                renderHelmLiveConfigChecksums
+                  "chart/local/jitml-service"
+                  changedServiceProbe
+                  "5001"
+              demoChecksums <-
+                renderHelmLiveConfigChecksums
+                  "chart/local/jitml-demo"
+                  demoProbe
+                  "5000"
+              changedDemoChecksums <-
+                renderHelmLiveConfigChecksums
+                  "chart/local/jitml-demo"
+                  changedDemoProbe
+                  "5001"
+              length serviceChecksums @?= 2
+              length changedServiceChecksums @?= 2
+              length demoChecksums @?= 1
+              length changedDemoChecksums @?= 1
+              assertBool
+                "Engine and Coordinator receive deterministic SHA-256 annotations"
+                (all ((== 64) . Text.length) (serviceChecksums <> changedServiceChecksums))
+              assertBool
+                "Webapp receives a deterministic SHA-256 annotation"
+                (all ((== 64) . Text.length) (demoChecksums <> changedDemoChecksums))
+              assertBool
+                "changing only service LiveConfig changes both app pod templates"
+                (and (zipWith (/=) serviceChecksums changedServiceChecksums))
+              assertBool
+                "changing only Webapp LiveConfig changes its pod template"
+                (and (zipWith (/=) demoChecksums changedDemoChecksums))
+        , testCase "checked-in service manifests equal one substrate materialization" $ do
+            configMap <- Text.IO.readFile "chart/templates/configmap-jitml-service.yaml"
+            deployment <- Text.IO.readFile "chart/templates/deployment-jitml-service.yaml"
+            rbac <- Text.IO.readFile "chart/templates/rbac-jitml-service.yaml"
+            smallProfile <- Dhall.inputFile Resources.clusterResourcesDecoder "dhall/cluster/mac16.dhall"
+            let materializedPair resources substrate =
+                  ( ServiceConfigMap.renderServiceConfigMaps
+                      ( (BootConfig.defaultBootConfig substrate BootConfig.Cluster)
+                          { BootConfig.bootNumericalWorkload = Resources.numericalWorkload resources
+                          }
                       )
-                      [1, 2, 3]
-                      [0 ..]
-              mapM_ TuneResume.persistTrialTranscript transcripts
-              outcome <- TuneResume.replaySweep experimentHash [1, 2, 3]
-              liftIO $ do
-                TuneResume.resumedSeeds outcome @?= [1, 2, 3]
-                length (TuneResume.resumedTrials outcome) @?= 3
-                TuneResume.resumeReadFailures outcome @?= []
-                TuneResume.resumedTrials outcome @?= transcripts
-                assertBool
-                  "replayed terminal transcripts retain ordered rung evidence"
-                  (not (any (null . Tune.transcriptObservations) (TuneResume.resumedTrials outcome)))
-      , testCase "Tune replay reports corrupt transcripts as typed decode failures (Sprint 9.15)" $
-          withSystemTempDirectory "jitml-tune-resume-corrupt" $ \root ->
-            runFilesystemMinIO root $ do
-              let experimentHash = "exp-tune-resume-corrupt"
-                  corruptSeed = 7
-                  missingSeed = 8
-                  corruptKey = Tune.trialStorageKey experimentHash corruptSeed
-                  missingKey = Tune.trialStorageKey experimentHash missingSeed
-                  corruptRef = ObjectRef (BucketName "jitml-trials") (ObjectKey corruptKey)
-              written <- putBlobBytesIfAbsent corruptRef (Data.ByteString.pack [0, 1, 2, 3])
-              liftIO $ case written of
-                Right _ -> pure ()
-                Left err -> assertFailure ("failed to write corrupt transcript fixture: " <> show err)
-              outcome <- TuneResume.replaySweep experimentHash [corruptSeed, missingSeed]
-              liftIO $ do
-                TuneResume.resumedSeeds outcome @?= [corruptSeed, missingSeed]
-                TuneResume.resumedTrials outcome @?= []
-                case TuneResume.resumeReadFailures outcome of
-                  -- The two failures are deliberately different kinds. Seed 7's
-                  -- object exists and does not decode; seed 8's object is not
-                  -- there at all, which the store reports as `SENotFound`
-                  -- rather than folding absence into an authorization failure.
-                  [ (keyA, TuneResume.ResumeDecodeFailure message)
-                    , (keyB, TuneResume.ResumeServiceFailure (SENotFound _))
-                    ] -> do
-                      keyA @?= corruptKey
-                      keyB @?= missingKey
-                      assertBool "decode failure message is concrete" (not (Text.null message))
-                  other -> assertFailure ("unexpected resume failures: " <> show other)
-      , testCase "AsyncBuffer sink writes transcripts through HasMinIO (Sprint 8.4)" $
-          withSystemTempDirectory "jitml-async-minio-sink" $ \root -> do
-            -- Build an AsyncSink that closes over a per-batch counter and
-            -- writes each batch's content-hashed payload through
-            -- `HasMinIO.putBlobBytesIfAbsent` via the filesystem instance.
-            counter <- newIORef (0 :: Int)
-            let bucket = BucketName "jitml-transcripts"
-                experimentHash = "exp-async"
-                sink =
-                  AsyncBuffer.AsyncSink
-                    ( \batch -> do
-                        seqNum <- readIORef counter
-                        modifyIORef' counter (+ 1)
-                        let payload =
-                              Text.Encoding.encodeUtf8
-                                ( Text.pack
-                                    ("transcript:" <> show (length batch))
-                                )
-                            ref =
-                              ObjectRef
-                                bucket
-                                ( ObjectKey
+                      LiveConfig.defaultLiveConfig
+                  , ServiceConfigMap.renderServiceDeployment resources substrate
+                  )
+                validMaterializations =
+                  [ materializedPair resources substrate
+                  | resources <- [Resources.defaultClusterResources, smallProfile]
+                  , substrate <- [AppleSilicon, LinuxCPU, LinuxCUDA]
+                  ]
+                (defaultConfig, _) = materializedPair Resources.defaultClusterResources LinuxCPU
+                (_, smallDeployment) = materializedPair smallProfile LinuxCPU
+            assertBool
+              "mixed resource profiles do not constitute a materialization"
+              ((defaultConfig, smallDeployment) `notElem` validMaterializations)
+            assertBool
+              "ConfigMap and Deployment come from the same substrate materialization"
+              ((configMap, deployment) `elem` validMaterializations)
+            Text.count
+              "checksum/live-config: {{ include (print $.Template.BasePath \"/configmap-jitml-service.yaml\") . | sha256sum | quote }}"
+              deployment
+              @?= 2
+            rbac @?= ServiceConfigMap.renderServiceRBAC
+        , testCase "Pulsar direct values are wait-safe for local Kind" $ do
+            directValues <- Text.IO.readFile "chart/values/pulsar.yaml"
+            umbrellaValues <- Text.IO.readFile "chart/values.yaml"
+            assertBool
+              "direct Pulsar values avoid LoadBalancer waits"
+              ("type: ClusterIP" `Text.isInfixOf` directValues)
+            assertBool
+              "umbrella Pulsar values avoid LoadBalancer waits"
+              ("type: ClusterIP" `Text.isInfixOf` umbrellaValues)
+            assertBool
+              "direct Pulsar values do not request a LoadBalancer"
+              (not ("type: LoadBalancer" `Text.isInfixOf` directValues))
+            assertBool
+              "direct Pulsar preserves the reconciled topology while topics are idle"
+              ("brokerDeleteInactiveTopicsEnabled: \"false\"" `Text.isInfixOf` directValues)
+            assertBool
+              "umbrella Pulsar preserves the reconciled topology while topics are idle"
+              ("brokerDeleteInactiveTopicsEnabled: \"false\"" `Text.isInfixOf` umbrellaValues)
+            assertBool
+              "direct Pulsar rolls retained brokers when their config changes"
+              ("restartPodsOnConfigMapChange: true" `Text.isInfixOf` directValues)
+            assertBool
+              "umbrella Pulsar rolls retained brokers when their config changes"
+              ("restartPodsOnConfigMapChange: true" `Text.isInfixOf` umbrellaValues)
+        , testCase "local-topology: platform values use one-instance MinIO and Pulsar (Phase 53)" $ do
+            minioValues <- Text.IO.readFile "chart/values/minio.yaml"
+            pulsarValues <- Text.IO.readFile "chart/values/pulsar.yaml"
+            umbrellaValues <- Text.IO.readFile "chart/values.yaml"
+            assertBool "direct MinIO is standalone" ("mode: standalone" `Text.isInfixOf` minioValues)
+            assertBool "direct MinIO has one replica" ("replicas: 1" `Text.isInfixOf` minioValues)
+            assertBool
+              "direct MinIO liveness is tolerant of local live-test load"
+              ( "livenessProbe:\n  enabled: true\n  initialDelaySeconds: 30\n  periodSeconds: 10\n  timeoutSeconds: 20\n  failureThreshold: 12"
+                  `Text.isInfixOf` minioValues
+              )
+            assertBool
+              "direct MinIO readiness is tolerant of local live-test load"
+              ( "readinessProbe:\n  enabled: true\n  periodSeconds: 10\n  timeoutSeconds: 10\n  failureThreshold: 12"
+                  `Text.isInfixOf` minioValues
+              )
+            assertBool
+              "direct MinIO uses manual persistent storage"
+              ("storageClass: jitml-manual" `Text.isInfixOf` minioValues)
+            assertBool
+              "direct standalone MinIO uses provisioning buckets"
+              ("provisioning:\n  enabled: true\n  buckets:" `Text.isInfixOf` minioValues)
+            assertBool
+              "direct MinIO does not use divergent defaultBuckets"
+              (not ("defaultBuckets:" `Text.isInfixOf` minioValues))
+            assertBool
+              "direct MinIO provisions the image-registry bucket"
+              ("- name: harbor-registry" `Text.isInfixOf` minioValues)
+            assertBool
+              "direct MinIO bucket provisioning does not issue versioning commands"
+              ("versioning: Unchanged" `Text.isInfixOf` minioValues)
+            assertBool
+              "direct Pulsar has one ZooKeeper"
+              ("zookeeper:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
+            assertBool
+              "direct Pulsar has one BookKeeper"
+              ("bookkeeper:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
+            assertBool
+              "direct Pulsar has one Broker"
+              ("broker:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
+            assertBool
+              "direct Pulsar has one Proxy"
+              ("proxy:\n  replicaCount: 1" `Text.isInfixOf` pulsarValues)
+            assertBool
+              "umbrella values use standalone MinIO"
+              ("minio:\n  mode: standalone\n  replicas: 1" `Text.isInfixOf` umbrellaValues)
+            assertBool
+              "umbrella values use one Pulsar broker"
+              ("broker:\n    replicaCount: 1" `Text.isInfixOf` umbrellaValues)
+            mapM_
+              ( \key ->
+                  assertBool
+                    ("direct Pulsar pins " <> Text.unpack key)
+                    ((key <> ": \"1\"") `Text.isInfixOf` pulsarValues)
+              )
+              [ "managedLedgerDefaultEnsembleSize"
+              , "managedLedgerDefaultWriteQuorum"
+              , "managedLedgerDefaultAckQuorum"
+              ]
+        , testCase
+            "local-topology: live phased rollout caps and mounts the two Kind nodes (Phase 42)"
+            $ do
+              let rollout = livePhasedRolloutSubprocesses LinuxCPU "chart"
+                  rendered = fmap renderSubprocess rollout
+                  commandText = Text.unlines rendered
+                  appleRollout = livePhasedRolloutSubprocesses AppleSilicon "chart"
+                  projectionPlan = StatefulPV.statefulPVFreshInstallSubprocesses LinuxCPU Resources.defaultClusterResources
+                  appleProjectionPlan = StatefulPV.statefulPVFreshInstallSubprocesses AppleSilicon Resources.defaultClusterResources
+                  publicReadyzProbe =
+                    renderSubprocess (publicReadyzSubprocessForPort 9091)
+              assertBool
+                "live rollout creates Kind first"
+                ("kind create cluster --name jitml-linux-cpu" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout writes the Kind create-time kubeconfig outside the repo-local bind mount"
+                ("--kubeconfig /tmp/jitml-kind-create-linux-cpu.kubeconfig" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout uses the repo-local kubeconfig for downstream kubectl steps"
+                ("--kubeconfig ./.build/jitml.kubeconfig" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout raises the Kind node inotify cap before Helm waits"
+                ( "docker exec jitml-linux-cpu-control-plane sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_queued_events=65536"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout raises worker inotify caps before Helm waits"
+                ( "docker exec jitml-linux-cpu-worker sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_queued_events=65536"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout caps both local Kind nodes"
+                ( "docker update --memory 12884901888 --memory-swap 12884901888 --cpus 4 jitml-linux-cpu-control-plane"
+                    `Text.isInfixOf` commandText
+                    && "docker update --memory 12884901888 --memory-swap 12884901888 --cpus 4 jitml-linux-cpu-worker"
+                      `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout contains no higher-index workers"
+                (not ("worker2" `Text.isInfixOf` commandText || "worker3" `Text.isInfixOf` commandText))
+              assertBool
+                "live rollout restarts kube-proxy after the inotify cap is applied"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig delete pod -n kube-system -l k8s-app=kube-proxy --ignore-not-found"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "linux-cpu live rollout persists the complete startup bundle and initializes both nodes"
+                (not (null projectionPlan) && projectionPlan `List.isSubsequenceOf` rollout)
+              -- The node-local projection bundle is an early fresh-node step.
+              -- CUDA retains its separate Postgres ownership behavior; an empty
+              -- registry must never emit chown without a path operand.
+              assertBool
+                "linux-cpu live rollout emits no Postgres ownership fixup while the registry is empty"
+                (not ("chown -R 26:26" `Text.isInfixOf` commandText))
+              assertBool
+                "linux-cuda live rollout emits no Postgres ownership fixup while the registry is empty"
+                ( not
+                    ( "chown -R 26:26"
+                        `Text.isInfixOf` Text.unlines
+                          ( fmap
+                              renderSubprocess
+                              ( kindPrepareStatefulPvSubprocesses
+                                  LinuxCUDA
+                                  Resources.defaultClusterResources
+                              )
+                          )
+                    )
+                )
+              for_
+                ["jitml-linux-cpu-control-plane", "jitml-linux-cpu-worker"]
+                $ \node -> do
+                  let initialize = StatefulPV.statefulPVInitializeSubprocess node Storage.manualPVs
+                      reload = subprocess "docker" ["exec", node, "systemctl", "daemon-reload"]
+                      startProjection = subprocess "docker" ["exec", node, "systemctl", "start", StatefulPV.statefulPVServiceName]
+                  assertBool
+                    "each CPU node initializes once, reloads its bundle and starts projection before rollout"
+                    ( [initialize, reload, startProjection] `List.isSubsequenceOf` rollout
+                        && length (filter (== initialize) rollout) == 1
+                    )
+              assertBool
+                "apple-silicon live rollout persists the complete startup bundle and initializes both nodes"
+                (not (null appleProjectionPlan) && appleProjectionPlan `List.isSubsequenceOf` appleRollout)
+              assertBool
+                "live rollout can warm-load the cached registry image before Helm waits"
+                ( "kind load docker-image docker.io/library/registry:2 --name jitml-linux-cpu"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies manual storage manifests"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/storageclass-jitml-manual.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies the GatewayClass before the Gateway"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/gatewayclass-jitml.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies the generated Gateway"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/gateway-jitml-edge.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies generated HTTPRoutes"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/httproute-demo-api.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies the registry route"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/httproute-registry.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              publicReadyzProbe
+                @?= "curl --fail --silent --show-error --connect-timeout 5 --max-time 10 --retry 30 --retry-delay 2 --retry-max-time 180 --retry-connrefused --retry-all-errors http://127.0.0.1:9091/readyz"
+              assertBool
+                "live rollout executes the bounded public Coordinator readiness probe"
+                (publicReadyzProbe `Text.isInfixOf` commandText)
+              let (beforePublicReadyz, _fromPublicReadyz) =
+                    Text.breakOn publicReadyzProbe commandText
+              assertBool
+                "public Coordinator readiness is checked only after its HTTPRoute is applied"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/httproute-jitml-service-readyz.yaml"
+                    `Text.isInfixOf` beforePublicReadyz
+                )
+              assertBool
+                "live rollout builds jitml image"
+                ("docker build -t jitml:local" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout loads jitml image into Kind"
+                ("kind load docker-image jitml:local --name jitml-linux-cpu" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout retags jitml:local as jitml-demo:local instead of rebuilding"
+                ("docker tag jitml:local jitml-demo:local" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout does not run a second docker build for jitml-demo:local"
+                (not ("docker build -t jitml-demo:local" `Text.isInfixOf` commandText))
+              assertBool
+                "live rollout loads demo image into Kind"
+                ("kind load docker-image jitml-demo:local --name jitml-linux-cpu" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout threads substrate into local charts"
+                ("--set substrate=linux-cpu" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout applies generated Grafana dashboards"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/grafana-dashboard-daemon-health.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies the generated Prometheus ScrapeConfig"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/prometheus-scrapeconfig-jitml.yaml"
+                    `Text.isInfixOf` commandText
+                )
+              -- MinIO is the first Helm release now that Harbor is gone, and it
+              -- is what provides the bucket the registry stores layers in.
+              let (beforeMinio, _fromMinio) =
+                    Text.breakOn "helm upgrade --install minio chart/charts/minio-14.8.5.tgz" commandText
+              assertBool
+                "live rollout installs no Harbor release"
+                (not ("--install harbor " `Text.isInfixOf` commandText))
+              -- The registry is a repo-owned local chart, and its S3 backend is
+              -- the bucket MinIO provisions, so it must install after MinIO is
+              -- ready. Asserting the ordering catches a registry that would
+              -- crash-loop against a bucket that does not exist yet.
+              assertBool
+                "live rollout installs the registry release"
+                ("--install registry chart/local/registry" `Text.isInfixOf` commandText)
+              assertBool
+                "live rollout installs MinIO before the registry"
+                ( Text.breakOn "--install minio " commandText `seq`
+                    ( Text.length (fst (Text.breakOn "--install minio " commandText))
+                        < Text.length (fst (Text.breakOn "--install registry " commandText))
+                    )
+                )
+              assertBool
+                "live rollout warm-loads cached third-party images before the first Helm release"
+                ( "kind load docker-image docker.io/library/registry:2 --name jitml-linux-cpu"
+                    `Text.isInfixOf` beforeMinio
+                )
+              assertBool
+                "live rollout applies the inotify cap before the first Helm release"
+                ( "docker exec jitml-linux-cpu-control-plane sysctl -w fs.inotify.max_user_instances=1024"
+                    `Text.isInfixOf` beforeMinio
+                )
+              let manualStorage =
+                    subprocess
+                      "kubectl"
+                      [ "--kubeconfig"
+                      , "./.build/jitml.kubeconfig"
+                      , "apply"
+                      , "-f"
+                      , "chart/templates/storageclass-jitml-manual.yaml"
+                      ]
+                  beforeManualStorage =
+                    takeWhile
+                      (/= manualStorage)
+                      rollout
+                  beforeFirstInotify =
+                    takeWhile
+                      (not . Text.isInfixOf "fs.inotify.max_user_instances=" . renderSubprocess)
+                      rollout
+              assertBool
+                "live rollout installs and starts persistent PV projection before manual storage manifests"
+                (manualStorage `elem` rollout && projectionPlan `List.isSubsequenceOf` beforeManualStorage)
+              assertBool
+                "live rollout installs persistent PV projection before later node calibration steps"
+                (projectionPlan `List.isSubsequenceOf` beforeFirstInotify)
+              -- Sprint 4.8: the registry bucket existence probe moved from a
+              -- `mc ls ... >/dev/null` chain in the rendered subprocess list to
+              -- typed Haskell IO (`runMinioBucketReadinessIO`), which
+              -- `liveExecutePhasedRollout` runs between the phases.
+              --
+              -- With the Postgres registry empty there is no cluster to wait on,
+              -- so the rollout must emit no PerconaPGCluster wait at all.
+              assertBool
+                "live rollout waits on no PerconaPGCluster while the registry is empty"
+                (not ("wait perconapgcluster/" `Text.isInfixOf` commandText))
+              -- Sprint 2.9: the postgres schema grant moved from an embedded `sh
+              -- -c` subprocess to a typed Haskell IO step in
+              -- `JitML.Bootstrap.postgresSchemaGrantIO`, so it no longer appears
+              -- in the rendered subprocess list. Ordering is preserved by
+              -- `liveExecutePhasedRollout`, which runs the grant between the
+              -- pre-grant and post-grant subprocess phases.
+              let (beforeFinalService, _fromFinalService) =
+                    Text.breakOn "helm upgrade --install jitml-service chart/local/jitml-service" commandText
+              assertBool
+                "live rollout loads local images before installing final workloads"
+                ("kind load docker-image jitml-demo:local --name jitml-linux-cpu" `Text.isInfixOf` beforeFinalService)
+              let serviceInstall =
+                    listToMaybe
+                      [ renderedCommand
+                      | renderedCommand <- rendered
+                      , "helm upgrade --install jitml-service chart/local/jitml-service"
+                          `Text.isInfixOf` renderedCommand
+                      ]
+                  demoInstall =
+                    listToMaybe
+                      [ renderedCommand
+                      | renderedCommand <- rendered
+                      , "helm upgrade --install jitml-demo chart/local/jitml-demo"
+                          `Text.isInfixOf` renderedCommand
+                      ]
+              for_ [serviceInstall, demoInstall] $ \case
+                Nothing -> assertFailure "live rollout omitted a repo-owned app Helm release"
+                Just installCommand ->
+                  assertBool
+                    "repo-owned app Helm applies without waiting on a stale same-tag pod"
+                    (not ("--wait" `Text.isInfixOf` installCommand))
+              let (beforeEngineReadiness, _fromEngineReadiness) =
+                    Text.breakOn "rollout status deployment/jitml-service" commandText
+              assertBool
+                "repo-owned app Helm apply precedes the explicit rollout readiness phase"
+                ( "helm upgrade --install jitml-demo chart/local/jitml-demo"
+                    `Text.isInfixOf` beforeEngineReadiness
+                )
+              let (beforeObservabilityManifests, _fromObservabilityManifests) =
+                    Text.breakOn
+                      "kubectl --kubeconfig ./.build/jitml.kubeconfig apply -f chart/templates/grafana-dashboard-training-throughput.yaml"
+                      commandText
+              assertBool
+                "live rollout installs kube-prometheus-stack before applying dashboard ConfigMaps"
+                ( "helm upgrade --install kube-prometheus-stack"
+                    `Text.isInfixOf` beforeObservabilityManifests
+                )
+              assertBool
+                "live rollout installs jitml-service before applying Prometheus scrape config"
+                ( "helm upgrade --install jitml-service chart/local/jitml-service"
+                    `Text.isInfixOf` beforeObservabilityManifests
+                )
+              -- Sprint 4.8: the per-bucket MinIO readiness check and the Pulsar
+              -- topic create loop moved from `sh -c` subprocesses in the rollout
+              -- list to typed Haskell IO (`runMinioBucketReadinessIO` /
+              -- `runPulsarTopicCreatesIO`). `liveExecutePhasedRollout` runs them
+              -- between the pre-grant / grant / post-grant subprocess phases,
+              -- so they no longer appear in the rendered subprocess text.
+              assertBool
+                "live rollout waits for MinIO deployment readiness before topic bootstrap"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig -n platform rollout status deployment/minio --timeout=300s"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout waits for Pulsar broker readiness through the platform readiness phase"
+                ( "kubectl --kubeconfig ./.build/jitml.kubeconfig -n platform rollout status statefulset/pulsar-broker --timeout=300s"
+                    `Text.isInfixOf` commandText
+                )
+              assertBool
+                "live rollout applies no PerconaPGCluster manifest while the registry is empty"
+                (not ("apply -n platform -f -" `Text.isInfixOf` commandText))
+              assertBool
+                "retired mirror placeholder chart is not executed by the live path"
+                (not ("helm upgrade --install jitml-mirror" `Text.isInfixOf` commandText))
+              assertBool
+                "live rollout does not rely on the in-cluster registry DNS name for local image publication"
+                (not ("docker push registry.platform.svc.cluster.local" `Text.isInfixOf` commandText))
+        , testCase "RegistrySubprocess uses explicit local registry settings (Phase 269)" $ do
+            -- Every call is addressed at the explicit local edge and carries the
+            -- explicit docker host/config, so nothing here can silently fall back
+            -- to the invoking user's docker context or to a default registry.
+            let settings =
+                  (RegistrySubprocess.registrySettingsForLocalEdge 9091)
+                    { RegistrySubprocess.registryDockerHost = Just "unix:///explicit/docker.sock"
+                    }
+                imageRef = ImageRef "127.0.0.1:9091/library/jitml:phase4"
+                listCommand = RegistrySubprocess.registryCatalogSubprocess settings
+                statusCommand =
+                  RegistrySubprocess.registryManifestStatusSubprocess settings "library/jitml" "phase4"
+                putCommand =
+                  RegistrySubprocess.registryManifestPutSubprocess
+                    settings
+                    "library/jitml"
+                    "ready"
+                    "application/vnd.docker.distribution.manifest.v2+json"
+                    "{\"mediaType\":\"application/vnd.docker.distribution.manifest.v2+json\"}"
+            renderSubprocess (RegistrySubprocess.registryManifestInspectSubprocess settings imageRef)
+              @?= "docker --host unix:///explicit/docker.sock --config ./.build/docker/registry manifest inspect 127.0.0.1:9091/library/jitml:phase4"
+            assertBool
+              "catalogue listing uses the Registry v2 catalog endpoint"
+              ("http://127.0.0.1:9091/v2/_catalog?n=100" `Text.isInfixOf` renderSubprocess listCommand)
+            assertBool
+              "existence is a manifest HEAD, not a docker manifest inspect"
+              ( "http://127.0.0.1:9091/v2/library/jitml/manifests/phase4"
+                  `Text.isInfixOf` renderSubprocess statusCommand
+                  && "--head" `Text.isInfixOf` renderSubprocess statusCommand
+              )
+            assertBool
+              "existence requests a schema-2 manifest rather than the legacy schema 1"
+              ( "Accept: application/vnd.docker.distribution.manifest.v2+json"
+                  `Text.isInfixOf` renderSubprocess statusCommand
+              )
+            assertBool
+              "tagging re-PUTs the manifest under the target tag"
+              ( "http://127.0.0.1:9091/v2/library/jitml/manifests/ready"
+                  `Text.isInfixOf` renderSubprocess putCommand
+                  && "--request PUT" `Text.isInfixOf` renderSubprocess putCommand
+              )
+            assertBool
+              "tagging declares the manifest's own media type"
+              ( "Content-Type: application/vnd.docker.distribution.manifest.v2+json"
+                  `Text.isInfixOf` renderSubprocess putCommand
+              )
+            -- The registry runs unauthenticated, so no call may present a
+            -- credential. A `--user` here would mean the deployment grew an auth
+            -- surface the chart does not configure.
+            assertBool
+              "no registry call presents credentials"
+              ( not
+                  ( any
+                      (("--user" `Text.isInfixOf`) . renderSubprocess)
+                      [listCommand, statusCommand, putCommand]
+                  )
+              )
+        , testCase "cluster down uses the typed Kind delete subprocess (Sprint 2.9)" $ do
+            let rendered = renderSubprocess (Helm.kindDeleteSubprocess LinuxCPU)
+            -- Sprint 2.9: kindDelete is now a typed single command; the prior
+            -- existence-check + exit-3 no-op lived in `sh -c`. The caller (cluster
+            -- down) handles the missing-cluster error path.
+            assertBool
+              "cluster down deletes the substrate Kind cluster"
+              ("kind delete cluster --name jitml-linux-cpu" `Text.isInfixOf` rendered)
+        , testCase "platform readiness checks cover Phase 4 service rollouts" $ do
+            let rendered = Text.unlines (fmap renderSubprocess Readiness.platformReadinessSubprocesses)
+            assertBool "registry readiness" ("rollout status deployment/registry" `Text.isInfixOf` rendered)
+            assertBool "MinIO readiness" ("rollout status deployment/minio" `Text.isInfixOf` rendered)
+            assertBool "Pulsar readiness" ("rollout status statefulset/pulsar-broker" `Text.isInfixOf` rendered)
+            assertBool
+              "Prometheus readiness"
+              ("rollout status statefulset/prometheus-kube-prometheus-stack-prometheus" `Text.isInfixOf` rendered)
+            assertBool
+              "TensorBoard readiness"
+              ("rollout status deployment/tensorboard" `Text.isInfixOf` rendered)
+            assertBool
+              "jitML Engine service readiness"
+              ("rollout status deployment/jitml-service" `Text.isInfixOf` rendered)
+            assertBool
+              "jitML Coordinator readiness"
+              ("rollout status deployment/jitml-coordinator" `Text.isInfixOf` rendered)
+            assertBool
+              "no PerconaPGCluster readiness while the registry is empty"
+              (not ("wait perconapgcluster/" `Text.isInfixOf` rendered))
+            assertBool
+              "NVIDIA RuntimeClass check"
+              ("get runtimeclass nvidia" `Text.isInfixOf` rendered)
+            assertBool
+              "MinIO bucket readiness exec"
+              ("exec -n platform deployment/minio" `Text.isInfixOf` rendered)
+            -- Sprint 4.8: the typed final-gate `minioBucketReadinessSubprocess`
+            -- runs a single `kubectl exec deployment/minio -- env
+            -- MC_HOST_jitml-minio=... mc ls jitml-minio` (no in-pod shell). The
+            -- bootstrap-time per-bucket retry loop moved to typed Haskell IO in
+            -- `JitML.Cluster.Readiness.runMinioBucketReadinessIO`, called by
+            -- `JitML.Bootstrap.liveExecutePhasedRollout` between the pre-grant
+            -- and grant phases.
+            assertBool
+              "MinIO readiness gate uses the typed env-var alias hand-off"
+              ("MC_HOST_jitml-minio=http://minio:minioadmin@" `Text.isInfixOf` rendered)
+            assertBool
+              "MinIO readiness gate calls mc against jitml-minio"
+              ("/opt/bitnami/minio-client/bin/mc ls jitml-minio" `Text.isInfixOf` rendered)
+        , testCase "jitml-service cardinality is one numerical worker per Kubernetes node (Sprint 5.16)" $ do
+            let appleDeployment =
+                  ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources AppleSilicon
+                cpuDeployment =
+                  ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources LinuxCPU
+                cudaDeployment =
+                  ServiceConfigMap.renderServiceDeployment Resources.defaultClusterResources LinuxCUDA
+            assertBool
+              "apple-silicon does not request the NVIDIA RuntimeClass"
+              (not ("runtimeClassName: nvidia" `Text.isInfixOf` appleDeployment))
+            assertBool
+              "linux-cpu does not request the NVIDIA RuntimeClass"
+              (not ("runtimeClassName: nvidia" `Text.isInfixOf` cpuDeployment))
+            assertBool
+              "linux-cuda requests the NVIDIA RuntimeClass"
+              ("runtimeClassName: nvidia" `Text.isInfixOf` cudaDeployment)
+            assertBool
+              "linux-cuda asks the NVIDIA runtime for visible devices"
+              ("NVIDIA_VISIBLE_DEVICES" `Text.isInfixOf` cudaDeployment)
+            assertBool
+              "linux-cuda restricts NVIDIA driver capabilities to compute and utility"
+              ("NVIDIA_DRIVER_CAPABILITIES" `Text.isInfixOf` cudaDeployment)
+            assertBool
+              "linux-cpu does not set NVIDIA runtime environment"
+              (not ("NVIDIA_VISIBLE_DEVICES" `Text.isInfixOf` cpuDeployment))
+            assertBool
+              "linux-cpu service has one Engine replica per local worker"
+              ("replicas: 1" `Text.isInfixOf` cpuDeployment)
+            let expandedResources =
+                  Resources.defaultClusterResources
+                    { Resources.workerCount = 2
+                    , Resources.jitmlService =
+                        (Resources.jitmlService Resources.defaultClusterResources)
+                          { Resources.budgetReplicas = 2
+                          }
+                    }
+                expandedDeployment =
+                  ServiceConfigMap.renderServiceDeployment expandedResources LinuxCPU
+            assertBool
+              "Linux Engine replicas derive from the typed profile"
+              ("replicas: 2" `Text.isInfixOf` expandedDeployment)
+            ServiceConfigMap.renderServiceValues expandedResources
+              @?= Text.unlines
+                [ "substrate: linux-cpu"
+                , "edgePort: 9090"
+                , "engineReplicas: 2"
+                , ""
+                , "image:"
+                , "  repository: jitml"
+                , "  tag: local"
+                , "resources:"
+                , "  requests:"
+                , "    cpu: \"500m\""
+                , "    memory: \"1Gi\""
+                , "  limits:"
+                , "    cpu: \"2\""
+                , "    memory: \"2Gi\""
+                , "coordinatorResources:"
+                , "  requests:"
+                , "    cpu: \"25m\""
+                , "    memory: \"64Mi\""
+                , "  limits:"
+                , "    cpu: \"250m\""
+                , "    memory: \"512Mi\""
+                , "numericalWorkload:"
+                , "  replicas: 1"
+                , "  cpuRequest: \"1\""
+                , "  cpuLimit: \"2\""
+                , "  memoryRequest: \"2Gi\""
+                , "  memoryLimit: \"4Gi\""
+                ]
+            Resources.validateEngineTopology expandedResources @?= Right ()
+            Resources.validateEngineTopology
+              ( expandedResources
+                  { Resources.jitmlService =
+                      (Resources.jitmlService expandedResources)
+                        { Resources.budgetReplicas = 3
+                        }
+                  }
+              )
+              @?= Left "engine topology requires replicas <= workerCount (3 > 2)"
+            assertBool
+              "apple-silicon has no cluster Engine and one non-compute Coordinator"
+              ( "name: jitml-service\n  namespace: platform\nspec:\n  replicas: 0" `Text.isInfixOf` appleDeployment
+                  && "name: jitml-coordinator" `Text.isInfixOf` appleDeployment
+                  && "replicas: 1" `Text.isInfixOf` appleDeployment
+                  && "jitml.compute: \"false\"" `Text.isInfixOf` appleDeployment
+              )
+            assertBool
+              "jitml-service labels Linux Engine pods as numerical compute"
+              ("jitml.compute: \"true\"" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "jitml-service labels Linux Engine pods with service compute scope"
+              ("jitml.compute-scope: service" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "jitml-service pins Linux Engine pods to compute nodes"
+              ("jitml.node-role/compute: \"true\"" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "apple-silicon service does not pin to in-cluster compute workers"
+              (not ("nodeSelector:" `Text.isInfixOf` appleDeployment))
+            assertBool
+              "jitml-service uses required pod anti-affinity for one compute pod per node"
+              ("requiredDuringSchedulingIgnoredDuringExecution" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "jitml-service rolling update avoids surge over compute cardinality"
+              ("maxSurge: 0" `Text.isInfixOf` cpuDeployment && "maxUnavailable: 1" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "Engine and Coordinator pin their disjoint service accounts"
+              ( "serviceAccountName: jitml-engine" `Text.isInfixOf` cpuDeployment
+                  && "serviceAccountName: jitml-coordinator" `Text.isInfixOf` cpuDeployment
+              )
+            assertBool
+              "rendered Engine selector remains app-only across chart upgrades"
+              ( "selector:\n    matchLabels:\n      app: jitml-service\n  template:"
+                  `Text.isInfixOf` cpuDeployment
+              )
+            Text.count "jitml.role: engine" cpuDeployment @?= 1
+            Text.count "startupProbe:" cpuDeployment @?= 2
+            Text.count "livenessProbe:" cpuDeployment @?= 2
+            Text.count "failureThreshold: 60" cpuDeployment @?= 2
+            assertBool
+              "jitml-service anti-affinity is keyed by hostname"
+              ("topologyKey: kubernetes.io/hostname" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "jitml-service anti-affinity matches service-scope compute pods"
+              ("jitml.compute-scope: service" `Text.isInfixOf` cpuDeployment)
+            assertBool
+              "jitml-service uses hard topology spread for HA compute workers"
+              ( "topologySpreadConstraints:" `Text.isInfixOf` cpuDeployment
+                  && "whenUnsatisfiable: DoNotSchedule" `Text.isInfixOf` cpuDeployment
+              )
+            assertBool
+              "jitml-service does not rely on advisory anti-affinity"
+              (not ("preferredDuringSchedulingIgnoredDuringExecution" `Text.isInfixOf` cpuDeployment))
+        , testCase "Apple host BootConfig is patched from cluster publication (Sprint 3.5)" $ do
+            let lease = EdgePort.EdgePortLease {EdgePort.leasedPort = 9092, EdgePort.leasedHost = "127.0.0.1"}
+                publication = Publication.publicationWithLeasedPort lease (Publication.defaultPublication AppleSilicon)
+                hostConfig = hostBootConfigForPublication publication
+            BootConfig.bootPulsarServiceUrl hostConfig @?= Publication.publicationPulsarUrl publication
+            BootConfig.bootMinioEndpoint hostConfig @?= Publication.publicationMinioUrl publication
+            BootConfig.bootPulsarAdminUrl hostConfig @?= "http://127.0.0.1:9092/pulsar/admin"
+            BootConfig.bootImageRegistry hostConfig @?= "127.0.0.1:9092/library"
+        , testCase "Tune resume-from-partial-sweep via HasMinIO (Sprint 9.7)" $
+            withSystemTempDirectory "jitml-tune-resume" $ \root ->
+              runFilesystemMinIO root $ do
+                let experimentHash = "exp-tune-resume"
+                    transcripts =
+                      zipWith
+                        ( \seed trialIndex ->
+                            Tune.terminalTrialTranscript
+                              experimentHash
+                              seed
+                              (Tune.trialObjectiveResult Tune.Grid trialIndex)
+                        )
+                        [1, 2, 3]
+                        [0 ..]
+                mapM_ TuneResume.persistTrialTranscript transcripts
+                outcome <- TuneResume.replaySweep experimentHash [1, 2, 3]
+                liftIO $ do
+                  TuneResume.resumedSeeds outcome @?= [1, 2, 3]
+                  length (TuneResume.resumedTrials outcome) @?= 3
+                  TuneResume.resumeReadFailures outcome @?= []
+                  TuneResume.resumedTrials outcome @?= transcripts
+                  assertBool
+                    "replayed terminal transcripts retain ordered rung evidence"
+                    (not (any (null . Tune.transcriptObservations) (TuneResume.resumedTrials outcome)))
+        , testCase "Tune replay reports corrupt transcripts as typed decode failures (Sprint 9.15)" $
+            withSystemTempDirectory "jitml-tune-resume-corrupt" $ \root ->
+              runFilesystemMinIO root $ do
+                let experimentHash = "exp-tune-resume-corrupt"
+                    corruptSeed = 7
+                    missingSeed = 8
+                    corruptKey = Tune.trialStorageKey experimentHash corruptSeed
+                    missingKey = Tune.trialStorageKey experimentHash missingSeed
+                    corruptRef = ObjectRef (BucketName "jitml-trials") (ObjectKey corruptKey)
+                written <- putBlobBytesIfAbsent corruptRef (Data.ByteString.pack [0, 1, 2, 3])
+                liftIO $ case written of
+                  Right _ -> pure ()
+                  Left err -> assertFailure ("failed to write corrupt transcript fixture: " <> show err)
+                outcome <- TuneResume.replaySweep experimentHash [corruptSeed, missingSeed]
+                liftIO $ do
+                  TuneResume.resumedSeeds outcome @?= [corruptSeed, missingSeed]
+                  TuneResume.resumedTrials outcome @?= []
+                  case TuneResume.resumeReadFailures outcome of
+                    -- The two failures are deliberately different kinds. Seed 7's
+                    -- object exists and does not decode; seed 8's object is not
+                    -- there at all, which the store reports as `SENotFound`
+                    -- rather than folding absence into an authorization failure.
+                    [ (keyA, TuneResume.ResumeDecodeFailure message)
+                      , (keyB, TuneResume.ResumeServiceFailure (SENotFound _))
+                      ] -> do
+                        keyA @?= corruptKey
+                        keyB @?= missingKey
+                        assertBool "decode failure message is concrete" (not (Text.null message))
+                    other -> assertFailure ("unexpected resume failures: " <> show other)
+        , testCase "AsyncBuffer sink writes transcripts through HasMinIO (Sprint 8.4)" $
+            withSystemTempDirectory "jitml-async-minio-sink" $ \root -> do
+              -- Build an AsyncSink that closes over a per-batch counter and
+              -- writes each batch's content-hashed payload through
+              -- `HasMinIO.putBlobBytesIfAbsent` via the filesystem instance.
+              counter <- newIORef (0 :: Int)
+              let bucket = BucketName "jitml-transcripts"
+                  experimentHash = "exp-async"
+                  sink =
+                    AsyncBuffer.AsyncSink
+                      ( \batch -> do
+                          seqNum <- readIORef counter
+                          modifyIORef' counter (+ 1)
+                          let payload =
+                                Text.Encoding.encodeUtf8
+                                  ( Text.pack
+                                      ("transcript:" <> show (length batch))
+                                  )
+                              ref =
+                                ObjectRef
+                                  bucket
+                                  ( ObjectKey
+                                      ( "jitml-transcripts/"
+                                          <> experimentHash
+                                          <> "/"
+                                          <> Text.pack (show seqNum)
+                                          <> ".cbor"
+                                      )
+                                  )
+                          result <-
+                            runFilesystemMinIO root $
+                              putBlobBytesIfAbsent ref payload
+                          case result of
+                            Right _ ->
+                              pure
+                                ( AsyncBuffer.AsyncWriteOk
                                     ( "jitml-transcripts/"
                                         <> experimentHash
                                         <> "/"
@@ -6660,1543 +6725,1283 @@ main = do
                                         <> ".cbor"
                                     )
                                 )
-                        result <-
-                          runFilesystemMinIO root $
-                            putBlobBytesIfAbsent ref payload
-                        case result of
-                          Right _ ->
-                            pure
-                              ( AsyncBuffer.AsyncWriteOk
-                                  ( "jitml-transcripts/"
-                                      <> experimentHash
-                                      <> "/"
-                                      <> Text.pack (show seqNum)
-                                      <> ".cbor"
-                                  )
-                              )
-                          Left err ->
-                            pure (AsyncBuffer.AsyncWriteFailed (Text.pack (show err)))
-                    )
-            buffer <- AsyncBuffer.newAsyncBuffer Buffer.OffPolicyReplay 16 sink
-            let mkT n =
-                  Buffer.Transition
-                    { Buffer.transitionStep = n
-                    , Buffer.transitionAction = n
-                    , Buffer.transitionReward = fromIntegral n
-                    , Buffer.transitionObservation = n
-                    , Buffer.transitionDone = False
-                    }
-            mapM_ (AsyncBuffer.insertAsync buffer . mkT) [0, 1, 2]
-            results <- AsyncBuffer.drainAsync buffer
-            length results @?= 3
-            mapM_
-              ( \case
-                  AsyncBuffer.AsyncWriteOk _ -> pure ()
-                  AsyncBuffer.AsyncWriteFailed err ->
-                    assertFailure ("async sink write failed: " <> Text.unpack err)
-              )
-              results
-            -- Verify the blob landed in MinIO.
-            readback <-
-              runFilesystemMinIO root $
-                minioReadBytes
-                  ( ObjectRef
-                      bucket
-                      (ObjectKey "jitml-transcripts/exp-async/0.cbor")
-                  )
-            case readback of
-              Right bytes ->
-                assertBool
-                  "MinIO holds the first transcript batch"
-                  ("transcript:" `Text.isPrefixOf` Text.Encoding.decodeUtf8 bytes)
-              Left err ->
-                assertFailure ("expected MinIO read OK, got: " <> show err)
-      , testCase "kubectlApply carries PerconaPGCluster YAML through explicit stdin command" $ do
-          -- The registry is empty: `harbor-pg` was its only row and left with
-          -- Harbor. The renderer and the registry type are retained so that a
-          -- future Postgres-backed service is one row rather than a rebuild, so
-          -- the renderer is exercised against an explicit fixture here rather
-          -- than against whatever the registry happens to hold.
-          PostgresRegistry.postgresRegistry @?= []
-          let cluster =
-                PostgresRegistry.PerconaPGCluster
-                  { PostgresRegistry.perconaClusterName = "fixture-pg"
-                  , PostgresRegistry.perconaNamespace = "platform"
-                  , PostgresRegistry.perconaReplicas = 1
-                  , PostgresRegistry.perconaStorageSize = "10Gi"
-                  , PostgresRegistry.perconaDatabase = "fixture"
-                  , PostgresRegistry.perconaSecretName = "fixture-pg-secrets"
-                  }
-              yaml = PostgresRegistry.renderPerconaPGCluster cluster
-              cmd =
-                JitML.Sub.Subprocess.subprocessWithStdin
-                  "kubectl"
-                  [ "--kubeconfig"
-                  , "./.build/jitml.kubeconfig"
-                  , "apply"
-                  , "--dry-run=client"
-                  , "--validate=false"
-                  , "-f"
-                  , "-"
-                  ]
-                  yaml
-          renderSubprocess cmd
-            @?= "kubectl --kubeconfig ./.build/jitml.kubeconfig apply --dry-run=client --validate=false -f -"
-          JitML.Sub.Subprocess.subprocessStdin cmd @?= Just yaml
-          assertBool "rendered PerconaPGCluster names its cluster" ("fixture-pg" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster includes required pgBackRest repo"
-            ("    pgbackrest:" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster pins the Postgres image"
-            ("2.5.1-ppg16.8-postgres" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster pins the PgBouncer image"
-            ("2.5.1-ppg16.8-pgbouncer1.24.0" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster pins the pgBackRest image"
-            ("2.5.1-ppg16.8-pgbackrest2.54.2" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster pins manual storage class"
-            ("storageClassName: jitml-manual" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster binds a manual PV by volumeName"
-            ("volumeName: platform-fixture-pg-pv-0" `Text.isInfixOf` yaml)
-          assertBool
-            "rendered PerconaPGCluster has no higher-index instance PV"
-            (not ("volumeName: platform-fixture-pg-pv-1" `Text.isInfixOf` yaml))
-          assertBool
-            "rendered PerconaPGCluster binds a manual backup PV by volumeName"
-            ("volumeName: platform-fixture-pg-repo1-pv-0" `Text.isInfixOf` yaml)
-      , testCase "KubectlSubprocess settings pin the repo-local kubeconfig explicitly" $ do
-          kubectlBinary defaultKubectlSettings @?= "kubectl"
-          kubectlKubeconfig defaultKubectlSettings @?= "./.build/jitml.kubeconfig"
-          kubectlNamespace defaultKubectlSettings @?= "platform"
-      , testGroup
-          -- Sprint 13.2 — exercises HasMinIO / HasPulsar through the routed
-          -- Envoy edge against a live Kind cluster brought up by Sprint 13.1.
-          -- Select with `cabal test jitml-integration --test-options='-p Live'`.
-          -- Skipped by default with `-p '!/Live/'` when running on a host
-          -- without a cluster up. Tests fail with a clear message when the
-          -- cluster-publication.json is missing.
-          "Live"
-          [ testCase "live canonical dataset inventory is exactly 12 SHA-verified objects (Phase 262)" $ do
-              publication <- requireLivePublication
-              let settings =
-                    MinIOSubprocess.minioSettingsForLocalEdge
-                      (Publication.publicationEdgePort publication)
-                  expectedRefs =
-                    List.sortOn
-                      renderObjectRef
-                      ( fmap
-                          (uncurry Dataset.datasetArtifactObjectRef)
-                          canonicalStagedDatasetArtifacts
+                            Left err ->
+                              pure (AsyncBuffer.AsyncWriteFailed (Text.pack (show err)))
                       )
-              outcome <-
-                MinIOSubprocess.runMinIOSubprocess settings $ do
-                  inventory <- listObjects (BucketName "jitml-datasets") ""
-                  verified <-
-                    traverse
-                      (uncurry Dataset.fetchVerifiedDatasetArtifactBytes)
-                      canonicalStagedDatasetArtifacts
-                  pure (inventory, verified)
-              case outcome of
-                (Left err, _) ->
-                  assertFailure ("canonical dataset inventory failed: " <> show err)
-                (Right observedRefs, verified) -> do
-                  List.sortOn renderObjectRef observedRefs @?= expectedRefs
-                  case lefts verified of
-                    [] -> pure ()
-                    err : _ ->
-                      assertFailure
-                        ("canonical dataset SHA verification failed: " <> show err)
-          , genericRlWorkflowMatrixCase
-          , testCase "live HasMinIO conditional writes round-trip on jitml-checkpoints" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-              -- Use a unique key per run so a re-run on the same cluster
-              -- starts from a clean state for the conflict assertion.
-              uniqueSuffix <- pickRandomSuffix
-              let bucket = BucketName "jitml-checkpoints"
-                  blobKey = "live-test/blob-" <> uniqueSuffix <> ".bin"
-                  pointerKey = "live-test/pointer-" <> uniqueSuffix
-                  blobRef = ObjectRef bucket (ObjectKey blobKey)
-                  pointerRef = ObjectRef bucket (ObjectKey pointerKey)
-              withTemporaryMinioObjects
-                settings
-                "live HasMinIO conditional writes"
-                [blobRef, pointerRef]
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    first <- putBlobIfAbsent blobRef "weights:v1"
-                    case first of
-                      Right (ETag _) -> pure ()
-                      Left err ->
-                        liftIO
-                          ( assertFailure
-                              ("expected first putBlobIfAbsent OK, got: " <> show err)
-                          )
-                    second <- putBlobIfAbsent blobRef "weights:v1"
-                    case second of
-                      Left (SEConflict _) -> pure ()
-                      other ->
-                        liftIO
-                          ( assertFailure
-                              ("expected SEConflict on second putBlobIfAbsent, got: " <> show other)
-                          )
-                    ptr1 <- casPointer pointerRef Nothing "manifest:sha-1"
-                    case ptr1 of
-                      Right (ETag etag1) -> do
-                        observed <- minioReadBytesWithETag pointerRef
-                        observedEtag <-
-                          case observed of
-                            Right (body, etag) -> do
-                              liftIO
-                                (body @?= Text.Encoding.encodeUtf8 "manifest:sha-1")
-                              pure etag
+              buffer <- AsyncBuffer.newAsyncBuffer Buffer.OffPolicyReplay 16 sink
+              let mkT n =
+                    Buffer.Transition
+                      { Buffer.transitionStep = n
+                      , Buffer.transitionAction = n
+                      , Buffer.transitionReward = fromIntegral n
+                      , Buffer.transitionObservation = n
+                      , Buffer.transitionDone = False
+                      }
+              mapM_ (AsyncBuffer.insertAsync buffer . mkT) [0, 1, 2]
+              results <- AsyncBuffer.drainAsync buffer
+              length results @?= 3
+              mapM_
+                ( \case
+                    AsyncBuffer.AsyncWriteOk _ -> pure ()
+                    AsyncBuffer.AsyncWriteFailed err ->
+                      assertFailure ("async sink write failed: " <> Text.unpack err)
+                )
+                results
+              -- Verify the blob landed in MinIO.
+              readback <-
+                runFilesystemMinIO root $
+                  minioReadBytes
+                    ( ObjectRef
+                        bucket
+                        (ObjectKey "jitml-transcripts/exp-async/0.cbor")
+                    )
+              case readback of
+                Right bytes ->
+                  assertBool
+                    "MinIO holds the first transcript batch"
+                    ("transcript:" `Text.isPrefixOf` Text.Encoding.decodeUtf8 bytes)
+                Left err ->
+                  assertFailure ("expected MinIO read OK, got: " <> show err)
+        , testCase "kubectlApply carries PerconaPGCluster YAML through explicit stdin command" $ do
+            -- The registry is empty: `harbor-pg` was its only row and left with
+            -- Harbor. The renderer and the registry type are retained so that a
+            -- future Postgres-backed service is one row rather than a rebuild, so
+            -- the renderer is exercised against an explicit fixture here rather
+            -- than against whatever the registry happens to hold.
+            PostgresRegistry.postgresRegistry @?= []
+            let cluster =
+                  PostgresRegistry.PerconaPGCluster
+                    { PostgresRegistry.perconaClusterName = "fixture-pg"
+                    , PostgresRegistry.perconaNamespace = "platform"
+                    , PostgresRegistry.perconaReplicas = 1
+                    , PostgresRegistry.perconaStorageSize = "10Gi"
+                    , PostgresRegistry.perconaDatabase = "fixture"
+                    , PostgresRegistry.perconaSecretName = "fixture-pg-secrets"
+                    }
+                yaml = PostgresRegistry.renderPerconaPGCluster cluster
+                cmd =
+                  JitML.Sub.Subprocess.subprocessWithStdin
+                    "kubectl"
+                    [ "--kubeconfig"
+                    , "./.build/jitml.kubeconfig"
+                    , "apply"
+                    , "--dry-run=client"
+                    , "--validate=false"
+                    , "-f"
+                    , "-"
+                    ]
+                    yaml
+            renderSubprocess cmd
+              @?= "kubectl --kubeconfig ./.build/jitml.kubeconfig apply --dry-run=client --validate=false -f -"
+            JitML.Sub.Subprocess.subprocessStdin cmd @?= Just yaml
+            assertBool "rendered PerconaPGCluster names its cluster" ("fixture-pg" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster includes required pgBackRest repo"
+              ("    pgbackrest:" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster pins the Postgres image"
+              ("2.5.1-ppg16.8-postgres" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster pins the PgBouncer image"
+              ("2.5.1-ppg16.8-pgbouncer1.24.0" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster pins the pgBackRest image"
+              ("2.5.1-ppg16.8-pgbackrest2.54.2" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster pins manual storage class"
+              ("storageClassName: jitml-manual" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster binds a manual PV by volumeName"
+              ("volumeName: platform-fixture-pg-pv-0" `Text.isInfixOf` yaml)
+            assertBool
+              "rendered PerconaPGCluster has no higher-index instance PV"
+              (not ("volumeName: platform-fixture-pg-pv-1" `Text.isInfixOf` yaml))
+            assertBool
+              "rendered PerconaPGCluster binds a manual backup PV by volumeName"
+              ("volumeName: platform-fixture-pg-repo1-pv-0" `Text.isInfixOf` yaml)
+        , testCase "KubectlSubprocess settings pin the repo-local kubeconfig explicitly" $ do
+            kubectlBinary defaultKubectlSettings @?= "kubectl"
+            kubectlKubeconfig defaultKubectlSettings @?= "./.build/jitml.kubeconfig"
+            kubectlNamespace defaultKubectlSettings @?= "platform"
+        , testGroup
+            -- Sprint 13.2 — exercises HasMinIO / HasPulsar through the routed
+            -- Envoy edge against a live Kind cluster brought up by Sprint 13.1.
+            -- Select with `cabal test jitml-integration --test-options='-p Live'`.
+            -- Skipped by default with `-p '!/Live/'` when running on a host
+            -- without a cluster up. Tests fail with a clear message when the
+            -- cluster-publication.json is missing.
+            "Live"
+            [ testCase "live canonical dataset inventory is exactly 12 SHA-verified objects (Phase 262)" $ do
+                publication <- requireLivePublication
+                let settings =
+                      MinIOSubprocess.minioSettingsForLocalEdge
+                        (Publication.publicationEdgePort publication)
+                    expectedRefs =
+                      List.sortOn
+                        renderObjectRef
+                        ( fmap
+                            (uncurry Dataset.datasetArtifactObjectRef)
+                            canonicalStagedDatasetArtifacts
+                        )
+                outcome <-
+                  MinIOSubprocess.runMinIOSubprocess settings $ do
+                    inventory <- listObjects (BucketName "jitml-datasets") ""
+                    verified <-
+                      traverse
+                        (uncurry Dataset.fetchVerifiedDatasetArtifactBytes)
+                        canonicalStagedDatasetArtifacts
+                    pure (inventory, verified)
+                case outcome of
+                  (Left err, _) ->
+                    assertFailure ("canonical dataset inventory failed: " <> show err)
+                  (Right observedRefs, verified) -> do
+                    List.sortOn renderObjectRef observedRefs @?= expectedRefs
+                    case lefts verified of
+                      [] -> pure ()
+                      err : _ ->
+                        assertFailure
+                          ("canonical dataset SHA verification failed: " <> show err)
+            , genericRlWorkflowMatrixCase
+            , testCase "live HasMinIO conditional writes round-trip on jitml-checkpoints" $ do
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                -- Use a unique key per run so a re-run on the same cluster
+                -- starts from a clean state for the conflict assertion.
+                uniqueSuffix <- pickRandomSuffix
+                let bucket = BucketName "jitml-checkpoints"
+                    blobKey = "live-test/blob-" <> uniqueSuffix <> ".bin"
+                    pointerKey = "live-test/pointer-" <> uniqueSuffix
+                    blobRef = ObjectRef bucket (ObjectKey blobKey)
+                    pointerRef = ObjectRef bucket (ObjectKey pointerKey)
+                withTemporaryMinioObjects
+                  settings
+                  "live HasMinIO conditional writes"
+                  [blobRef, pointerRef]
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      first <- putBlobIfAbsent blobRef "weights:v1"
+                      case first of
+                        Right (ETag _) -> pure ()
+                        Left err ->
+                          liftIO
+                            ( assertFailure
+                                ("expected first putBlobIfAbsent OK, got: " <> show err)
+                            )
+                      second <- putBlobIfAbsent blobRef "weights:v1"
+                      case second of
+                        Left (SEConflict _) -> pure ()
+                        other ->
+                          liftIO
+                            ( assertFailure
+                                ("expected SEConflict on second putBlobIfAbsent, got: " <> show other)
+                            )
+                      ptr1 <- casPointer pointerRef Nothing "manifest:sha-1"
+                      case ptr1 of
+                        Right (ETag etag1) -> do
+                          observed <- minioReadBytesWithETag pointerRef
+                          observedEtag <-
+                            case observed of
+                              Right (body, etag) -> do
+                                liftIO
+                                  (body @?= Text.Encoding.encodeUtf8 "manifest:sha-1")
+                                pure etag
+                              Left err ->
+                                liftIO
+                                  ( assertFailureWithIO
+                                      ( "expected atomic pointer body + ETag read OK, got: "
+                                          <> show err
+                                      )
+                                  )
+                          ptr2 <- casPointer pointerRef (Just observedEtag) "manifest:sha-2"
+                          case ptr2 of
+                            Right (ETag _) -> pure ()
                             Left err ->
                               liftIO
-                                ( assertFailureWithIO
-                                    ( "expected atomic pointer body + ETag read OK, got: "
-                                        <> show err
-                                    )
+                                ( assertFailure
+                                    ("expected pointer CAS from read ETag OK, got: " <> show err)
                                 )
-                        ptr2 <- casPointer pointerRef (Just observedEtag) "manifest:sha-2"
-                        case ptr2 of
-                          Right (ETag _) -> pure ()
-                          Left err ->
-                            liftIO
-                              ( assertFailure
-                                  ("expected pointer CAS from read ETag OK, got: " <> show err)
-                              )
-                        ptr3 <- casPointer pointerRef (Just (ETag etag1)) "manifest:sha-3"
-                        case ptr3 of
-                          Left (SEConflict _) -> pure ()
-                          other ->
-                            liftIO
-                              ( assertFailure
-                                  ("expected SEConflict on stale-ETag pointer CAS, got: " <> show other)
-                              )
-                      Left err ->
-                        liftIO
-                          ( assertFailure
-                              ("expected pointer CAS OK on first write, got: " <> show err)
-                          )
-                )
-          , testCase "live HasMinIO refuses S3 dot-only path segments without aliasing" $ do
-              -- S3 resolves `/./` and `/../` path segments server-side, so a
-              -- key spelled with them cannot round-trip verbatim: the server
-              -- sees the collapsed key.  `--path-as-is` makes the client sign
-              -- the caller's exact bytes, so that divergence surfaces as a
-              -- refused request instead of silently writing to a different
-              -- address -- which in a content-addressed store would be a real
-              -- corruption.  This case pins the refusal AND, more importantly,
-              -- that nothing was written under the collapsed spelling.
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                  bucket = BucketName "jitml-checkpoints"
-              uniqueSuffix <- pickRandomSuffix
-              let prefix = "live-test/dot-segments/" <> uniqueSuffix <> "/"
-                  ref = ObjectRef bucket (ObjectKey (prefix <> "./literal/../key"))
-                  -- The address the server would collapse that spelling onto.
-                  -- Nothing is ever created at the dot-segment spelling, so
-                  -- cleanup owns the alias: deleteObject treats a missing key
-                  -- as success, while a regression that DID alias gets swept
-                  -- out of the live bucket instead of leaking.
-                  aliasRef = ObjectRef bucket (ObjectKey (prefix <> "key"))
-              withTemporaryMinioObjects
-                settings
-                "live HasMinIO dot-segment listObjects"
-                [aliasRef]
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    writeResult <- putBlobIfAbsent ref "hello"
-                    liftIO $ case writeResult of
-                      Right _ ->
-                        assertFailure
-                          ( "expected live MinIO to refuse the dot-segment key "
-                              <> show ref
-                              <> "; the write was accepted, so the client and "
-                              <> "server disagree on the object address"
-                          )
-                      Left _ -> pure ()
-                    -- The substantive guarantee: the refused write did not
-                    -- land under the collapsed address either.
-                    result <- listObjects bucket prefix
-                    liftIO $ case result of
-                      Right refs ->
-                        assertBool
-                          ( "expected no object under "
-                              <> show prefix
-                              <> " after the refused dot-segment write; got: "
-                              <> show refs
-                          )
-                          (null refs)
-                      Left err ->
-                        assertFailure ("listObjects failed live: " <> show err)
-                )
-          , testCase "live HasMinIO preserves legal dotted names in S3 keys" $ do
-              -- Dots inside a *name* are legal and must survive verbatim; only
-              -- whole `.`/`..` path segments are resolved away.  This keeps the
-              -- positive half of the contract covered.
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                  bucket = BucketName "jitml-checkpoints"
-              uniqueSuffix <- pickRandomSuffix
-              let prefix = "live-test/dotted-names/" <> uniqueSuffix <> "/"
-                  ref = ObjectRef bucket (ObjectKey (prefix <> "a.b/..c/key.txt"))
-              withTemporaryMinioObjects
-                settings
-                "live HasMinIO dotted-name listObjects"
-                [ref]
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    writeResult <- putBlobIfAbsent ref "hello"
-                    requireTemporaryObjectWrite ref writeResult
-                    readResult <- minioReadBytes ref
-                    liftIO (readResult @?= Right "hello")
-                    result <- listObjects bucket prefix
-                    liftIO $ case result of
-                      Right refs ->
-                        assertBool
-                          ( "expected listObjects to include "
-                              <> show ref
-                              <> " under exact dotted-name prefix; got: "
-                              <> show refs
-                          )
-                          (ref `elem` refs)
-                      Left err ->
-                        assertFailure ("listObjects failed live: " <> show err)
-                )
-          , testCase "live receipt-bound Pulsar redelivery and equal-payload settlement" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                  substrate = Publication.publicationSubstrate publication
-                  -- Exercise receipt settlement on an event topic.  Publishing
-                  -- a synthetic command here would also feed the borrowed
-                  -- production daemon subscription and make this transport
-                  -- test mutate (or repeatedly Nack) a real workload.
-                  topic = topologyTopic TrainingEventRoute substrate
-              uniqueSuffix <- pickRandomSuffix
-              let subscriptionName = "live-receipt-" <> uniqueSuffix
-                  subscription = subscriptionFixture topic subscriptionName FromLatest Owned
-                  event =
-                    Training.TrainingEpoch
-                      Training.EpochCompleted
-                        { Training.ecExperimentHash =
-                            Text.take 16 ("receipt" <> uniqueSuffix <> "0123456789abcdef")
-                        , Training.ecEpoch = 1
-                        , Training.ecLoss = 0.25
-                        , Training.ecValidationLoss = 0.5
-                        , Training.ecTimestampNs = 1
-                        }
-                  expectedWire = encodeTopicPayload topic event
-              phaseRef <- newIORef (0 :: Int)
-              observationsRef <- newIORef ([] :: [(Text, Int)])
-              -- Establish the durable cursor first, publish through it, then
-              -- consume its borrowed view; release it on every exit.  The
-              -- socket-open lifecycle event gates nothing: a reply published
-              -- right after it could precede a cursor the broker has not yet
-              -- created, whereas the acknowledged CREATE cannot.
-              established <-
-                PulsarWebSocketSubprocess.establishReplyCursor
-                  settings
-                  topic
-                  subscription
-              cursor <-
-                case established of
-                  Left err ->
-                    assertFailure
-                      ("live receipt-bound reply cursor CREATE failed: " <> show err)
-                  Right value -> pure value
-              consumeTimed <-
-                ( do
-                    initialPublish <-
-                      PulsarWebSocketSubprocess.publishWithReplyCursor
-                        settings
-                        cursor
-                        (const event)
-                    case initialPublish of
-                      Right _ -> pure ()
-                      Left err ->
-                        assertFailure
-                          ("initial typed Pulsar publish failed live: " <> show err)
-                    Timeout.timeout 45_000_000 $
-                      PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
-                        pulsarConsumeUntil
-                          (PulsarWebSocketSubprocess.replyCursorSubscription cursor)
-                          (const (pure ()))
-                          ( \delivery -> do
-                              liftIO (deliveryEvent delivery @?= event)
-                              let fingerprint =
-                                    deliveryReceiptFingerprint (deliveryReceipt delivery)
-                                  redeliveryCount = deliveryRedeliveryCount delivery
+                          ptr3 <- casPointer pointerRef (Just (ETag etag1)) "manifest:sha-3"
+                          case ptr3 of
+                            Left (SEConflict _) -> pure ()
+                            other ->
                               liftIO
-                                (modifyIORef' observationsRef ((fingerprint, redeliveryCount) :))
-                              phase <- liftIO (readIORef phaseRef)
-                              case phase of
-                                0 -> do
-                                  liftIO (writeIORef phaseRef 1)
-                                  pure (continue (nack (RetryRequested "live redelivery proof")))
-                                1 -> do
-                                  -- This delivery necessarily follows the Nack:
-                                  -- the byte-equal second publication is issued
-                                  -- only below.  Pulsar 3.0.7's WebSocket handler
-                                  -- can return the same broker message id here
-                                  -- while still reporting redeliveryCount = 0, so
-                                  -- receipt freshness and phase ordering are the
-                                  -- truthful transport-level redelivery proof.
-                                  publishResult <-
-                                    liftIO
-                                      ( PulsarWebSocketSubprocess.publishWithReplyCursor
-                                          settings
-                                          cursor
-                                          (const event)
-                                      )
-                                  liftIO $
-                                    case publishResult of
-                                      Right _ -> pure ()
-                                      Left err ->
-                                        assertFailure
-                                          ("second byte-equal typed Pulsar publish failed live: " <> show err)
-                                  liftIO (writeIORef phaseRef 2)
-                                  pure (continue ack)
-                                _ -> pure (done ack expectedWire)
-                          )
-                )
-                  `SafeException.finally` do
-                    released <- PulsarWebSocketSubprocess.releaseReplyCursor settings cursor
-                    released @?= Right ()
-              consumedWire <-
-                case consumeTimed of
-                  Nothing ->
-                    assertFailureWithIO
-                      "timed out waiting for Nack redelivery and the second equal payload"
-                  Just (Left err) ->
-                    assertFailureWithIO
-                      ("receipt-bound Pulsar consumer failed live: " <> show err)
-                  Just (Right payload) -> pure payload
-              consumedWire @?= expectedWire
-              observations <- reverse <$> readIORef observationsRef
-              case observations of
-                [(firstReceipt, firstCount), (redeliveredReceipt, redeliveryCount), (secondReceipt, secondCount)] -> do
-                  firstCount @?= 0
-                  assertBool
-                    "broker redelivery count remains non-negative"
-                    (redeliveryCount >= 0)
-                  secondCount @?= 0
-                  assertBool
-                    "redelivery receives a fresh opaque receipt"
-                    (firstReceipt /= redeliveredReceipt)
-                  assertBool
-                    "byte-equal publications receive distinct opaque receipts"
-                    (firstReceipt /= secondReceipt && redeliveredReceipt /= secondReceipt)
-                other ->
-                  assertFailure
-                    ("expected three receipt observations, got " <> show other)
-              assertPulsarSubscriptionAbsent
-                topic
-                subscriptionName
-                15
-          , testCase
-              "live role-correct daemon subscriptions are held after Coordinator topic reconciliation (Sprint 12.16)"
-              $ do
+                                ( assertFailure
+                                    ("expected SEConflict on stale-ETag pointer CAS, got: " <> show other)
+                                )
+                        Left err ->
+                          liftIO
+                            ( assertFailure
+                                ("expected pointer CAS OK on first write, got: " <> show err)
+                            )
+                  )
+            , testCase "live HasMinIO refuses S3 dot-only path segments without aliasing" $ do
+                -- S3 resolves `/./` and `/../` path segments server-side, so a
+                -- key spelled with them cannot round-trip verbatim: the server
+                -- sees the collapsed key.  `--path-as-is` makes the client sign
+                -- the caller's exact bytes, so that divergence surfaces as a
+                -- refused request instead of silently writing to a different
+                -- address -- which in a content-addressed store would be a real
+                -- corruption.  This case pins the refusal AND, more importantly,
+                -- that nothing was written under the collapsed spelling.
                 publication <- requireLivePublication
-                let substrate = Publication.publicationSubstrate publication
-                    clusterSubscriptions =
-                      [ topologySubscription TrainingCommandRoute substrate "jitml-coordinator"
-                      , topologySubscription TuneCommandRoute substrate "jitml-coordinator"
-                      , topologySubscription RlCommandRoute substrate "jitml-coordinator"
-                      ]
-                        <> case substrate of
-                          AppleSilicon ->
-                            [topologySubscription InferenceRequestRoute substrate "jitml-coordinator"]
-                          LinuxCPU ->
-                            [topologySubscription InferenceRequestRoute substrate "jitml-engine"]
-                          LinuxCUDA ->
-                            [topologySubscription InferenceRequestRoute substrate "jitml-engine"]
-                    appleHostSubscriptions =
-                      case substrate of
-                        AppleSilicon ->
-                          [ topologySubscription InferenceHostCommandRoute AppleSilicon "jitml-host"
-                          , topologySubscription TrainingHostCommandRoute AppleSilicon "jitml-host"
-                          , topologySubscription TuneHostCommandRoute AppleSilicon "jitml-host"
-                          , topologySubscription RlHostCommandRoute AppleSilicon "jitml-host"
-                          ]
-                        LinuxCPU -> []
-                        LinuxCUDA -> []
-                    daemonSubscriptions = clusterSubscriptions <> appleHostSubscriptions
-                -- Readiness is withheld until the Coordinator has reconciled
-                -- the exact topology. Every role-owned route must then have
-                -- its named durable subscription and at least one held-open
-                -- consumer; Linux Engine owns inference only, while the Apple
-                -- host Engine retains the four host-command routes. Pulsar may
-                -- briefly expose an empty consumer array while a healthy
-                -- WebSocket consumer reconnects, so require two consecutive
-                -- full-set attached sweeps within a bounded poll window rather
-                -- than accepting or rejecting one instantaneous sample.
-                assertPulsarSubscriptionsStablyHaveConsumers
-                  daemonSubscriptions
-                  2
-                  5
-          , testCase "live HasImageRegistry same-repository tag promotion round-trip (Sprint 13.2)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = RegistrySubprocess.registrySettingsForLocalEdge edgePort
-                  registry = RegistrySubprocess.registryEndpoint settings
-              uniqueSuffix <- pickRandomSuffix
-              let repository = "library/jitml-registry-test-" <> uniqueSuffix
-                  initialRef = ImageRef (registry <> "/" <> repository <> ":initial")
-                  currentRef = ImageRef (registry <> "/" <> repository <> ":current")
-              case Publication.publicationSubstrate publication of
-                AppleSilicon ->
-                  seedRegistryOciArtifact settings repository "initial"
-                _ -> do
-                  -- Linux lanes validate the Docker-backed live push path with
-                  -- a tiny single-platform image built directly under the
-                  -- unique registry tag. Avoid a cached multi-arch docker.io
-                  -- source image here: failed routed pushes can leave local
-                  -- RepoDigests that make later retries skip required blobs.
-                  buildLocalRegistryTestImage settings initialRef uniqueSuffix
-                  RegistrySubprocess.runRegistrySubprocess settings $ do
-                    pushResult <- registryPushImage initialRef
-                    liftIO $ case pushResult of
-                      Right _ -> pure ()
-                      Left err ->
-                        assertFailure ("registryPushImage initial failed: " <> show err)
-              -- Drive the live exists/promote flow through HasImageRegistry.
-              RegistrySubprocess.runRegistrySubprocess settings $ do
-                existsInitial <- registryImageExists initialRef
-                liftIO $ case existsInitial of
-                  Right True -> pure ()
-                  other ->
-                    assertFailure
-                      ( "registryImageExists initial expected Right True, got "
-                          <> show other
-                      )
-                promotionResult <- registryPromoteImage initialRef currentRef
-                liftIO $ case promotionResult of
-                  Right promoted -> promoted @?= currentRef
-                  Left err ->
-                    assertFailure ("registryPromoteImage failed: " <> show err)
-                existsCurrent <- registryImageExists currentRef
-                liftIO $ case existsCurrent of
-                  Right True -> pure ()
-                  other ->
-                    assertFailure
-                      ( "registryImageExists current expected Right True, got "
-                          <> show other
-                      )
-              -- Cleanup: Registry v2 has no repository-delete API, so the
-              -- manifest is deleted by digest instead. The digest comes from the
-              -- registry's own `Docker-Content-Digest` response header rather
-              -- than being recomputed here, so the test deletes exactly what the
-              -- registry says it stored.
-              digestOutcome <-
-                runStreaming
-                  defaultSubprocessEnv
-                  ( subprocess
-                      (RegistrySubprocess.registryCurlBinary settings)
-                      [ "--silent"
-                      , "--show-error"
-                      , "--head"
-                      , "--header"
-                      , "Accept: application/vnd.oci.image.manifest.v1+json"
-                      , RegistrySubprocess.registryBaseUrl settings
-                          <> "/v2/"
-                          <> repository
-                          <> "/manifests/initial"
-                      ]
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                    bucket = BucketName "jitml-checkpoints"
+                uniqueSuffix <- pickRandomSuffix
+                let prefix = "live-test/dot-segments/" <> uniqueSuffix <> "/"
+                    ref = ObjectRef bucket (ObjectKey (prefix <> "./literal/../key"))
+                    -- The address the server would collapse that spelling onto.
+                    -- Nothing is ever created at the dot-segment spelling, so
+                    -- cleanup owns the alias: deleteObject treats a missing key
+                    -- as success, while a regression that DID alias gets swept
+                    -- out of the live bucket instead of leaking.
+                    aliasRef = ObjectRef bucket (ObjectKey (prefix <> "key"))
+                withTemporaryMinioObjects
+                  settings
+                  "live HasMinIO dot-segment listObjects"
+                  [aliasRef]
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      writeResult <- putBlobIfAbsent ref "hello"
+                      liftIO $ case writeResult of
+                        Right _ ->
+                          assertFailure
+                            ( "expected live MinIO to refuse the dot-segment key "
+                                <> show ref
+                                <> "; the write was accepted, so the client and "
+                                <> "server disagree on the object address"
+                            )
+                        Left _ -> pure ()
+                      -- The substantive guarantee: the refused write did not
+                      -- land under the collapsed address either.
+                      result <- listObjects bucket prefix
+                      liftIO $ case result of
+                        Right refs ->
+                          assertBool
+                            ( "expected no object under "
+                                <> show prefix
+                                <> " after the refused dot-segment write; got: "
+                                <> show refs
+                            )
+                            (null refs)
+                        Left err ->
+                          assertFailure ("listObjects failed live: " <> show err)
                   )
-              manifestDigest <-
-                case digestOutcome of
-                  ProcessFailed failure ->
-                    assertFailure
-                      ( "registry manifest digest lookup failed:\n"
-                          <> Text.unpack (renderProcessOutcome (ProcessFailed failure))
-                      )
-                  ProcessSucceeded transcript ->
-                    case responseHeader
-                      "docker-content-digest"
-                      (processTranscriptStdout transcript) of
-                      Just digest -> pure digest
-                      Nothing ->
-                        assertFailure
-                          ( "registry manifest response lacks Docker-Content-Digest:\n"
-                              <> Text.unpack (renderProcessOutcome digestOutcome)
-                          )
-              cleanupOutcome <-
-                runStreaming
-                  defaultSubprocessEnv
-                  ( subprocess
-                      (RegistrySubprocess.registryCurlBinary settings)
-                      [ "--silent"
-                      , "--show-error"
-                      , "--request"
-                      , "DELETE"
-                      , RegistrySubprocess.registryBaseUrl settings
-                          <> "/v2/"
-                          <> repository
-                          <> "/manifests/"
-                          <> manifestDigest
-                      ]
+            , testCase "live HasMinIO preserves legal dotted names in S3 keys" $ do
+                -- Dots inside a *name* are legal and must survive verbatim; only
+                -- whole `.`/`..` path segments are resolved away.  This keeps the
+                -- positive half of the contract covered.
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                    bucket = BucketName "jitml-checkpoints"
+                uniqueSuffix <- pickRandomSuffix
+                let prefix = "live-test/dotted-names/" <> uniqueSuffix <> "/"
+                    ref = ObjectRef bucket (ObjectKey (prefix <> "a.b/..c/key.txt"))
+                withTemporaryMinioObjects
+                  settings
+                  "live HasMinIO dotted-name listObjects"
+                  [ref]
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      writeResult <- putBlobIfAbsent ref "hello"
+                      requireTemporaryObjectWrite ref writeResult
+                      readResult <- minioReadBytes ref
+                      liftIO (readResult @?= Right "hello")
+                      result <- listObjects bucket prefix
+                      liftIO $ case result of
+                        Right refs ->
+                          assertBool
+                            ( "expected listObjects to include "
+                                <> show ref
+                                <> " under exact dotted-name prefix; got: "
+                                <> show refs
+                            )
+                            (ref `elem` refs)
+                        Left err ->
+                          assertFailure ("listObjects failed live: " <> show err)
                   )
-              assertProcessExitCode
-                "registry live-test manifest cleanup"
-                ExitSuccess
-                cleanupOutcome
-          , testCase
-              "live correlated reply cursor excludes pre-cursor replies and orders CREATE before publish (Phase 262)"
-              $ do
+            , testCase "live receipt-bound Pulsar redelivery and equal-payload settlement" $ do
                 publication <- requireLivePublication
                 let edgePort = Publication.publicationEdgePort publication
                     settings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
                     substrate = Publication.publicationSubstrate publication
-                    requestTopic = topologyTopic InferenceRequestRoute substrate
-                    replyTopic = topologyTopic InferenceResultRoute substrate
+                    -- Exercise receipt settlement on an event topic.  Publishing
+                    -- a synthetic command here would also feed the borrowed
+                    -- production daemon subscription and make this transport
+                    -- test mutate (or repeatedly Nack) a real workload.
+                    topic = topologyTopic TrainingEventRoute substrate
                 uniqueSuffix <- pickRandomSuffix
-                let subscriptionName = "phase262-reply-cursor-" <> uniqueSuffix
-                    subscription =
-                      subscriptionFixture replyTopic subscriptionName FromLatest Owned
-                    preCursorPayload =
-                      ProtoInference.renderInferenceResult
-                        ProtoInference.InferenceResult
-                          { ProtoInference.iresCallId = "before-" <> uniqueSuffix
-                          , ProtoInference.iresExperimentHash = "cursor-negative-control"
-                          , ProtoInference.iresOutput = [0.0]
+                let subscriptionName = "live-receipt-" <> uniqueSuffix
+                    subscription = subscriptionFixture topic subscriptionName FromLatest Owned
+                    event =
+                      Training.TrainingEpoch
+                        Training.EpochCompleted
+                          { Training.ecExperimentHash =
+                              Text.take 16 ("receipt" <> uniqueSuffix <> "0123456789abcdef")
+                          , Training.ecEpoch = 1
+                          , Training.ecLoss = 0.25
+                          , Training.ecValidationLoss = 0.5
+                          , Training.ecTimestampNs = 1
                           }
-                    postCursorPayload =
-                      ProtoInference.renderInferenceResult
-                        ProtoInference.InferenceResult
-                          { ProtoInference.iresCallId = "after-" <> uniqueSuffix
-                          , ProtoInference.iresExperimentHash = "cursor-positive-control"
-                          , ProtoInference.iresOutput = [1.0]
-                          }
-                    preCursorMessage =
-                      either (error . Text.unpack) id (mkInferenceResultMessage preCursorPayload)
-                    postCursorMessage =
-                      either (error . Text.unpack) id (mkInferenceResultMessage postCursorPayload)
-                prePublished <-
-                  PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
-                    pulsarPublish replyTopic preCursorMessage
-                case prePublished of
-                  Left err -> assertFailure ("pre-cursor negative-control publish failed: " <> show err)
-                  Right _ -> pure ()
-                sequenceRef <- newIORef ([] :: [Text])
+                    expectedWire = encodeTopicPayload topic event
+                phaseRef <- newIORef (0 :: Int)
+                observationsRef <- newIORef ([] :: [(Text, Int)])
+                -- Establish the durable cursor first, publish through it, then
+                -- consume its borrowed view; release it on every exit.  The
+                -- socket-open lifecycle event gates nothing: a reply published
+                -- right after it could precede a cursor the broker has not yet
+                -- created, whereas the acknowledged CREATE cannot.
                 established <-
                   PulsarWebSocketSubprocess.establishReplyCursor
                     settings
-                    requestTopic
+                    topic
                     subscription
-                case established of
-                  Left err -> assertFailure ("live reply cursor CREATE failed: " <> show err)
-                  Right cursor ->
-                    ( do
-                        modifyIORef' sequenceRef (<> ["create-acknowledged"])
-                        withAsync
-                          ( PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
-                              pulsarConsumeUntil
-                                (PulsarWebSocketSubprocess.replyCursorSubscription cursor)
-                                (const (pure ()))
-                                ( \delivery -> do
-                                    let payload =
-                                          inferenceResultMessagePayload (deliveryEvent delivery)
-                                    liftIO (modifyIORef' sequenceRef (<> ["delivered"]))
-                                    if payload == postCursorPayload
-                                      then pure (done ack payload)
-                                      else do
-                                        _ <-
-                                          liftIO
-                                            ( assertFailure
-                                                ( "pre-cursor reply was delivered through a FromLatest cursor: "
-                                                    <> Text.unpack payload
-                                                )
-                                            )
-                                        pure (done ack payload)
-                                )
-                          )
-                          $ \consumer -> do
-                            modifyIORef' sequenceRef (<> ["publishing"])
-                            published <-
-                              PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
-                                pulsarPublish replyTopic postCursorMessage
-                            case published of
-                              Left err -> assertFailure ("post-cursor positive-control publish failed: " <> show err)
-                              Right _ -> pure ()
-                            consumed <- Timeout.timeout 15_000_000 (wait consumer)
-                            case consumed of
-                              Nothing -> assertFailure "pre-created reply cursor did not deliver the post-cursor reply"
-                              Just (Left err) -> assertFailure ("reply-cursor consumer failed: " <> show err)
-                              Just (Right payload) -> payload @?= postCursorPayload
-                    )
-                      `SafeException.finally` do
-                        released <- PulsarWebSocketSubprocess.releaseReplyCursor settings cursor
-                        released @?= Right ()
-                observed <- readIORef sequenceRef
-                assertBool
-                  ("expected CREATE acknowledgement before publish and delivery; got " <> show observed)
-                  ( orderedSubsequence
-                      ["create-acknowledged", "publishing", "delivered"]
-                      observed
-                  )
-                assertPulsarSubscriptionAbsent replyTopic subscriptionName 15
-          , testCase
-              "live correlated reply requests answer repeatedly without starving the shared Engine subscription (Phase 262)"
-              $ do
-                -- The co-tenancy invariant. Every inference command shares the
-                -- one durable `jitml-engine` subscription, and its consumers
-                -- carry a single permit. A request whose checkpoint does not
-                -- exist can never succeed, so if it is merely nacked it returns
-                -- to that subscription forever and every unrelated command
-                -- queues behind it until the reply deadline expires. This asserts
-                -- the Engine ANSWERS such a request terminally instead.
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    pulsarSettings =
-                      PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                    substrate = Publication.publicationSubstrate publication
-                    requestTopic = topologyTopic InferenceRequestRoute substrate
-                uniqueSuffix <- pickRandomSuffix
-                let absentExperimentHash = "phase262-absent-" <> uniqueSuffix
-                backlogBefore <- pulsarSubscriptionBacklog requestTopic "jitml-engine"
-                -- A request that provably cannot be served.
-                absent <-
-                  InferenceCommand.requestInferenceViaEngine
-                    pulsarSettings
-                    substrate
-                    absentExperimentHash
-                    [1.0, 2.0]
-                case absent of
-                  Right output ->
-                    assertFailure
-                      ( "expected the absent checkpoint "
-                          <> Text.unpack absentExperimentHash
-                          <> " to fail closed; got output "
-                          <> show output
-                      )
-                  Left reason ->
-                    assertBool
-                      ( "expected a checkpoint-absence diagnosis for "
-                          <> Text.unpack absentExperimentHash
-                          <> "; got: "
-                          <> Text.unpack reason
-                      )
-                      (absentExperimentHash `Text.isInfixOf` reason)
-                -- Repetition makes the former sub-100% cursor race observable.
-                -- This integration subtree precedes live catalogue publication,
-                -- so the positive catalogue parse is held by the repeated
-                -- Playwright browse case. Here, each unrelated command must be
-                -- either a topology-decoded CheckpointList or the Engine's
-                -- explicit catalogue-admission answer; a timeout string is not
-                -- accepted as its own proof of non-starvation.
-                for_ [1 :: Int .. 5] $ \attempt -> do
-                  listed <-
-                    Timeout.timeout
-                      15_000_000
-                      ( InferenceCommand.publishListCheckpointsCommandOnly
-                          pulsarSettings
-                          substrate
-                      )
-                  case listed of
-                    Nothing ->
+                cursor <-
+                  case established of
+                    Left err ->
                       assertFailure
-                        ( "unrelated ListCheckpoints attempt "
-                            <> show attempt
-                            <> " did not complete within 15s; the shared jitml-engine "
-                            <> "subscription is starved"
-                        )
-                    Just (Left reason) ->
-                      assertBool
-                        ( "ListCheckpoints attempt "
-                            <> show attempt
-                            <> " did not carry the Engine's catalogue-admission diagnosis: "
-                            <> Text.unpack reason
-                        )
-                        ("authenticated browser catalogue admission failed" `Text.isInfixOf` reason)
-                    Just (Right payload) ->
-                      case mkInferenceResultMessage payload of
+                        ("live receipt-bound reply cursor CREATE failed: " <> show err)
+                    Right value -> pure value
+                consumeTimed <-
+                  ( do
+                      initialPublish <-
+                        PulsarWebSocketSubprocess.publishWithReplyCursor
+                          settings
+                          cursor
+                          (const event)
+                      case initialPublish of
+                        Right _ -> pure ()
                         Left err ->
                           assertFailure
-                            ( "ListCheckpoints attempt "
-                                <> show attempt
-                                <> " returned a malformed typed frame: "
-                                <> Text.unpack err
+                            ("initial typed Pulsar publish failed live: " <> show err)
+                      Timeout.timeout 45_000_000 $
+                        PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
+                          pulsarConsumeUntil
+                            (PulsarWebSocketSubprocess.replyCursorSubscription cursor)
+                            (const (pure ()))
+                            ( \delivery -> do
+                                liftIO (deliveryEvent delivery @?= event)
+                                let fingerprint =
+                                      deliveryReceiptFingerprint (deliveryReceipt delivery)
+                                    redeliveryCount = deliveryRedeliveryCount delivery
+                                liftIO
+                                  (modifyIORef' observationsRef ((fingerprint, redeliveryCount) :))
+                                phase <- liftIO (readIORef phaseRef)
+                                case phase of
+                                  0 -> do
+                                    liftIO (writeIORef phaseRef 1)
+                                    pure (continue (nack (RetryRequested "live redelivery proof")))
+                                  1 -> do
+                                    -- This delivery necessarily follows the Nack:
+                                    -- the byte-equal second publication is issued
+                                    -- only below.  Pulsar 3.0.7's WebSocket handler
+                                    -- can return the same broker message id here
+                                    -- while still reporting redeliveryCount = 0, so
+                                    -- receipt freshness and phase ordering are the
+                                    -- truthful transport-level redelivery proof.
+                                    publishResult <-
+                                      liftIO
+                                        ( PulsarWebSocketSubprocess.publishWithReplyCursor
+                                            settings
+                                            cursor
+                                            (const event)
+                                        )
+                                    liftIO $
+                                      case publishResult of
+                                        Right _ -> pure ()
+                                        Left err ->
+                                          assertFailure
+                                            ("second byte-equal typed Pulsar publish failed live: " <> show err)
+                                    liftIO (writeIORef phaseRef 2)
+                                    pure (continue ack)
+                                  _ -> pure (done ack expectedWire)
                             )
-                        Right decoded ->
-                          assertBool
-                            ("ListCheckpoints attempt " <> show attempt <> " returned the wrong frame")
-                            ( "kind: CheckpointList"
-                                `Text.isInfixOf` inferenceResultMessagePayload decoded
-                            )
-                backlogAfter <- pulsarSubscriptionBacklog requestTopic "jitml-engine"
-                assertBool
-                  ( "the unsatisfiable inference request was left unsettled on the shared "
-                      <> "jitml-engine subscription: backlog "
-                      <> show backlogBefore
-                      <> " -> "
-                      <> show backlogAfter
                   )
-                  (backlogAfter <= backlogBefore)
-          , testCase "live daemon places StartTraining by substrate (Sprint 13.3 / 12.12)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  pulsarSettings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                  substrate = Publication.publicationSubstrate publication
-                  topic = topologyTopic TrainingCommandRoute substrate
-                  eventTopic = topologyTopic TrainingEventRoute substrate
-              uniqueSuffix <- pickRandomSuffix
-              -- 16 hex chars used as the experiment hash so the rendered Job
-              -- name `jitml-train-<hash>` stays well under the K8s 63-char
-              -- limit. `JitML.Service.Workload.workloadName` uses the full
-              -- experiment-hash as the suffix (no truncation), so the
-              -- expected Job name matches verbatim here.
-              let experimentHash =
-                    Text.take 16 ("liveint" <> uniqueSuffix <> "abcdef0123456789")
-                  (trainingStart, trainingPlan) =
-                    -- The live completion contract uses the unchanged ProductRow
-                    -- convergence bar, so execute the same registered MNIST
-                    -- schedule as the publisher.  The former 5 x 4096 smoke
-                    -- produced 0.8935546875 against the binding 0.90 bar and
-                    -- correctly could not mint CompletedTraining.
-                    preparedStartTraining
-                      Training.StartTraining
-                        { Training.stExperimentHash = experimentHash
-                        , Training.stDhallObjectKey = "experiments/mnist.dhall"
-                        , Training.stSubstrate = substrate
-                        , Training.stSeed = 1001
-                        , Training.stEpochs = 10
-                        , Training.stBatchSize = 64
-                        , Training.stPlanId = ""
-                        , Training.stResolvedPlan = ""
-                        , Training.stTrainingExamples = 7000
-                        , Training.stEvaluationExamples = 1000
-                        }
-                  command = Training.TrainingStart trainingStart
-                  expectedJobName = "jitml-train-" <> experimentHash
-              case substrate of
-                AppleSilicon -> do
-                  assertAppleHostForwardingSmoke
-                    pulsarSettings
-                    topic
-                    (topologyTopic TrainingHostCommandRoute AppleSilicon)
-                    ("live-training-host-command-sub-" <> uniqueSuffix)
-                    experimentHash
-                    command
-                    (publishThroughCursorOrFail topic "StartTraining")
-                    20
-                  assertJobDoesNotAppear expectedJobName 5
-                _ -> do
-                  contract <-
-                    case LiveEvidence.supervisedLiveContract
-                      (supervisedPlanId trainingPlan)
-                      (Training.stEpochs trainingStart) of
-                      Left err ->
-                        assertFailureWithIO
-                          ("invalid live supervised evidence contract: " <> show err)
-                      Right value -> pure value
-                  let eventSubscription =
-                        subscriptionFixture
-                          eventTopic
-                          ("live-training-event-sub-" <> uniqueSuffix)
-                          FromLatest
-                          Owned
-                      workflow =
-                        LiveWorkflow.LiveWorkflow
-                          { LiveWorkflow.liveWorkflowPlanId = supervisedPlanId trainingPlan
-                          , LiveWorkflow.liveWorkflowCommand =
-                              LiveWorkflow.ProtocolCommand topic command
-                          , LiveWorkflow.liveWorkflowEventSource =
-                              LiveWorkflow.pulsarEventSource eventSubscription
-                          , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
-                          , LiveWorkflow.liveWorkflowIngest =
-                              LiveEvidence.ingestSupervisedLiveEvent
-                                (supervisedPlanId trainingPlan)
-                                experimentHash
-                                contract
-                          , LiveWorkflow.liveWorkflowFinish = finishContract contract
-                          , LiveWorkflow.liveWorkflowRenderViolation = Text.pack . show
-                          }
-                      backend =
-                        clusterJobBackend
-                          (supervisedPlanId trainingPlan)
-                          expectedJobName
-                          600
-                          600
-                  result <-
-                    LiveWorkflow.runLiveWorkflow
-                      workflow
-                      (livePulsarTransport pulsarSettings)
-                      backend
-                  completed <-
-                    requireCompletedLiveWorkflow "live supervised workflow" result
-                  Map.keys
-                    ( LiveEvidence.supervisedTerminalEpochSnapshot
-                        (LiveWorkflow.completedRunEvidence completed)
-                    )
-                    @?= [Training.stEpochs trainingStart]
-          , testCase
-              "live duplicate StartTraining transport smoke produces one daemon-side dedup-skip (Sprint 13.3 dedup)"
-              $ do
+                    `SafeException.finally` do
+                      released <- PulsarWebSocketSubprocess.releaseReplyCursor settings cursor
+                      released @?= Right ()
+                consumedWire <-
+                  case consumeTimed of
+                    Nothing ->
+                      assertFailureWithIO
+                        "timed out waiting for Nack redelivery and the second equal payload"
+                    Just (Left err) ->
+                      assertFailureWithIO
+                        ("receipt-bound Pulsar consumer failed live: " <> show err)
+                    Just (Right payload) -> pure payload
+                consumedWire @?= expectedWire
+                observations <- reverse <$> readIORef observationsRef
+                case observations of
+                  [(firstReceipt, firstCount), (redeliveredReceipt, redeliveryCount), (secondReceipt, secondCount)] -> do
+                    firstCount @?= 0
+                    assertBool
+                      "broker redelivery count remains non-negative"
+                      (redeliveryCount >= 0)
+                    secondCount @?= 0
+                    assertBool
+                      "redelivery receives a fresh opaque receipt"
+                      (firstReceipt /= redeliveredReceipt)
+                    assertBool
+                      "byte-equal publications receive distinct opaque receipts"
+                      (firstReceipt /= secondReceipt && redeliveredReceipt /= secondReceipt)
+                  other ->
+                    assertFailure
+                      ("expected three receipt observations, got " <> show other)
+                assertPulsarSubscriptionAbsent
+                  topic
+                  subscriptionName
+                  15
+            , testCase
+                "live role-correct daemon subscriptions are held after Coordinator topic reconciliation (Sprint 12.16)"
+                $ do
+                  publication <- requireLivePublication
+                  let substrate = Publication.publicationSubstrate publication
+                      clusterSubscriptions =
+                        [ topologySubscription TrainingCommandRoute substrate "jitml-coordinator"
+                        , topologySubscription TuneCommandRoute substrate "jitml-coordinator"
+                        , topologySubscription RlCommandRoute substrate "jitml-coordinator"
+                        ]
+                          <> case substrate of
+                            AppleSilicon ->
+                              [topologySubscription InferenceRequestRoute substrate "jitml-coordinator"]
+                            LinuxCPU ->
+                              [topologySubscription InferenceRequestRoute substrate "jitml-engine"]
+                            LinuxCUDA ->
+                              [topologySubscription InferenceRequestRoute substrate "jitml-engine"]
+                      appleHostSubscriptions =
+                        case substrate of
+                          AppleSilicon ->
+                            [ topologySubscription InferenceHostCommandRoute AppleSilicon "jitml-host"
+                            , topologySubscription TrainingHostCommandRoute AppleSilicon "jitml-host"
+                            , topologySubscription TuneHostCommandRoute AppleSilicon "jitml-host"
+                            , topologySubscription RlHostCommandRoute AppleSilicon "jitml-host"
+                            ]
+                          LinuxCPU -> []
+                          LinuxCUDA -> []
+                      daemonSubscriptions = clusterSubscriptions <> appleHostSubscriptions
+                  -- Readiness is withheld until the Coordinator has reconciled
+                  -- the exact topology. Every role-owned route must then have
+                  -- its named durable subscription and at least one held-open
+                  -- consumer; Linux Engine owns inference only, while the Apple
+                  -- host Engine retains the four host-command routes. Pulsar may
+                  -- briefly expose an empty consumer array while a healthy
+                  -- WebSocket consumer reconnects, so require two consecutive
+                  -- full-set attached sweeps within a bounded poll window rather
+                  -- than accepting or rejecting one instantaneous sample.
+                  assertPulsarSubscriptionsStablyHaveConsumers
+                    daemonSubscriptions
+                    2
+                    5
+            , testCase "live HasImageRegistry same-repository tag promotion round-trip (Sprint 13.2)" $ do
                 publication <- requireLivePublication
                 let edgePort = Publication.publicationEdgePort publication
-                    pulsarSettings =
-                      PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                    settings = RegistrySubprocess.registrySettingsForLocalEdge edgePort
+                    registry = RegistrySubprocess.registryEndpoint settings
+                uniqueSuffix <- pickRandomSuffix
+                let repository = "library/jitml-registry-test-" <> uniqueSuffix
+                    initialRef = ImageRef (registry <> "/" <> repository <> ":initial")
+                    currentRef = ImageRef (registry <> "/" <> repository <> ":current")
+                case Publication.publicationSubstrate publication of
+                  AppleSilicon ->
+                    seedRegistryOciArtifact settings repository "initial"
+                  _ -> do
+                    -- Linux lanes validate the Docker-backed live push path with
+                    -- a tiny single-platform image built directly under the
+                    -- unique registry tag. Avoid a cached multi-arch docker.io
+                    -- source image here: failed routed pushes can leave local
+                    -- RepoDigests that make later retries skip required blobs.
+                    buildLocalRegistryTestImage settings initialRef uniqueSuffix
+                    RegistrySubprocess.runRegistrySubprocess settings $ do
+                      pushResult <- registryPushImage initialRef
+                      liftIO $ case pushResult of
+                        Right _ -> pure ()
+                        Left err ->
+                          assertFailure ("registryPushImage initial failed: " <> show err)
+                -- Drive the live exists/promote flow through HasImageRegistry.
+                RegistrySubprocess.runRegistrySubprocess settings $ do
+                  existsInitial <- registryImageExists initialRef
+                  liftIO $ case existsInitial of
+                    Right True -> pure ()
+                    other ->
+                      assertFailure
+                        ( "registryImageExists initial expected Right True, got "
+                            <> show other
+                        )
+                  promotionResult <- registryPromoteImage initialRef currentRef
+                  liftIO $ case promotionResult of
+                    Right promoted -> promoted @?= currentRef
+                    Left err ->
+                      assertFailure ("registryPromoteImage failed: " <> show err)
+                  existsCurrent <- registryImageExists currentRef
+                  liftIO $ case existsCurrent of
+                    Right True -> pure ()
+                    other ->
+                      assertFailure
+                        ( "registryImageExists current expected Right True, got "
+                            <> show other
+                        )
+                -- Cleanup: Registry v2 has no repository-delete API, so the
+                -- manifest is deleted by digest instead. The digest comes from the
+                -- registry's own `Docker-Content-Digest` response header rather
+                -- than being recomputed here, so the test deletes exactly what the
+                -- registry says it stored.
+                digestOutcome <-
+                  runStreaming
+                    defaultSubprocessEnv
+                    ( subprocess
+                        (RegistrySubprocess.registryCurlBinary settings)
+                        [ "--silent"
+                        , "--show-error"
+                        , "--head"
+                        , "--header"
+                        , "Accept: application/vnd.oci.image.manifest.v1+json"
+                        , RegistrySubprocess.registryBaseUrl settings
+                            <> "/v2/"
+                            <> repository
+                            <> "/manifests/initial"
+                        ]
+                    )
+                manifestDigest <-
+                  case digestOutcome of
+                    ProcessFailed failure ->
+                      assertFailure
+                        ( "registry manifest digest lookup failed:\n"
+                            <> Text.unpack (renderProcessOutcome (ProcessFailed failure))
+                        )
+                    ProcessSucceeded transcript ->
+                      case responseHeader
+                        "docker-content-digest"
+                        (processTranscriptStdout transcript) of
+                        Just digest -> pure digest
+                        Nothing ->
+                          assertFailure
+                            ( "registry manifest response lacks Docker-Content-Digest:\n"
+                                <> Text.unpack (renderProcessOutcome digestOutcome)
+                            )
+                cleanupOutcome <-
+                  runStreaming
+                    defaultSubprocessEnv
+                    ( subprocess
+                        (RegistrySubprocess.registryCurlBinary settings)
+                        [ "--silent"
+                        , "--show-error"
+                        , "--request"
+                        , "DELETE"
+                        , RegistrySubprocess.registryBaseUrl settings
+                            <> "/v2/"
+                            <> repository
+                            <> "/manifests/"
+                            <> manifestDigest
+                        ]
+                    )
+                assertProcessExitCode
+                  "registry live-test manifest cleanup"
+                  ExitSuccess
+                  cleanupOutcome
+            , testCase
+                "live correlated reply cursor excludes pre-cursor replies and orders CREATE before publish (Phase 262)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      settings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      requestTopic = topologyTopic InferenceRequestRoute substrate
+                      replyTopic = topologyTopic InferenceResultRoute substrate
+                  uniqueSuffix <- pickRandomSuffix
+                  let subscriptionName = "phase262-reply-cursor-" <> uniqueSuffix
+                      subscription =
+                        subscriptionFixture replyTopic subscriptionName FromLatest Owned
+                      preCursorPayload =
+                        ProtoInference.renderInferenceResult
+                          ProtoInference.InferenceResult
+                            { ProtoInference.iresCallId = "before-" <> uniqueSuffix
+                            , ProtoInference.iresExperimentHash = "cursor-negative-control"
+                            , ProtoInference.iresOutput = [0.0]
+                            }
+                      postCursorPayload =
+                        ProtoInference.renderInferenceResult
+                          ProtoInference.InferenceResult
+                            { ProtoInference.iresCallId = "after-" <> uniqueSuffix
+                            , ProtoInference.iresExperimentHash = "cursor-positive-control"
+                            , ProtoInference.iresOutput = [1.0]
+                            }
+                      preCursorMessage =
+                        either (error . Text.unpack) id (mkInferenceResultMessage preCursorPayload)
+                      postCursorMessage =
+                        either (error . Text.unpack) id (mkInferenceResultMessage postCursorPayload)
+                  prePublished <-
+                    PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
+                      pulsarPublish replyTopic preCursorMessage
+                  case prePublished of
+                    Left err -> assertFailure ("pre-cursor negative-control publish failed: " <> show err)
+                    Right _ -> pure ()
+                  sequenceRef <- newIORef ([] :: [Text])
+                  established <-
+                    PulsarWebSocketSubprocess.establishReplyCursor
+                      settings
+                      requestTopic
+                      subscription
+                  case established of
+                    Left err -> assertFailure ("live reply cursor CREATE failed: " <> show err)
+                    Right cursor ->
+                      ( do
+                          modifyIORef' sequenceRef (<> ["create-acknowledged"])
+                          withAsync
+                            ( PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
+                                pulsarConsumeUntil
+                                  (PulsarWebSocketSubprocess.replyCursorSubscription cursor)
+                                  (const (pure ()))
+                                  ( \delivery -> do
+                                      let payload =
+                                            inferenceResultMessagePayload (deliveryEvent delivery)
+                                      liftIO (modifyIORef' sequenceRef (<> ["delivered"]))
+                                      if payload == postCursorPayload
+                                        then pure (done ack payload)
+                                        else do
+                                          _ <-
+                                            liftIO
+                                              ( assertFailure
+                                                  ( "pre-cursor reply was delivered through a FromLatest cursor: "
+                                                      <> Text.unpack payload
+                                                  )
+                                              )
+                                          pure (done ack payload)
+                                  )
+                            )
+                            $ \consumer -> do
+                              modifyIORef' sequenceRef (<> ["publishing"])
+                              published <-
+                                PulsarWebSocketSubprocess.runPulsarWebSocketSubprocess settings $
+                                  pulsarPublish replyTopic postCursorMessage
+                              case published of
+                                Left err -> assertFailure ("post-cursor positive-control publish failed: " <> show err)
+                                Right _ -> pure ()
+                              consumed <- Timeout.timeout 15_000_000 (wait consumer)
+                              case consumed of
+                                Nothing -> assertFailure "pre-created reply cursor did not deliver the post-cursor reply"
+                                Just (Left err) -> assertFailure ("reply-cursor consumer failed: " <> show err)
+                                Just (Right payload) -> payload @?= postCursorPayload
+                      )
+                        `SafeException.finally` do
+                          released <- PulsarWebSocketSubprocess.releaseReplyCursor settings cursor
+                          released @?= Right ()
+                  observed <- readIORef sequenceRef
+                  assertBool
+                    ("expected CREATE acknowledgement before publish and delivery; got " <> show observed)
+                    ( orderedSubsequence
+                        ["create-acknowledged", "publishing", "delivered"]
+                        observed
+                    )
+                  assertPulsarSubscriptionAbsent replyTopic subscriptionName 15
+            , testCase
+                "live correlated reply requests answer repeatedly without starving the shared Engine subscription (Phase 262)"
+                $ do
+                  -- The co-tenancy invariant. Every inference command shares the
+                  -- one durable `jitml-engine` subscription, and its consumers
+                  -- carry a single permit. A request whose checkpoint does not
+                  -- exist can never succeed, so if it is merely nacked it returns
+                  -- to that subscription forever and every unrelated command
+                  -- queues behind it until the reply deadline expires. This asserts
+                  -- the Engine ANSWERS such a request terminally instead.
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      pulsarSettings =
+                        PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      requestTopic = topologyTopic InferenceRequestRoute substrate
+                  uniqueSuffix <- pickRandomSuffix
+                  let absentExperimentHash = "phase262-absent-" <> uniqueSuffix
+                  backlogBefore <- pulsarSubscriptionBacklog requestTopic "jitml-engine"
+                  -- A request that provably cannot be served.
+                  absent <-
+                    InferenceCommand.requestInferenceViaEngine
+                      pulsarSettings
+                      substrate
+                      absentExperimentHash
+                      [1.0, 2.0]
+                  case absent of
+                    Right output ->
+                      assertFailure
+                        ( "expected the absent checkpoint "
+                            <> Text.unpack absentExperimentHash
+                            <> " to fail closed; got output "
+                            <> show output
+                        )
+                    Left reason ->
+                      assertBool
+                        ( "expected a checkpoint-absence diagnosis for "
+                            <> Text.unpack absentExperimentHash
+                            <> "; got: "
+                            <> Text.unpack reason
+                        )
+                        (absentExperimentHash `Text.isInfixOf` reason)
+                  -- Repetition makes the former sub-100% cursor race observable.
+                  -- This integration subtree precedes live catalogue publication,
+                  -- so the positive catalogue parse is held by the repeated
+                  -- Playwright browse case. Here, each unrelated command must be
+                  -- either a topology-decoded CheckpointList or the Engine's
+                  -- explicit catalogue-admission answer; a timeout string is not
+                  -- accepted as its own proof of non-starvation.
+                  for_ [1 :: Int .. 5] $ \attempt -> do
+                    listed <-
+                      Timeout.timeout
+                        15_000_000
+                        ( InferenceCommand.publishListCheckpointsCommandOnly
+                            pulsarSettings
+                            substrate
+                        )
+                    case listed of
+                      Nothing ->
+                        assertFailure
+                          ( "unrelated ListCheckpoints attempt "
+                              <> show attempt
+                              <> " did not complete within 15s; the shared jitml-engine "
+                              <> "subscription is starved"
+                          )
+                      Just (Left reason) ->
+                        assertBool
+                          ( "ListCheckpoints attempt "
+                              <> show attempt
+                              <> " did not carry the Engine's catalogue-admission diagnosis: "
+                              <> Text.unpack reason
+                          )
+                          ("authenticated browser catalogue admission failed" `Text.isInfixOf` reason)
+                      Just (Right payload) ->
+                        case mkInferenceResultMessage payload of
+                          Left err ->
+                            assertFailure
+                              ( "ListCheckpoints attempt "
+                                  <> show attempt
+                                  <> " returned a malformed typed frame: "
+                                  <> Text.unpack err
+                              )
+                          Right decoded ->
+                            assertBool
+                              ("ListCheckpoints attempt " <> show attempt <> " returned the wrong frame")
+                              ( "kind: CheckpointList"
+                                  `Text.isInfixOf` inferenceResultMessagePayload decoded
+                              )
+                  backlogAfter <- pulsarSubscriptionBacklog requestTopic "jitml-engine"
+                  assertBool
+                    ( "the unsatisfiable inference request was left unsettled on the shared "
+                        <> "jitml-engine subscription: backlog "
+                        <> show backlogBefore
+                        <> " -> "
+                        <> show backlogAfter
+                    )
+                    (backlogAfter <= backlogBefore)
+            , testCase "live daemon places StartTraining by substrate (Sprint 13.3 / 12.12)" $ do
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    pulsarSettings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
                     substrate = Publication.publicationSubstrate publication
                     topic = topologyTopic TrainingCommandRoute substrate
+                    eventTopic = topologyTopic TrainingEventRoute substrate
                 uniqueSuffix <- pickRandomSuffix
+                -- 16 hex chars used as the experiment hash so the rendered Job
+                -- name `jitml-train-<hash>` stays well under the K8s 63-char
+                -- limit. `JitML.Service.Workload.workloadName` uses the full
+                -- experiment-hash as the suffix (no truncation), so the
+                -- expected Job name matches verbatim here.
                 let experimentHash =
-                      Text.take 16 ("dedup" <> uniqueSuffix <> "abcdef0123456789")
-                    (trainingStart, _) =
+                      Text.take 16 ("liveint" <> uniqueSuffix <> "abcdef0123456789")
+                    (trainingStart, trainingPlan) =
+                      -- The live completion contract uses the unchanged ProductRow
+                      -- convergence bar, so execute the same registered MNIST
+                      -- schedule as the publisher.  The former 5 x 4096 smoke
+                      -- produced 0.8935546875 against the binding 0.90 bar and
+                      -- correctly could not mint CompletedTraining.
                       preparedStartTraining
                         Training.StartTraining
                           { Training.stExperimentHash = experimentHash
                           , Training.stDhallObjectKey = "experiments/mnist.dhall"
                           , Training.stSubstrate = substrate
-                          , Training.stSeed = 42
-                          , Training.stEpochs = 1
-                          , Training.stBatchSize = 32
+                          , Training.stSeed = 1001
+                          , Training.stEpochs = 10
+                          , Training.stBatchSize = 64
                           , Training.stPlanId = ""
                           , Training.stResolvedPlan = ""
-                          , Training.stTrainingExamples = 64
-                          , Training.stEvaluationExamples = 16
+                          , Training.stTrainingExamples = 7000
+                          , Training.stEvaluationExamples = 1000
                           }
                     command = Training.TrainingStart trainingStart
                     expectedJobName = "jitml-train-" <> experimentHash
-                withTemporaryKubernetesJobs
-                  "live duplicate StartTraining"
-                  [expectedJobName]
-                  ( do
-                      eventId <-
-                        expectValidationSuccess
-                          (daemonCommandEventId (TrainingDaemonCommand substrate command))
-                      -- Publish the identical typed StartTraining command twice.
-                      -- Its plan-bound semantic EventId is stable, so the daemon's
-                      -- per-domain DedupCache skips dispatch on the second consume.
-                      case substrate of
-                        AppleSilicon -> do
-                          assertAppleHostForwardingSmoke
-                            pulsarSettings
-                            topic
-                            (topologyTopic TrainingHostCommandRoute AppleSilicon)
-                            ("live-training-dedup-host-command-sub-" <> uniqueSuffix)
-                            experimentHash
-                            command
-                            ( \publish -> do
-                                publishThroughCursorOrFail
-                                  topic
-                                  "first duplicate StartTraining"
-                                  publish
-                                publishThroughCursorOrFail
-                                  topic
-                                  "second duplicate StartTraining"
-                                  publish
-                            )
-                            20
-                          assertJobDoesNotAppear expectedJobName 5
-                        _ -> do
-                          publishOrFail
-                            pulsarSettings
-                            topic
-                            command
-                            "first duplicate StartTraining"
-                          publishOrFail
-                            pulsarSettings
-                            topic
-                            command
-                            "second duplicate StartTraining"
-                          -- The daemon consumes the first envelope (dispatches the
-                          -- Kubernetes Job, acks) and consumes the second envelope
-                          -- (dedup-skips, acks). Wait briefly for the Job to appear
-                          -- as evidence the first consume reached the dispatcher.
-                          jobAppeared <- waitForJob expectedJobName 30
-                          assertBool
-                            ( "expected Job "
-                                <> Text.unpack expectedJobName
-                                <> " to be applied by the daemon's first consume"
-                            )
-                            jobAppeared
-                      -- Drain a recent HA-wide command-role log window across both
-                      -- Engine and Coordinator pods, then assert at least one
-                      -- "deduplicated training <event-id>" line matches the command.
-                      -- The EventId is unique to this test, so a time window is more
-                      -- stable than byte-slicing one Deployment log stream.
-                      let waitForDedup :: Int -> IO ProcessOutcome
-                          waitForDedup remaining = do
-                            logOutcome <- daemonLogStream (Just "2m")
-                            logTranscript <- requireProcessSuccess "daemon log stream" logOutcome
-                            let tail' = processTranscriptStdout logTranscript
-                                needle =
-                                  "deduplicated training "
-                                    <> eventIdText eventId
-                            if needle `Text.isInfixOf` tail' || remaining <= 0
-                              then pure logOutcome
-                              else do
-                                Control.Concurrent.threadDelay 1_000_000
-                                waitForDedup (remaining - 1)
-                      finalLogOutcome <- waitForDedup 30
-                      assertProcessStreamContains
-                        "daemon deduplication log within 30s"
-                        ProcessStdout
-                        ("deduplicated training " <> eventIdText eventId)
-                        finalLogOutcome
-                  )
-          , genericRlDaemonEventCase
-          , genericRlDaemonConvergenceCase
-          , testCase "live checkpoint snapshot round-trip through MinIOSubprocess (Sprint 13.7)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-              uniqueSuffix <- pickRandomSuffix
-              let experimentHash = "live-ckpt-" <> uniqueSuffix
-                  payload = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
-                  blobObjectKey =
-                    Checkpoint.blobKey
+                case substrate of
+                  AppleSilicon -> do
+                    assertAppleHostForwardingSmoke
+                      pulsarSettings
+                      topic
+                      (topologyTopic TrainingHostCommandRoute AppleSilicon)
+                      ("live-training-host-command-sub-" <> uniqueSuffix)
                       experimentHash
-                      (WeightCodec.jmw1ContentSha payload)
-                  manifest =
-                    ( Checkpoint.emptyManifest
-                        "m1"
-                        experimentHash
-                        [Checkpoint.TensorBlob "dense.weight" [2, 2] blobObjectKey]
-                    )
-                      { Checkpoint.manifestStep = 1
-                      , Checkpoint.manifestMetrics = [("validation_accuracy", 0.9)]
-                      }
-              prepared <-
-                requirePreparedCandidateSnapshot
-                  manifest
-                  [(blobObjectKey, payload)]
-              let ownedObjects =
-                    preparedSnapshotObjectRefs prepared
-                      <> [experimentGcFenceRef experimentHash]
-              withTemporaryMinioObjects
-                settings
-                "live checkpoint snapshot"
-                ownedObjects
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    first <-
-                      CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
-                        manifest
-                        [(blobObjectKey, payload)]
-                    liftIO $ case first of
-                      Left err ->
-                        assertFailure
-                          ("expected live checkpoint write OK, got: " <> show err)
-                      Right candidate ->
-                        CheckpointStore.storedPointerResult
-                          (CheckpointStore.candidateStoredCheckpoint candidate)
-                          @?= Checkpoint.PointerNotWritten
-                            (Checkpoint.latestPointerKey experimentHash)
-                    -- A second identical write must idempotently succeed on the
-                    -- blob + manifest writes without publishing latest.
-                    second <-
-                      CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
-                        manifest
-                        [(blobObjectKey, payload)]
-                    liftIO $ case second of
-                      Left err ->
-                        assertFailure
-                          ("expected idempotent live re-write, got: " <> show err)
-                      Right candidate ->
-                        CheckpointStore.storedPointerResult
-                          (CheckpointStore.candidateStoredCheckpoint candidate)
-                          @?= Checkpoint.PointerNotWritten
-                            (Checkpoint.latestPointerKey experimentHash)
-                )
-          , testCase "live completed writer epoch invalidates a stale GC witness (Phase 262)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-              uniqueSuffix <- pickRandomSuffix
-              let experimentHash = "live-gc-epoch-" <> uniqueSuffix
-                  payload = Checkpoint.encodeJmw1 [262.0]
-                  logicalObjectKey =
-                    Checkpoint.blobKey
-                      experimentHash
-                      (WeightCodec.jmw1ContentSha payload)
-                  manifest =
-                    ( Checkpoint.emptyManifest
-                        "writer-epoch"
-                        experimentHash
-                        [Checkpoint.TensorBlob "epoch.weight" [1] logicalObjectKey]
-                    )
-                      { Checkpoint.manifestStep = 262
-                      }
-              prepared <-
-                requirePreparedCandidateSnapshot
-                  manifest
-                  [(logicalObjectKey, payload)]
-              let persistedManifest = CheckpointStore.preparedSnapshotManifest prepared
-                  plan =
-                    CheckpointStore.buildGcPlan
-                      experimentHash
-                      (CheckpointStore.LastN 0)
-                      [persistedManifest]
-                      []
-              intent <-
-                case CheckpointStore.gcPlanIntents plan of
-                  [value] -> pure value
-                  values ->
-                    assertFailureWithIO
-                      ("expected one writer-epoch GC intent, got " <> show values)
-              let ownedObjects =
-                    preparedSnapshotObjectRefs prepared
-                      <> [ CheckpointStore.checkpointObjectRef
-                             (CheckpointStore.gcIntentObjectKey intent)
-                         , CheckpointStore.checkpointObjectRef
-                             (CheckpointStore.gcCancelledObjectKey intent)
-                         , experimentGcFenceRef experimentHash
-                         ]
-              withTemporaryMinioObjects
-                settings
-                "live GC writer-epoch race"
-                ownedObjects
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    _ <-
-                      stageCandidateSnapshot
-                        manifest
-                        [(logicalObjectKey, payload)]
-                    persisted <-
-                      CheckpointStore.persistGcPlanIntents plan
-                        >>= requireFixtureRight "persist writer-epoch GC intent"
-                    liftIO (persisted @?= [intent])
-                    let captureFreshWitness label expectedCancelled = do
-                          beforeEpoch <-
-                            CheckpointStore.loadGcFenceEpoch experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": observe epoch before complete view")
-                          freshManifests <-
-                            CheckpointStore.listCheckpointManifestsMinIO experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": list committed manifests")
-                          pointerRoots <-
-                            CheckpointStore.loadCheckpointPointerGcRoots
-                              experimentHash
-                              freshManifests
-                              >>= requireFixtureRight
-                                (label <> ": load mutable pointer roots")
-                          reservations <-
-                            CheckpointStore.loadActiveWriterReservations experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": load active writer reservations")
-                          pending <-
-                            CheckpointStore.loadGcIntents experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": load pending GC intents")
-                          cancelled <-
-                            CheckpointStore.loadGcCancelledIntents experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": load cancelled GC intents")
-                          ready <-
-                            CheckpointStore.loadGcReadyEvents experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": load ready GC events")
-                          published <-
-                            CheckpointStore.loadGcPublishedEvents experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": load published GC events")
-                          afterEpoch <-
-                            CheckpointStore.loadGcFenceEpoch experimentHash
-                              >>= requireFixtureRight
-                                (label <> ": observe epoch after complete view")
-                          liftIO $ do
-                            beforeEpoch @?= afterEpoch
-                            freshManifests @?= [persistedManifest]
-                            pointerRoots @?= []
-                            reservations @?= []
-                            pending @?= [intent]
-                            cancelled @?= expectedCancelled
-                            ready @?= []
-                            published @?= []
-                          case CheckpointStore.validateGcTerminalRelations
-                            pending
-                            cancelled
-                            ready
-                            published of
-                            Left err ->
-                              liftIO
-                                ( assertFailureWithIO
-                                    (label <> ": invalid GC terminal state: " <> show err)
-                                )
-                            Right () -> pure ()
-                          let freshPlan =
-                                CheckpointStore.buildGcPlan
+                      command
+                      (publishThroughCursorOrFail topic "StartTraining")
+                      20
+                    assertJobDoesNotAppear expectedJobName 5
+                  _ -> do
+                    contract <-
+                      case LiveEvidence.supervisedLiveContract
+                        (supervisedPlanId trainingPlan)
+                        (Training.stEpochs trainingStart) of
+                        Left err ->
+                          assertFailureWithIO
+                            ("invalid live supervised evidence contract: " <> show err)
+                        Right value -> pure value
+                    let eventSubscription =
+                          subscriptionFixture
+                            eventTopic
+                            ("live-training-event-sub-" <> uniqueSuffix)
+                            FromLatest
+                            Owned
+                        workflow =
+                          LiveWorkflow.LiveWorkflow
+                            { LiveWorkflow.liveWorkflowPlanId = supervisedPlanId trainingPlan
+                            , LiveWorkflow.liveWorkflowCommand =
+                                LiveWorkflow.ProtocolCommand topic command
+                            , LiveWorkflow.liveWorkflowEventSource =
+                                LiveWorkflow.pulsarEventSource eventSubscription
+                            , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
+                            , LiveWorkflow.liveWorkflowIngest =
+                                LiveEvidence.ingestSupervisedLiveEvent
+                                  (supervisedPlanId trainingPlan)
                                   experimentHash
-                                  (CheckpointStore.LastN 0)
-                                  freshManifests
-                                  pointerRoots
-                          case CheckpointStore.revalidateGcIntents
-                            beforeEpoch
-                            afterEpoch
-                            freshPlan
-                            freshManifests
-                            pointerRoots
-                            reservations
-                            []
-                            pending of
-                            Left failures ->
-                              liftIO
-                                ( assertFailureWithIO
-                                    (label <> ": fresh GC revalidation failed: " <> show failures)
-                                )
-                            Right ([witness], stale) -> do
-                              liftIO (stale @?= [])
-                              pure (beforeEpoch, afterEpoch, witness)
-                            Right (witnesses, stale) ->
-                              liftIO
-                                ( assertFailureWithIO
-                                    ( label
-                                        <> ": expected one fresh witness, got "
-                                        <> show (length witnesses, stale)
-                                    )
-                                )
-                    (staleBefore, staleAfter, staleWitness) <-
-                      captureFreshWitness "pre-writer view" []
-                    -- This exact retry registers a new attempt, observes and
-                    -- durably cancels the pending intent, then removes both its
-                    -- marker and fence reservation. The graph itself is
-                    -- unchanged, so only the monotonic writer epoch exposes the
-                    -- otherwise invisible register/unregister interval.
-                    rewritten <-
-                      CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
-                        manifest
-                        [(logicalObjectKey, payload)]
-                    case rewritten of
-                      Left err ->
-                        liftIO
-                          ( assertFailureWithIO
-                              ("short-lived writer retry failed: " <> show err)
-                          )
-                      Right _ -> pure ()
-                    reservationsAfterWriter <-
-                      CheckpointStore.loadActiveWriterReservations experimentHash
-                        >>= requireFixtureRight
-                          "load reservations after short-lived writer"
-                    postWriterEpoch <-
-                      CheckpointStore.loadGcFenceEpoch experimentHash
-                        >>= requireFixtureRight
-                          "observe epoch after short-lived writer"
-                    cancelledAfterWriter <-
-                      CheckpointStore.loadGcCancelledIntents experimentHash
-                        >>= requireFixtureRight
-                          "load cancellation after short-lived writer"
-                    liftIO $ do
-                      reservationsAfterWriter @?= []
-                      cancelledAfterWriter @?= [intent]
-                      assertBool
-                        "writer register/unregister did not advance the GC writer epoch"
-                        (postWriterEpoch /= staleAfter)
-                      case CheckpointStore.revalidateGcIntents
-                        staleBefore
-                        postWriterEpoch
-                        plan
-                        [persistedManifest]
-                        []
-                        []
-                        []
-                        [intent] of
-                        Left failures ->
-                          assertBool
-                            "mixed pre/post-writer bracket did not name its changed fence"
-                            ( any
-                                ("experiment GC fence changed" `Text.isInfixOf`)
-                                failures
-                            )
-                        Right _ ->
-                          assertFailure
-                            "mixed pre/post-writer bracket minted a destructive witness"
-                    staleAuthorization <-
-                      CheckpointStore.authorizeRevalidatedGcIntents [staleWitness]
-                    liftIO $ do
-                      CheckpointStore.gcAuthorizedIntents staleAuthorization @?= []
-                      CheckpointStore.gcAuthorizationCancelledIntents staleAuthorization @?= []
-                      assertBool
-                        "stale pre-writer witness did not fail authorization on writer epoch"
-                        ( any
-                            ( \(_, err) ->
-                                case err of
-                                  SEConflict message ->
-                                    "writer/root epoch changed" `Text.isInfixOf` message
-                                  _ -> False
-                            )
-                            (CheckpointStore.gcAuthorizationFailures staleAuthorization)
-                        )
-                    graphAfterStaleAuthorization <-
-                      traverse minioReadBytes (preparedSnapshotObjectRefs prepared)
-                    liftIO $
-                      assertBool
-                        "stale writer-epoch witness mutated the committed target graph"
-                        (all (either (const False) (const True)) graphAfterStaleAuthorization)
-                    (freshBefore, freshAfter, freshWitness) <-
-                      captureFreshWitness "post-writer view" [intent]
-                    liftIO $ do
-                      freshBefore @?= freshAfter
-                      assertBool
-                        "fresh bracket reused the stale writer epoch"
-                        (freshBefore /= staleAfter)
-                    freshAuthorization <-
-                      CheckpointStore.authorizeRevalidatedGcIntents [freshWitness]
-                    liftIO $ do
-                      length (CheckpointStore.gcAuthorizedIntents freshAuthorization) @?= 1
-                      CheckpointStore.gcAuthorizationCancelledIntents freshAuthorization @?= []
-                      CheckpointStore.gcAuthorizationFailures freshAuthorization @?= []
-                )
-          , testCase "live GC lists and reaps committed snapshot-scoped graphs (Phase 262)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-              uniqueSuffix <- pickRandomSuffix
-              let experimentHash = "live-gc-" <> uniqueSuffix
-                  steps = [1, 2, 3] :: [Int]
-                  payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
-                  inputFor stepIdx =
-                    let payload = payloadFor stepIdx
-                        logicalBlobKey =
-                          Checkpoint.blobKey
-                            experimentHash
-                            (WeightCodec.jmw1ContentSha payload)
-                        manifest =
-                          (Checkpoint.emptyManifest "m" experimentHash [])
-                            { Checkpoint.manifestStep = fromIntegral stepIdx
-                            , Checkpoint.manifestTensors =
-                                [ Checkpoint.TensorBlob
-                                    ("dense.weight.step" <> Text.pack (show stepIdx))
-                                    [1]
-                                    logicalBlobKey
-                                ]
+                                  contract
+                            , LiveWorkflow.liveWorkflowFinish = finishContract contract
+                            , LiveWorkflow.liveWorkflowRenderViolation = Text.pack . show
                             }
-                     in (manifest, logicalBlobKey, payload)
-                  inputs = fmap inputFor steps
-              prepared <-
-                traverse
-                  ( \(manifest, logicalBlobKey, payload) ->
-                      requirePreparedCandidateSnapshot
-                        manifest
-                        [(logicalBlobKey, payload)]
-                  )
-                  inputs
-              let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
-                  expectedPlan =
-                    CheckpointStore.buildGcPlan
-                      experimentHash
-                      (CheckpointStore.LastN 2)
-                      manifests
-                      []
-                  ownedObjects =
-                    concatMap preparedSnapshotObjectRefs prepared
-                      <> fmap
-                        ( CheckpointStore.checkpointObjectRef
-                            . CheckpointStore.gcIntentObjectKey
-                        )
-                        (CheckpointStore.gcPlanIntents expectedPlan)
-                      <> [experimentGcFenceRef experimentHash]
-              withTemporaryMinioObjects
-                settings
-                "live GC plan fixture"
-                ownedObjects
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    -- Use the real writer protocol so listing sees only
-                    -- snapshots with an exact durable commit.
-                    traverse_
-                      ( \(manifest, logicalBlobKey, payload) ->
-                          void
-                            ( stageCandidateSnapshot
-                                manifest
-                                [(logicalBlobKey, payload)]
-                            )
+                        backend =
+                          clusterJobBackend
+                            (supervisedPlanId trainingPlan)
+                            expectedJobName
+                            600
+                            600
+                    result <-
+                      LiveWorkflow.runLiveWorkflow
+                        workflow
+                        (livePulsarTransport pulsarSettings)
+                        backend
+                    completed <-
+                      requireCompletedLiveWorkflow "live supervised workflow" result
+                    Map.keys
+                      ( LiveEvidence.supervisedTerminalEpochSnapshot
+                          (LiveWorkflow.completedRunEvidence completed)
                       )
-                      inputs
-                    -- Live list: assert the three manifests are visible through
-                    -- the routed S3 list-objects call.
-                    listing <- CheckpointStore.listCheckpointManifestsMinIO experimentHash
-                    liftIO $ case listing of
-                      Left err ->
-                        assertFailure
-                          ("listCheckpointManifestsMinIO failed live: " <> show err)
-                      Right ms ->
-                        length ms @?= 3
-                    -- Build a LastN 2 plan: should reap exactly one manifest
-                    -- (the one with the lowest step).
-                    let listed = case listing of
-                          Right ms -> ms
-                          _ -> []
-                        plan =
-                          CheckpointStore.buildGcPlan
-                            experimentHash
-                            (CheckpointStore.LastN 2)
-                            listed
-                            []
-                    liftIO $ do
-                      CheckpointStore.gcPlanValidationFailures plan @?= []
-                      CheckpointStore.gcNoOp plan @?= False
-                      length (CheckpointStore.gcReapEvents plan) @?= 1
-                      fmap CheckpointStore.gcEventId (CheckpointStore.gcReapEvents plan)
-                        @?= fmap CheckpointStore.gcEventId (CheckpointStore.gcReapEvents expectedPlan)
-                    (_, executed) <-
-                      executeUnrootedFixtureGcPlan
-                        experimentHash
-                        (CheckpointStore.LastN 2)
-                        plan
-                    liftIO $ do
-                      let completed = CheckpointStore.gcCompletedExecutions executed
-                      length completed @?= 1
-                      sum (fmap (length . CheckpointStore.gcObjectDeleteOutcomes) completed) @?= 2
-                      CheckpointStore.gcExecutionFailures executed @?= []
-                    reapedObjectReads <-
-                      traverse
-                        (minioReadBytes . CheckpointStore.checkpointObjectRef)
-                        ( concatMap
-                            CheckpointStore.gcReapedObjectKeys
-                            (CheckpointStore.gcReapEvents plan)
-                        )
-                    liftIO $
-                      assertBool
-                        "live GC removes the exact addressed physical object"
-                        (all (\case Left _ -> True; Right _ -> False) reapedObjectReads)
-                    -- A second list should now show only 2 manifests.
-                    listingAfter <-
-                      CheckpointStore.listCheckpointManifestsMinIO experimentHash
-                    liftIO $ case listingAfter of
-                      Left err ->
-                        assertFailure
-                          ("post-GC list failed: " <> show err)
-                      Right ms ->
-                        length ms @?= 2
-                )
-          , testCase "live jitml internal gc reaps committed snapshot graphs (Phase 262 CLI)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                  substrateText = renderSubstrate (Publication.publicationSubstrate publication)
-              uniqueSuffix <- pickRandomSuffix
-              let experimentHash = "live-cli-gc-" <> uniqueSuffix
-                  steps = [1 .. 6] :: [Int]
-                  payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
-                  inputFor stepIdx =
-                    let payload = payloadFor stepIdx
-                        logicalBlobKey =
-                          Checkpoint.blobKey
-                            experimentHash
-                            (WeightCodec.jmw1ContentSha payload)
-                        manifest =
-                          (Checkpoint.emptyManifest "m" experimentHash [])
-                            { Checkpoint.manifestStep = fromIntegral stepIdx
-                            , Checkpoint.manifestTensors =
-                                [ Checkpoint.TensorBlob
-                                    ("dense.weight.step" <> Text.pack (show stepIdx))
-                                    [1]
-                                    logicalBlobKey
-                                ]
+                      @?= [Training.stEpochs trainingStart]
+            , testCase
+                "live duplicate StartTraining transport smoke produces one daemon-side dedup-skip (Sprint 13.3 dedup)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      pulsarSettings =
+                        PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      topic = topologyTopic TrainingCommandRoute substrate
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash =
+                        Text.take 16 ("dedup" <> uniqueSuffix <> "abcdef0123456789")
+                      (trainingStart, _) =
+                        preparedStartTraining
+                          Training.StartTraining
+                            { Training.stExperimentHash = experimentHash
+                            , Training.stDhallObjectKey = "experiments/mnist.dhall"
+                            , Training.stSubstrate = substrate
+                            , Training.stSeed = 42
+                            , Training.stEpochs = 1
+                            , Training.stBatchSize = 32
+                            , Training.stPlanId = ""
+                            , Training.stResolvedPlan = ""
+                            , Training.stTrainingExamples = 64
+                            , Training.stEvaluationExamples = 16
                             }
-                     in (manifest, logicalBlobKey, payload)
-                  inputs = fmap inputFor steps
-              prepared <-
-                traverse
-                  ( \(manifest, logicalBlobKey, payload) ->
-                      requirePreparedCandidateSnapshot
-                        manifest
-                        [(logicalBlobKey, payload)]
-                  )
-                  inputs
-              let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
-                  expectedPlan =
-                    CheckpointStore.buildGcPlan
-                      experimentHash
-                      (CheckpointStore.LastN 5)
-                      manifests
-                      []
-                  outboxRefs =
-                    concatMap
-                      ( \intent ->
-                          let event = CheckpointStore.gcIntentEvent intent
-                              ready =
-                                CheckpointStore.GcReadyEvent
-                                  { CheckpointStore.gcReadyEvent = event
-                                  , CheckpointStore.gcReadyEventId =
-                                      CheckpointStore.gcIntentEventId intent
-                                  , CheckpointStore.gcReadySubstrate = substrateText
-                                  , CheckpointStore.gcReadyTimestampNs = 1
-                                  }
-                           in fmap
-                                CheckpointStore.checkpointObjectRef
-                                [ CheckpointStore.gcIntentObjectKey intent
-                                , CheckpointStore.gcReadyObjectKey ready
-                                , CheckpointStore.gcPublishedObjectKey ready
-                                ]
-                      )
-                      (CheckpointStore.gcPlanIntents expectedPlan)
-                  ownedObjects =
-                    concatMap preparedSnapshotObjectRefs prepared
-                      <> outboxRefs
-                      <> [experimentGcFenceRef experimentHash]
-              withTemporaryMinioObjects
-                settings
-                "live CLI GC fixture"
-                ownedObjects
-                ( do
-                    -- Stage six manifests + blobs so that the CLI's hardcoded
-                    -- `LastN 5` retention reaps exactly one (the lowest step).
-                    MinIOSubprocess.runMinIOSubprocess settings $
-                      traverse_
-                        ( \(manifest, logicalBlobKey, payload) ->
-                            void
-                              ( stageCandidateSnapshot
-                                  manifest
-                                  [(logicalBlobKey, payload)]
+                      command = Training.TrainingStart trainingStart
+                      expectedJobName = "jitml-train-" <> experimentHash
+                  withTemporaryKubernetesJobs
+                    "live duplicate StartTraining"
+                    [expectedJobName]
+                    ( do
+                        eventId <-
+                          expectValidationSuccess
+                            (daemonCommandEventId (TrainingDaemonCommand substrate command))
+                        -- Publish the identical typed StartTraining command twice.
+                        -- Its plan-bound semantic EventId is stable, so the daemon's
+                        -- per-domain DedupCache skips dispatch on the second consume.
+                        case substrate of
+                          AppleSilicon -> do
+                            assertAppleHostForwardingSmoke
+                              pulsarSettings
+                              topic
+                              (topologyTopic TrainingHostCommandRoute AppleSilicon)
+                              ("live-training-dedup-host-command-sub-" <> uniqueSuffix)
+                              experimentHash
+                              command
+                              ( \publish -> do
+                                  publishThroughCursorOrFail
+                                    topic
+                                    "first duplicate StartTraining"
+                                    publish
+                                  publishThroughCursorOrFail
+                                    topic
+                                    "second duplicate StartTraining"
+                                    publish
                               )
-                        )
-                        inputs
-                    jitmlBinary <- locateJitmlBinary
-                    case jitmlBinary of
-                      Nothing ->
-                        assertFailure
-                          "jitml binary not found — needed for Sprint 13.7 CLI gc live test"
-                      Just binary -> do
-                        repoRoot <- makeAbsolute "."
-                        let gcCmd =
-                              (subprocess binary ["internal", "gc", experimentHash])
-                                { JitML.Sub.Subprocess.subprocessWorkingDirectory = Just repoRoot
-                                }
-                        -- First invocation should reap 1 manifest (LastN 5 of 6).
-                        firstOutcome <- runStreaming defaultSubprocessEnv gcCmd
-                        assertProcessExitCode "jitml internal gc first run" ExitSuccess firstOutcome
+                              20
+                            assertJobDoesNotAppear expectedJobName 5
+                          _ -> do
+                            publishOrFail
+                              pulsarSettings
+                              topic
+                              command
+                              "first duplicate StartTraining"
+                            publishOrFail
+                              pulsarSettings
+                              topic
+                              command
+                              "second duplicate StartTraining"
+                            -- The daemon consumes the first envelope (dispatches the
+                            -- Kubernetes Job, acks) and consumes the second envelope
+                            -- (dedup-skips, acks). Wait briefly for the Job to appear
+                            -- as evidence the first consume reached the dispatcher.
+                            jobAppeared <- waitForJob expectedJobName 30
+                            assertBool
+                              ( "expected Job "
+                                  <> Text.unpack expectedJobName
+                                  <> " to be applied by the daemon's first consume"
+                              )
+                              jobAppeared
+                        -- Drain a recent HA-wide command-role log window across both
+                        -- Engine and Coordinator pods, then assert at least one
+                        -- "deduplicated training <event-id>" line matches the command.
+                        -- The EventId is unique to this test, so a time window is more
+                        -- stable than byte-slicing one Deployment log stream.
+                        let waitForDedup :: Int -> IO ProcessOutcome
+                            waitForDedup remaining = do
+                              logOutcome <- daemonLogStream (Just "2m")
+                              logTranscript <- requireProcessSuccess "daemon log stream" logOutcome
+                              let tail' = processTranscriptStdout logTranscript
+                                  needle =
+                                    "deduplicated training "
+                                      <> eventIdText eventId
+                              if needle `Text.isInfixOf` tail' || remaining <= 0
+                                then pure logOutcome
+                                else do
+                                  Control.Concurrent.threadDelay 1_000_000
+                                  waitForDedup (remaining - 1)
+                        finalLogOutcome <- waitForDedup 30
                         assertProcessStreamContains
-                          "jitml internal gc first run"
+                          "daemon deduplication log within 30s"
                           ProcessStdout
-                          "reaped=1"
-                          firstOutcome
-                        assertProcessStreamContains
-                          "jitml internal gc first run"
-                          ProcessStdout
-                          "reaped-objects=2"
-                          firstOutcome
-                        -- Second invocation against the same store: 5 manifests
-                        -- remain → kept=5, reaped=0 → gcNoOp → exit 3.
-                        secondOutcome <- runStreaming defaultSubprocessEnv gcCmd
-                        assertProcessExitCode "jitml internal gc second run" (ExitFailure 3) secondOutcome
-                )
-          , testCase
-              "live jitml internal gc reaps a zero-payload-object snapshot as reaped-objects=1 (Phase 262 CLI)"
-              $ do
+                          ("deduplicated training " <> eventIdText eventId)
+                          finalLogOutcome
+                    )
+            , genericRlDaemonEventCase
+            , genericRlDaemonConvergenceCase
+            , testCase "live checkpoint snapshot round-trip through MinIOSubprocess (Sprint 13.7)" $ do
                 publication <- requireLivePublication
                 let edgePort = Publication.publicationEdgePort publication
                     settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                    substrateText = renderSubstrate (Publication.publicationSubstrate publication)
                 uniqueSuffix <- pickRandomSuffix
-                -- The lowest step declares no payload objects at all, so its
-                -- exact `committed.cbor` is the only GC-owned key in its
-                -- snapshot namespace and reaping it must report exactly one
-                -- object.  The five retained steps each carry a payload so the
-                -- store still holds multi-object snapshots around it.
-                let experimentHash = "live-cli-gc-empty-" <> uniqueSuffix
-                    zeroPayloadManifest =
-                      (Checkpoint.emptyManifest "empty" experimentHash [])
+                let experimentHash = "live-ckpt-" <> uniqueSuffix
+                    payload = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
+                    blobObjectKey =
+                      Checkpoint.blobKey
+                        experimentHash
+                        (WeightCodec.jmw1ContentSha payload)
+                    manifest =
+                      ( Checkpoint.emptyManifest
+                          "m1"
+                          experimentHash
+                          [Checkpoint.TensorBlob "dense.weight" [2, 2] blobObjectKey]
+                      )
                         { Checkpoint.manifestStep = 1
+                        , Checkpoint.manifestMetrics = [("validation_accuracy", 0.9)]
                         }
-                    retainedSteps = [2 .. 6] :: [Int]
+                prepared <-
+                  requirePreparedCandidateSnapshot
+                    manifest
+                    [(blobObjectKey, payload)]
+                let ownedObjects =
+                      preparedSnapshotObjectRefs prepared
+                        <> [experimentGcFenceRef experimentHash]
+                withTemporaryMinioObjects
+                  settings
+                  "live checkpoint snapshot"
+                  ownedObjects
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      first <-
+                        CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
+                          manifest
+                          [(blobObjectKey, payload)]
+                      liftIO $ case first of
+                        Left err ->
+                          assertFailure
+                            ("expected live checkpoint write OK, got: " <> show err)
+                        Right candidate ->
+                          CheckpointStore.storedPointerResult
+                            (CheckpointStore.candidateStoredCheckpoint candidate)
+                            @?= Checkpoint.PointerNotWritten
+                              (Checkpoint.latestPointerKey experimentHash)
+                      -- A second identical write must idempotently succeed on the
+                      -- blob + manifest writes without publishing latest.
+                      second <-
+                        CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
+                          manifest
+                          [(blobObjectKey, payload)]
+                      liftIO $ case second of
+                        Left err ->
+                          assertFailure
+                            ("expected idempotent live re-write, got: " <> show err)
+                        Right candidate ->
+                          CheckpointStore.storedPointerResult
+                            (CheckpointStore.candidateStoredCheckpoint candidate)
+                            @?= Checkpoint.PointerNotWritten
+                              (Checkpoint.latestPointerKey experimentHash)
+                  )
+            , testCase "live completed writer epoch invalidates a stale GC witness (Phase 262)" $ do
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                uniqueSuffix <- pickRandomSuffix
+                let experimentHash = "live-gc-epoch-" <> uniqueSuffix
+                    payload = Checkpoint.encodeJmw1 [262.0]
+                    logicalObjectKey =
+                      Checkpoint.blobKey
+                        experimentHash
+                        (WeightCodec.jmw1ContentSha payload)
+                    manifest =
+                      ( Checkpoint.emptyManifest
+                          "writer-epoch"
+                          experimentHash
+                          [Checkpoint.TensorBlob "epoch.weight" [1] logicalObjectKey]
+                      )
+                        { Checkpoint.manifestStep = 262
+                        }
+                prepared <-
+                  requirePreparedCandidateSnapshot
+                    manifest
+                    [(logicalObjectKey, payload)]
+                let persistedManifest = CheckpointStore.preparedSnapshotManifest prepared
+                    plan =
+                      CheckpointStore.buildGcPlan
+                        experimentHash
+                        (CheckpointStore.LastN 0)
+                        [persistedManifest]
+                        []
+                intent <-
+                  case CheckpointStore.gcPlanIntents plan of
+                    [value] -> pure value
+                    values ->
+                      assertFailureWithIO
+                        ("expected one writer-epoch GC intent, got " <> show values)
+                let ownedObjects =
+                      preparedSnapshotObjectRefs prepared
+                        <> [ CheckpointStore.checkpointObjectRef
+                               (CheckpointStore.gcIntentObjectKey intent)
+                           , CheckpointStore.checkpointObjectRef
+                               (CheckpointStore.gcCancelledObjectKey intent)
+                           , experimentGcFenceRef experimentHash
+                           ]
+                withTemporaryMinioObjects
+                  settings
+                  "live GC writer-epoch race"
+                  ownedObjects
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      _ <-
+                        stageCandidateSnapshot
+                          manifest
+                          [(logicalObjectKey, payload)]
+                      persisted <-
+                        CheckpointStore.persistGcPlanIntents plan
+                          >>= requireFixtureRight "persist writer-epoch GC intent"
+                      liftIO (persisted @?= [intent])
+                      let captureFreshWitness label expectedCancelled = do
+                            beforeEpoch <-
+                              CheckpointStore.loadGcFenceEpoch experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": observe epoch before complete view")
+                            freshManifests <-
+                              CheckpointStore.listCheckpointManifestsMinIO experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": list committed manifests")
+                            pointerRoots <-
+                              CheckpointStore.loadCheckpointPointerGcRoots
+                                experimentHash
+                                freshManifests
+                                >>= requireFixtureRight
+                                  (label <> ": load mutable pointer roots")
+                            reservations <-
+                              CheckpointStore.loadActiveWriterReservations experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": load active writer reservations")
+                            pending <-
+                              CheckpointStore.loadGcIntents experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": load pending GC intents")
+                            cancelled <-
+                              CheckpointStore.loadGcCancelledIntents experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": load cancelled GC intents")
+                            ready <-
+                              CheckpointStore.loadGcReadyEvents experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": load ready GC events")
+                            published <-
+                              CheckpointStore.loadGcPublishedEvents experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": load published GC events")
+                            afterEpoch <-
+                              CheckpointStore.loadGcFenceEpoch experimentHash
+                                >>= requireFixtureRight
+                                  (label <> ": observe epoch after complete view")
+                            liftIO $ do
+                              beforeEpoch @?= afterEpoch
+                              freshManifests @?= [persistedManifest]
+                              pointerRoots @?= []
+                              reservations @?= []
+                              pending @?= [intent]
+                              cancelled @?= expectedCancelled
+                              ready @?= []
+                              published @?= []
+                            case CheckpointStore.validateGcTerminalRelations
+                              pending
+                              cancelled
+                              ready
+                              published of
+                              Left err ->
+                                liftIO
+                                  ( assertFailureWithIO
+                                      (label <> ": invalid GC terminal state: " <> show err)
+                                  )
+                              Right () -> pure ()
+                            let freshPlan =
+                                  CheckpointStore.buildGcPlan
+                                    experimentHash
+                                    (CheckpointStore.LastN 0)
+                                    freshManifests
+                                    pointerRoots
+                            case CheckpointStore.revalidateGcIntents
+                              beforeEpoch
+                              afterEpoch
+                              freshPlan
+                              freshManifests
+                              pointerRoots
+                              reservations
+                              []
+                              pending of
+                              Left failures ->
+                                liftIO
+                                  ( assertFailureWithIO
+                                      (label <> ": fresh GC revalidation failed: " <> show failures)
+                                  )
+                              Right ([witness], stale) -> do
+                                liftIO (stale @?= [])
+                                pure (beforeEpoch, afterEpoch, witness)
+                              Right (witnesses, stale) ->
+                                liftIO
+                                  ( assertFailureWithIO
+                                      ( label
+                                          <> ": expected one fresh witness, got "
+                                          <> show (length witnesses, stale)
+                                      )
+                                  )
+                      (staleBefore, staleAfter, staleWitness) <-
+                        captureFreshWitness "pre-writer view" []
+                      -- This exact retry registers a new attempt, observes and
+                      -- durably cancels the pending intent, then removes both its
+                      -- marker and fence reservation. The graph itself is
+                      -- unchanged, so only the monotonic writer epoch exposes the
+                      -- otherwise invisible register/unregister interval.
+                      rewritten <-
+                        CheckpointStore.writeCandidateCheckpointSnapshotWithMinIO
+                          manifest
+                          [(logicalObjectKey, payload)]
+                      case rewritten of
+                        Left err ->
+                          liftIO
+                            ( assertFailureWithIO
+                                ("short-lived writer retry failed: " <> show err)
+                            )
+                        Right _ -> pure ()
+                      reservationsAfterWriter <-
+                        CheckpointStore.loadActiveWriterReservations experimentHash
+                          >>= requireFixtureRight
+                            "load reservations after short-lived writer"
+                      postWriterEpoch <-
+                        CheckpointStore.loadGcFenceEpoch experimentHash
+                          >>= requireFixtureRight
+                            "observe epoch after short-lived writer"
+                      cancelledAfterWriter <-
+                        CheckpointStore.loadGcCancelledIntents experimentHash
+                          >>= requireFixtureRight
+                            "load cancellation after short-lived writer"
+                      liftIO $ do
+                        reservationsAfterWriter @?= []
+                        cancelledAfterWriter @?= [intent]
+                        assertBool
+                          "writer register/unregister did not advance the GC writer epoch"
+                          (postWriterEpoch /= staleAfter)
+                        case CheckpointStore.revalidateGcIntents
+                          staleBefore
+                          postWriterEpoch
+                          plan
+                          [persistedManifest]
+                          []
+                          []
+                          []
+                          [intent] of
+                          Left failures ->
+                            assertBool
+                              "mixed pre/post-writer bracket did not name its changed fence"
+                              ( any
+                                  ("experiment GC fence changed" `Text.isInfixOf`)
+                                  failures
+                              )
+                          Right _ ->
+                            assertFailure
+                              "mixed pre/post-writer bracket minted a destructive witness"
+                      staleAuthorization <-
+                        CheckpointStore.authorizeRevalidatedGcIntents [staleWitness]
+                      liftIO $ do
+                        CheckpointStore.gcAuthorizedIntents staleAuthorization @?= []
+                        CheckpointStore.gcAuthorizationCancelledIntents staleAuthorization @?= []
+                        assertBool
+                          "stale pre-writer witness did not fail authorization on writer epoch"
+                          ( any
+                              ( \(_, err) ->
+                                  case err of
+                                    SEConflict message ->
+                                      "writer/root epoch changed" `Text.isInfixOf` message
+                                    _ -> False
+                              )
+                              (CheckpointStore.gcAuthorizationFailures staleAuthorization)
+                          )
+                      graphAfterStaleAuthorization <-
+                        traverse minioReadBytes (preparedSnapshotObjectRefs prepared)
+                      liftIO $
+                        assertBool
+                          "stale writer-epoch witness mutated the committed target graph"
+                          (all (either (const False) (const True)) graphAfterStaleAuthorization)
+                      (freshBefore, freshAfter, freshWitness) <-
+                        captureFreshWitness "post-writer view" [intent]
+                      liftIO $ do
+                        freshBefore @?= freshAfter
+                        assertBool
+                          "fresh bracket reused the stale writer epoch"
+                          (freshBefore /= staleAfter)
+                      freshAuthorization <-
+                        CheckpointStore.authorizeRevalidatedGcIntents [freshWitness]
+                      liftIO $ do
+                        length (CheckpointStore.gcAuthorizedIntents freshAuthorization) @?= 1
+                        CheckpointStore.gcAuthorizationCancelledIntents freshAuthorization @?= []
+                        CheckpointStore.gcAuthorizationFailures freshAuthorization @?= []
+                  )
+            , testCase "live GC lists and reaps committed snapshot-scoped graphs (Phase 262)" $ do
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                uniqueSuffix <- pickRandomSuffix
+                let experimentHash = "live-gc-" <> uniqueSuffix
+                    steps = [1, 2, 3] :: [Int]
                     payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
-                    retainedInputFor stepIdx =
+                    inputFor stepIdx =
                       let payload = payloadFor stepIdx
                           logicalBlobKey =
                             Checkpoint.blobKey
@@ -8212,18 +8017,139 @@ main = do
                                       logicalBlobKey
                                   ]
                               }
-                       in (manifest, [(logicalBlobKey, payload)])
-                    retainedInputs = fmap retainedInputFor retainedSteps
-                    inputs = (zeroPayloadManifest, []) : retainedInputs
+                       in (manifest, logicalBlobKey, payload)
+                    inputs = fmap inputFor steps
                 prepared <-
-                  traverse (uncurry requirePreparedCandidateSnapshot) inputs
-                zeroPayloadPrepared <-
-                  case prepared of
-                    value : _ -> pure value
-                    [] ->
-                      assertFailureWithIO
-                        "zero-payload GC fixture prepared no snapshots"
-                CheckpointStore.preparedSnapshotPayloads zeroPayloadPrepared @?= []
+                  traverse
+                    ( \(manifest, logicalBlobKey, payload) ->
+                        requirePreparedCandidateSnapshot
+                          manifest
+                          [(logicalBlobKey, payload)]
+                    )
+                    inputs
+                let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
+                    expectedPlan =
+                      CheckpointStore.buildGcPlan
+                        experimentHash
+                        (CheckpointStore.LastN 2)
+                        manifests
+                        []
+                    ownedObjects =
+                      concatMap preparedSnapshotObjectRefs prepared
+                        <> fmap
+                          ( CheckpointStore.checkpointObjectRef
+                              . CheckpointStore.gcIntentObjectKey
+                          )
+                          (CheckpointStore.gcPlanIntents expectedPlan)
+                        <> [experimentGcFenceRef experimentHash]
+                withTemporaryMinioObjects
+                  settings
+                  "live GC plan fixture"
+                  ownedObjects
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      -- Use the real writer protocol so listing sees only
+                      -- snapshots with an exact durable commit.
+                      traverse_
+                        ( \(manifest, logicalBlobKey, payload) ->
+                            void
+                              ( stageCandidateSnapshot
+                                  manifest
+                                  [(logicalBlobKey, payload)]
+                              )
+                        )
+                        inputs
+                      -- Live list: assert the three manifests are visible through
+                      -- the routed S3 list-objects call.
+                      listing <- CheckpointStore.listCheckpointManifestsMinIO experimentHash
+                      liftIO $ case listing of
+                        Left err ->
+                          assertFailure
+                            ("listCheckpointManifestsMinIO failed live: " <> show err)
+                        Right ms ->
+                          length ms @?= 3
+                      -- Build a LastN 2 plan: should reap exactly one manifest
+                      -- (the one with the lowest step).
+                      let listed = case listing of
+                            Right ms -> ms
+                            _ -> []
+                          plan =
+                            CheckpointStore.buildGcPlan
+                              experimentHash
+                              (CheckpointStore.LastN 2)
+                              listed
+                              []
+                      liftIO $ do
+                        CheckpointStore.gcPlanValidationFailures plan @?= []
+                        CheckpointStore.gcNoOp plan @?= False
+                        length (CheckpointStore.gcReapEvents plan) @?= 1
+                        fmap CheckpointStore.gcEventId (CheckpointStore.gcReapEvents plan)
+                          @?= fmap CheckpointStore.gcEventId (CheckpointStore.gcReapEvents expectedPlan)
+                      (_, executed) <-
+                        executeUnrootedFixtureGcPlan
+                          experimentHash
+                          (CheckpointStore.LastN 2)
+                          plan
+                      liftIO $ do
+                        let completed = CheckpointStore.gcCompletedExecutions executed
+                        length completed @?= 1
+                        sum (fmap (length . CheckpointStore.gcObjectDeleteOutcomes) completed) @?= 2
+                        CheckpointStore.gcExecutionFailures executed @?= []
+                      reapedObjectReads <-
+                        traverse
+                          (minioReadBytes . CheckpointStore.checkpointObjectRef)
+                          ( concatMap
+                              CheckpointStore.gcReapedObjectKeys
+                              (CheckpointStore.gcReapEvents plan)
+                          )
+                      liftIO $
+                        assertBool
+                          "live GC removes the exact addressed physical object"
+                          (all (\case Left _ -> True; Right _ -> False) reapedObjectReads)
+                      -- A second list should now show only 2 manifests.
+                      listingAfter <-
+                        CheckpointStore.listCheckpointManifestsMinIO experimentHash
+                      liftIO $ case listingAfter of
+                        Left err ->
+                          assertFailure
+                            ("post-GC list failed: " <> show err)
+                        Right ms ->
+                          length ms @?= 2
+                  )
+            , testCase "live jitml internal gc reaps committed snapshot graphs (Phase 262 CLI)" $ do
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                    substrateText = renderSubstrate (Publication.publicationSubstrate publication)
+                uniqueSuffix <- pickRandomSuffix
+                let experimentHash = "live-cli-gc-" <> uniqueSuffix
+                    steps = [1 .. 6] :: [Int]
+                    payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
+                    inputFor stepIdx =
+                      let payload = payloadFor stepIdx
+                          logicalBlobKey =
+                            Checkpoint.blobKey
+                              experimentHash
+                              (WeightCodec.jmw1ContentSha payload)
+                          manifest =
+                            (Checkpoint.emptyManifest "m" experimentHash [])
+                              { Checkpoint.manifestStep = fromIntegral stepIdx
+                              , Checkpoint.manifestTensors =
+                                  [ Checkpoint.TensorBlob
+                                      ("dense.weight.step" <> Text.pack (show stepIdx))
+                                      [1]
+                                      logicalBlobKey
+                                  ]
+                              }
+                       in (manifest, logicalBlobKey, payload)
+                    inputs = fmap inputFor steps
+                prepared <-
+                  traverse
+                    ( \(manifest, logicalBlobKey, payload) ->
+                        requirePreparedCandidateSnapshot
+                          manifest
+                          [(logicalBlobKey, payload)]
+                    )
+                    inputs
                 let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
                     expectedPlan =
                       CheckpointStore.buildGcPlan
@@ -8231,19 +8157,7 @@ main = do
                         (CheckpointStore.LastN 5)
                         manifests
                         []
-                expectedEvent <-
-                  case CheckpointStore.gcReapEvents expectedPlan of
-                    [event] -> pure event
-                    events ->
-                      assertFailureWithIO
-                        ("expected one zero-payload-object GC event, got " <> show events)
-                CheckpointStore.gcReapedManifestSha expectedEvent
-                  @?= CheckpointStore.preparedSnapshotManifestSha zeroPayloadPrepared
-                CheckpointStore.gcReapedObjectKeys expectedEvent
-                  @?= [ CheckpointStore.writerCommitObjectKey
-                          (CheckpointStore.preparedSnapshotCommit zeroPayloadPrepared)
-                      ]
-                let outboxRefs =
+                    outboxRefs =
                       concatMap
                         ( \intent ->
                             let event = CheckpointStore.gcIntentEvent intent
@@ -8269,178 +8183,12 @@ main = do
                         <> [experimentGcFenceRef experimentHash]
                 withTemporaryMinioObjects
                   settings
-                  "live zero-payload-object CLI GC fixture"
+                  "live CLI GC fixture"
                   ownedObjects
                   ( do
+                      -- Stage six manifests + blobs so that the CLI's hardcoded
+                      -- `LastN 5` retention reaps exactly one (the lowest step).
                       MinIOSubprocess.runMinIOSubprocess settings $
-                        traverse_
-                          (void . uncurry stageCandidateSnapshot)
-                          inputs
-                      jitmlBinary <- locateJitmlBinary
-                      case jitmlBinary of
-                        Nothing ->
-                          assertFailure
-                            "jitml binary not found — needed for the Phase 262 zero-payload CLI gc test"
-                        Just binary -> do
-                          repoRoot <- makeAbsolute "."
-                          let gcCmd =
-                                (subprocess binary ["internal", "gc", experimentHash])
-                                  { JitML.Sub.Subprocess.subprocessWorkingDirectory = Just repoRoot
-                                  }
-                          firstOutcome <- runStreaming defaultSubprocessEnv gcCmd
-                          assertProcessExitCode
-                            "jitml internal gc zero-payload first run"
-                            ExitSuccess
-                            firstOutcome
-                          assertProcessStreamContains
-                            "jitml internal gc zero-payload first run"
-                            ProcessStdout
-                            "kept=5 reaped=1 reaped-objects=1"
-                            firstOutcome
-                          -- Five multi-object snapshots remain → kept=5,
-                          -- reaped=0 → gcNoOp → exit 3.
-                          secondOutcome <- runStreaming defaultSubprocessEnv gcCmd
-                          assertProcessExitCode
-                            "jitml internal gc zero-payload second run"
-                            (ExitFailure 3)
-                            secondOutcome
-                  )
-          , testCase
-              "live jitml internal gc publishes the committed snapshot deletion set (Phase 262 events)"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    minioSettings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                    pulsarSettings =
-                      PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                    substrate = Publication.publicationSubstrate publication
-                    topic = topologyTopic GcEventRoute substrate
-                uniqueSuffix <- pickRandomSuffix
-                let experimentHash = "live-gce-" <> uniqueSuffix
-                    subscription = "live-gc-event-sub-" <> uniqueSuffix
-                    steps = [1 .. 6] :: [Int]
-                    payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
-                    inputFor stepIdx =
-                      let payload = payloadFor stepIdx
-                          logicalBlobKey =
-                            Checkpoint.blobKey
-                              experimentHash
-                              (WeightCodec.jmw1ContentSha payload)
-                          manifest =
-                            (Checkpoint.emptyManifest "gce" experimentHash [])
-                              { Checkpoint.manifestStep = fromIntegral stepIdx
-                              , Checkpoint.manifestTensors =
-                                  [ Checkpoint.TensorBlob
-                                      ("dense.weight.step" <> Text.pack (show stepIdx))
-                                      [1]
-                                      logicalBlobKey
-                                  ]
-                              }
-                       in (manifest, logicalBlobKey, payload)
-                    inputs = fmap inputFor steps
-                prepared <-
-                  traverse
-                    ( \(manifest, logicalBlobKey, payload) ->
-                        requirePreparedCandidateSnapshot
-                          manifest
-                          [(logicalBlobKey, payload)]
-                    )
-                    inputs
-                let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
-                    expectedPlan =
-                      CheckpointStore.buildGcPlan
-                        experimentHash
-                        (CheckpointStore.LastN 5)
-                        manifests
-                        []
-                expectedGcEvent <-
-                  case CheckpointStore.gcReapEvents expectedPlan of
-                    [event] -> pure event
-                    events ->
-                      assertFailureWithIO
-                        ("expected one committed-snapshot GC event, got " <> show events)
-                -- Establish the broker cursor before running GC. Publishing
-                -- before a WebSocket subscription exists can place the event
-                -- before the cursor even when the requested initial position
-                -- is Earliest.
-                binary <-
-                  locateJitmlBinary >>= \case
-                    Nothing ->
-                      assertFailureWithIO
-                        "jitml binary not found — needed for Sprint 13.7 events live test"
-                    Just value -> pure value
-                repoRoot <- makeAbsolute "."
-                let gcCmd =
-                      (subprocess binary ["internal", "gc", experimentHash])
-                        { JitML.Sub.Subprocess.subprocessWorkingDirectory =
-                            Just repoRoot
-                        }
-                    executableCommand = LiveWorkflow.ExecutableCommand gcCmd
-                    renderedGcCommand =
-                      LiveWorkflow.liveCommandCanonicalText executableCommand
-                contractPlanId <-
-                  expectValidationSuccess (planIdFromCanonicalText renderedGcCommand)
-                let contract =
-                      RunContract.exactlyOne
-                        "gc-reaped-event"
-                        contractPlanId
-                    gcSubscription =
-                      subscriptionFixture topic subscription FromLatest Owned
-                    ingestGcEvent progress envelope
-                      | ProtoGc.gcEventExperimentHash envelope /= experimentHash =
-                          Right progress
-                      | otherwise =
-                          case RunContract.evidenceEvent
-                            contractPlanId
-                            "gc-reaped-event"
-                            ()
-                            envelope of
-                            Failure errors -> Left (Text.pack (show errors))
-                            Success event ->
-                              Bifunctor.first
-                                (Text.pack . show)
-                                (RunContract.ingestEvent contract progress event)
-                    workflow =
-                      LiveWorkflow.LiveWorkflow
-                        { LiveWorkflow.liveWorkflowPlanId = contractPlanId
-                        , LiveWorkflow.liveWorkflowCommand = executableCommand
-                        , LiveWorkflow.liveWorkflowEventSource =
-                            LiveWorkflow.pulsarEventSource gcSubscription
-                        , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
-                        , LiveWorkflow.liveWorkflowIngest = ingestGcEvent
-                        , LiveWorkflow.liveWorkflowFinish = finishContract contract
-                        , LiveWorkflow.liveWorkflowRenderViolation = id
-                        }
-                    backend =
-                      executableCommandBackend
-                        contractPlanId
-                        ("gc-" <> experimentHash)
-                        60
-                    expectedIntent =
-                      CheckpointStore.GcIntent
-                        { CheckpointStore.gcIntentEvent = expectedGcEvent
-                        , CheckpointStore.gcIntentEventId =
-                            CheckpointStore.gcEventId expectedGcEvent
-                        }
-                    readyKeyFixture =
-                      CheckpointStore.GcReadyEvent
-                        { CheckpointStore.gcReadyEvent = expectedGcEvent
-                        , CheckpointStore.gcReadyEventId =
-                            CheckpointStore.gcEventId expectedGcEvent
-                        , CheckpointStore.gcReadySubstrate = renderSubstrate substrate
-                        , CheckpointStore.gcReadyTimestampNs = 1
-                        }
-                    ownedObjects =
-                      concatMap preparedSnapshotObjectRefs prepared
-                        <> fmap
-                          CheckpointStore.checkpointObjectRef
-                          [ CheckpointStore.gcIntentObjectKey expectedIntent
-                          , CheckpointStore.gcReadyObjectKey readyKeyFixture
-                          , CheckpointStore.gcPublishedObjectKey readyKeyFixture
-                          ]
-                        <> [experimentGcFenceRef experimentHash]
-                    stageObjects =
-                      MinIOSubprocess.runMinIOSubprocess minioSettings $
                         traverse_
                           ( \(manifest, logicalBlobKey, payload) ->
                               void
@@ -8450,179 +8198,300 @@ main = do
                                 )
                           )
                           inputs
-                    cleanupObjects =
-                      cleanupMinioObjects
-                        minioSettings
-                        "live GC event fixture"
-                        ownedObjects
-                result <-
-                  LiveWorkflow.withOwnedCleanup cleanupObjects $ do
-                    -- Stage six manifests + blobs inside the cleanup scope so
-                    -- a partial write or later assertion cannot leak them.
-                    stageObjects
-                    LiveWorkflow.runLiveWorkflow
-                      workflow
-                      (liveSubprocessTransport pulsarSettings)
-                      backend
-                completed <- requireCompletedLiveWorkflow "live GC workflow" result
-                let envelope =
-                      RunContract.exactlyOneValue
-                        (LiveWorkflow.completedRunEvidence completed)
-                ProtoGc.gcEventExperimentHash envelope @?= experimentHash
-                ProtoGc.gcEventManifestSha envelope
-                  @?= CheckpointStore.gcReapedManifestSha expectedGcEvent
-                ProtoGc.gcEventReapedObjectKeys envelope
-                  @?= CheckpointStore.gcReapedObjectKeys expectedGcEvent
-                assertBool
-                  "published GC event includes the exact snapshot commit"
-                  ( any
-                      ("/committed.cbor" `Text.isSuffixOf`)
-                      (ProtoGc.gcEventReapedObjectKeys envelope)
+                      jitmlBinary <- locateJitmlBinary
+                      case jitmlBinary of
+                        Nothing ->
+                          assertFailure
+                            "jitml binary not found — needed for Sprint 13.7 CLI gc live test"
+                        Just binary -> do
+                          repoRoot <- makeAbsolute "."
+                          let gcCmd =
+                                (subprocess binary ["internal", "gc", experimentHash])
+                                  { JitML.Sub.Subprocess.subprocessWorkingDirectory = Just repoRoot
+                                  }
+                          -- First invocation should reap 1 manifest (LastN 5 of 6).
+                          firstOutcome <- runStreaming defaultSubprocessEnv gcCmd
+                          assertProcessExitCode "jitml internal gc first run" ExitSuccess firstOutcome
+                          assertProcessStreamContains
+                            "jitml internal gc first run"
+                            ProcessStdout
+                            "reaped=1"
+                            firstOutcome
+                          assertProcessStreamContains
+                            "jitml internal gc first run"
+                            ProcessStdout
+                            "reaped-objects=2"
+                            firstOutcome
+                          -- Second invocation against the same store: 5 manifests
+                          -- remain → kept=5, reaped=0 → gcNoOp → exit 3.
+                          secondOutcome <- runStreaming defaultSubprocessEnv gcCmd
+                          assertProcessExitCode "jitml internal gc second run" (ExitFailure 3) secondOutcome
                   )
-                ProtoGc.gcEventId envelope @?= CheckpointStore.gcEventId expectedGcEvent
-                ProtoGc.gcEventStepAtReap envelope @?= 1
-                ProtoGc.gcEventSubstrate envelope
-                  @?= substrate
-          , testCase
-              "live GC republishes a recovered durable ready event with its first lane and timestamp (Phase 262)"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    minioSettings =
-                      MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                    pulsarSettings =
-                      PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                    substrate = Publication.publicationSubstrate publication
-                    substrateText = renderSubstrate substrate
-                    topic = topologyTopic GcEventRoute substrate
-                    firstReadyTimestamp = 1_700_000_000_000_000_262
-                uniqueSuffix <- pickRandomSuffix
-                let experimentHash = "live-gc-ready-recovery-" <> uniqueSuffix
-                    subscription = "live-gc-ready-recovery-sub-" <> uniqueSuffix
-                    steps = [1 .. 6] :: [Int]
-                    payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
-                    inputFor stepIdx =
-                      let payload = payloadFor stepIdx
-                          logicalBlobKey =
-                            Checkpoint.blobKey
-                              experimentHash
-                              (WeightCodec.jmw1ContentSha payload)
-                          manifest =
-                            (Checkpoint.emptyManifest "recovered-ready" experimentHash [])
-                              { Checkpoint.manifestStep = fromIntegral stepIdx
-                              , Checkpoint.manifestTensors =
-                                  [ Checkpoint.TensorBlob
-                                      ("dense.weight.step" <> Text.pack (show stepIdx))
-                                      [1]
-                                      logicalBlobKey
-                                  ]
-                              }
-                       in (manifest, logicalBlobKey, payload)
-                    inputs = fmap inputFor steps
-                prepared <-
-                  traverse
-                    ( \(manifest, logicalBlobKey, payload) ->
-                        requirePreparedCandidateSnapshot
-                          manifest
-                          [(logicalBlobKey, payload)]
+            , testCase
+                "live jitml internal gc reaps a zero-payload-object snapshot as reaped-objects=1 (Phase 262 CLI)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                      substrateText = renderSubstrate (Publication.publicationSubstrate publication)
+                  uniqueSuffix <- pickRandomSuffix
+                  -- The lowest step declares no payload objects at all, so its
+                  -- exact `committed.cbor` is the only GC-owned key in its
+                  -- snapshot namespace and reaping it must report exactly one
+                  -- object.  The five retained steps each carry a payload so the
+                  -- store still holds multi-object snapshots around it.
+                  let experimentHash = "live-cli-gc-empty-" <> uniqueSuffix
+                      zeroPayloadManifest =
+                        (Checkpoint.emptyManifest "empty" experimentHash [])
+                          { Checkpoint.manifestStep = 1
+                          }
+                      retainedSteps = [2 .. 6] :: [Int]
+                      payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
+                      retainedInputFor stepIdx =
+                        let payload = payloadFor stepIdx
+                            logicalBlobKey =
+                              Checkpoint.blobKey
+                                experimentHash
+                                (WeightCodec.jmw1ContentSha payload)
+                            manifest =
+                              (Checkpoint.emptyManifest "m" experimentHash [])
+                                { Checkpoint.manifestStep = fromIntegral stepIdx
+                                , Checkpoint.manifestTensors =
+                                    [ Checkpoint.TensorBlob
+                                        ("dense.weight.step" <> Text.pack (show stepIdx))
+                                        [1]
+                                        logicalBlobKey
+                                    ]
+                                }
+                         in (manifest, [(logicalBlobKey, payload)])
+                      retainedInputs = fmap retainedInputFor retainedSteps
+                      inputs = (zeroPayloadManifest, []) : retainedInputs
+                  prepared <-
+                    traverse (uncurry requirePreparedCandidateSnapshot) inputs
+                  zeroPayloadPrepared <-
+                    case prepared of
+                      value : _ -> pure value
+                      [] ->
+                        assertFailureWithIO
+                          "zero-payload GC fixture prepared no snapshots"
+                  CheckpointStore.preparedSnapshotPayloads zeroPayloadPrepared @?= []
+                  let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
+                      expectedPlan =
+                        CheckpointStore.buildGcPlan
+                          experimentHash
+                          (CheckpointStore.LastN 5)
+                          manifests
+                          []
+                  expectedEvent <-
+                    case CheckpointStore.gcReapEvents expectedPlan of
+                      [event] -> pure event
+                      events ->
+                        assertFailureWithIO
+                          ("expected one zero-payload-object GC event, got " <> show events)
+                  CheckpointStore.gcReapedManifestSha expectedEvent
+                    @?= CheckpointStore.preparedSnapshotManifestSha zeroPayloadPrepared
+                  CheckpointStore.gcReapedObjectKeys expectedEvent
+                    @?= [ CheckpointStore.writerCommitObjectKey
+                            (CheckpointStore.preparedSnapshotCommit zeroPayloadPrepared)
+                        ]
+                  let outboxRefs =
+                        concatMap
+                          ( \intent ->
+                              let event = CheckpointStore.gcIntentEvent intent
+                                  ready =
+                                    CheckpointStore.GcReadyEvent
+                                      { CheckpointStore.gcReadyEvent = event
+                                      , CheckpointStore.gcReadyEventId =
+                                          CheckpointStore.gcIntentEventId intent
+                                      , CheckpointStore.gcReadySubstrate = substrateText
+                                      , CheckpointStore.gcReadyTimestampNs = 1
+                                      }
+                               in fmap
+                                    CheckpointStore.checkpointObjectRef
+                                    [ CheckpointStore.gcIntentObjectKey intent
+                                    , CheckpointStore.gcReadyObjectKey ready
+                                    , CheckpointStore.gcPublishedObjectKey ready
+                                    ]
+                          )
+                          (CheckpointStore.gcPlanIntents expectedPlan)
+                      ownedObjects =
+                        concatMap preparedSnapshotObjectRefs prepared
+                          <> outboxRefs
+                          <> [experimentGcFenceRef experimentHash]
+                  withTemporaryMinioObjects
+                    settings
+                    "live zero-payload-object CLI GC fixture"
+                    ownedObjects
+                    ( do
+                        MinIOSubprocess.runMinIOSubprocess settings $
+                          traverse_
+                            (void . uncurry stageCandidateSnapshot)
+                            inputs
+                        jitmlBinary <- locateJitmlBinary
+                        case jitmlBinary of
+                          Nothing ->
+                            assertFailure
+                              "jitml binary not found — needed for the Phase 262 zero-payload CLI gc test"
+                          Just binary -> do
+                            repoRoot <- makeAbsolute "."
+                            let gcCmd =
+                                  (subprocess binary ["internal", "gc", experimentHash])
+                                    { JitML.Sub.Subprocess.subprocessWorkingDirectory = Just repoRoot
+                                    }
+                            firstOutcome <- runStreaming defaultSubprocessEnv gcCmd
+                            assertProcessExitCode
+                              "jitml internal gc zero-payload first run"
+                              ExitSuccess
+                              firstOutcome
+                            assertProcessStreamContains
+                              "jitml internal gc zero-payload first run"
+                              ProcessStdout
+                              "kept=5 reaped=1 reaped-objects=1"
+                              firstOutcome
+                            -- Five multi-object snapshots remain → kept=5,
+                            -- reaped=0 → gcNoOp → exit 3.
+                            secondOutcome <- runStreaming defaultSubprocessEnv gcCmd
+                            assertProcessExitCode
+                              "jitml internal gc zero-payload second run"
+                              (ExitFailure 3)
+                              secondOutcome
                     )
-                    inputs
-                let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
-                    recoveryPlan =
-                      CheckpointStore.buildGcPlan
-                        experimentHash
-                        (CheckpointStore.LastN 5)
-                        manifests
-                        []
-                (recoveryIntent, recoveryEvent) <-
-                  case CheckpointStore.gcPlanIntents recoveryPlan of
-                    [intent] ->
-                      pure
-                        ( intent
-                        , CheckpointStore.gcIntentEvent intent
-                        )
-                    intents ->
-                      assertFailureWithIO
-                        ("expected one recovery GC intent, got " <> show intents)
-                let expectedReady =
-                      CheckpointStore.GcReadyEvent
-                        { CheckpointStore.gcReadyEvent = recoveryEvent
-                        , CheckpointStore.gcReadyEventId =
-                            CheckpointStore.gcIntentEventId recoveryIntent
-                        , CheckpointStore.gcReadySubstrate = substrateText
-                        , CheckpointStore.gcReadyTimestampNs = firstReadyTimestamp
-                        }
-                    ownedObjects =
-                      concatMap preparedSnapshotObjectRefs prepared
-                        <> fmap
-                          CheckpointStore.checkpointObjectRef
-                          [ CheckpointStore.gcIntentObjectKey recoveryIntent
-                          , CheckpointStore.gcReadyObjectKey expectedReady
-                          , CheckpointStore.gcPublishedObjectKey expectedReady
-                          ]
-                        <> [experimentGcFenceRef experimentHash]
-                binary <-
-                  locateJitmlBinary >>= \case
-                    Nothing ->
-                      assertFailureWithIO
-                        "jitml binary not found — needed for recovered-ready live GC test"
-                    Just value -> pure value
-                repoRoot <- makeAbsolute "."
-                let gcCmd =
-                      (subprocess binary ["internal", "gc", experimentHash])
-                        { JitML.Sub.Subprocess.subprocessWorkingDirectory =
-                            Just repoRoot
-                        }
-                    executableCommand = LiveWorkflow.ExecutableCommand gcCmd
-                    renderedGcCommand =
-                      LiveWorkflow.liveCommandCanonicalText executableCommand
-                contractPlanId <-
-                  expectValidationSuccess (planIdFromCanonicalText renderedGcCommand)
-                let contract =
-                      RunContract.exactlyOne
-                        "recovered-gc-ready-event"
-                        contractPlanId
-                    gcSubscription =
-                      subscriptionFixture topic subscription FromLatest Owned
-                    ingestGcEvent progress envelope
-                      | ProtoGc.gcEventExperimentHash envelope /= experimentHash =
-                          Right progress
-                      | otherwise =
-                          case RunContract.evidenceEvent
-                            contractPlanId
-                            "recovered-gc-ready-event"
-                            ()
-                            envelope of
-                            Failure errors -> Left (Text.pack (show errors))
-                            Success event ->
-                              Bifunctor.first
-                                (Text.pack . show)
-                                (RunContract.ingestEvent contract progress event)
-                    workflow =
-                      LiveWorkflow.LiveWorkflow
-                        { LiveWorkflow.liveWorkflowPlanId = contractPlanId
-                        , LiveWorkflow.liveWorkflowCommand = executableCommand
-                        , LiveWorkflow.liveWorkflowEventSource =
-                            LiveWorkflow.pulsarEventSource gcSubscription
-                        , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
-                        , LiveWorkflow.liveWorkflowIngest = ingestGcEvent
-                        , LiveWorkflow.liveWorkflowFinish = finishContract contract
-                        , LiveWorkflow.liveWorkflowRenderViolation = id
-                        }
-                    backend =
-                      executableCommandBackend
-                        contractPlanId
-                        ("gc-ready-recovery-" <> experimentHash)
-                        60
-                withTemporaryMinioObjects
-                  minioSettings
-                  "live recovered-ready GC fixture"
-                  ownedObjects
-                  ( do
-                      -- Simulate a crash/broker outage after deletion and
-                      -- first-ready persistence but before Pulsar publication.
-                      seededReady <-
-                        MinIOSubprocess.runMinIOSubprocess minioSettings $ do
+            , testCase
+                "live jitml internal gc publishes the committed snapshot deletion set (Phase 262 events)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      minioSettings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                      pulsarSettings =
+                        PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      topic = topologyTopic GcEventRoute substrate
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash = "live-gce-" <> uniqueSuffix
+                      subscription = "live-gc-event-sub-" <> uniqueSuffix
+                      steps = [1 .. 6] :: [Int]
+                      payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
+                      inputFor stepIdx =
+                        let payload = payloadFor stepIdx
+                            logicalBlobKey =
+                              Checkpoint.blobKey
+                                experimentHash
+                                (WeightCodec.jmw1ContentSha payload)
+                            manifest =
+                              (Checkpoint.emptyManifest "gce" experimentHash [])
+                                { Checkpoint.manifestStep = fromIntegral stepIdx
+                                , Checkpoint.manifestTensors =
+                                    [ Checkpoint.TensorBlob
+                                        ("dense.weight.step" <> Text.pack (show stepIdx))
+                                        [1]
+                                        logicalBlobKey
+                                    ]
+                                }
+                         in (manifest, logicalBlobKey, payload)
+                      inputs = fmap inputFor steps
+                  prepared <-
+                    traverse
+                      ( \(manifest, logicalBlobKey, payload) ->
+                          requirePreparedCandidateSnapshot
+                            manifest
+                            [(logicalBlobKey, payload)]
+                      )
+                      inputs
+                  let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
+                      expectedPlan =
+                        CheckpointStore.buildGcPlan
+                          experimentHash
+                          (CheckpointStore.LastN 5)
+                          manifests
+                          []
+                  expectedGcEvent <-
+                    case CheckpointStore.gcReapEvents expectedPlan of
+                      [event] -> pure event
+                      events ->
+                        assertFailureWithIO
+                          ("expected one committed-snapshot GC event, got " <> show events)
+                  -- Establish the broker cursor before running GC. Publishing
+                  -- before a WebSocket subscription exists can place the event
+                  -- before the cursor even when the requested initial position
+                  -- is Earliest.
+                  binary <-
+                    locateJitmlBinary >>= \case
+                      Nothing ->
+                        assertFailureWithIO
+                          "jitml binary not found — needed for Sprint 13.7 events live test"
+                      Just value -> pure value
+                  repoRoot <- makeAbsolute "."
+                  let gcCmd =
+                        (subprocess binary ["internal", "gc", experimentHash])
+                          { JitML.Sub.Subprocess.subprocessWorkingDirectory =
+                              Just repoRoot
+                          }
+                      executableCommand = LiveWorkflow.ExecutableCommand gcCmd
+                      renderedGcCommand =
+                        LiveWorkflow.liveCommandCanonicalText executableCommand
+                  contractPlanId <-
+                    expectValidationSuccess (planIdFromCanonicalText renderedGcCommand)
+                  let contract =
+                        RunContract.exactlyOne
+                          "gc-reaped-event"
+                          contractPlanId
+                      gcSubscription =
+                        subscriptionFixture topic subscription FromLatest Owned
+                      ingestGcEvent progress envelope
+                        | ProtoGc.gcEventExperimentHash envelope /= experimentHash =
+                            Right progress
+                        | otherwise =
+                            case RunContract.evidenceEvent
+                              contractPlanId
+                              "gc-reaped-event"
+                              ()
+                              envelope of
+                              Failure errors -> Left (Text.pack (show errors))
+                              Success event ->
+                                Bifunctor.first
+                                  (Text.pack . show)
+                                  (RunContract.ingestEvent contract progress event)
+                      workflow =
+                        LiveWorkflow.LiveWorkflow
+                          { LiveWorkflow.liveWorkflowPlanId = contractPlanId
+                          , LiveWorkflow.liveWorkflowCommand = executableCommand
+                          , LiveWorkflow.liveWorkflowEventSource =
+                              LiveWorkflow.pulsarEventSource gcSubscription
+                          , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
+                          , LiveWorkflow.liveWorkflowIngest = ingestGcEvent
+                          , LiveWorkflow.liveWorkflowFinish = finishContract contract
+                          , LiveWorkflow.liveWorkflowRenderViolation = id
+                          }
+                      backend =
+                        executableCommandBackend
+                          contractPlanId
+                          ("gc-" <> experimentHash)
+                          60
+                      expectedIntent =
+                        CheckpointStore.GcIntent
+                          { CheckpointStore.gcIntentEvent = expectedGcEvent
+                          , CheckpointStore.gcIntentEventId =
+                              CheckpointStore.gcEventId expectedGcEvent
+                          }
+                      readyKeyFixture =
+                        CheckpointStore.GcReadyEvent
+                          { CheckpointStore.gcReadyEvent = expectedGcEvent
+                          , CheckpointStore.gcReadyEventId =
+                              CheckpointStore.gcEventId expectedGcEvent
+                          , CheckpointStore.gcReadySubstrate = renderSubstrate substrate
+                          , CheckpointStore.gcReadyTimestampNs = 1
+                          }
+                      ownedObjects =
+                        concatMap preparedSnapshotObjectRefs prepared
+                          <> fmap
+                            CheckpointStore.checkpointObjectRef
+                            [ CheckpointStore.gcIntentObjectKey expectedIntent
+                            , CheckpointStore.gcReadyObjectKey readyKeyFixture
+                            , CheckpointStore.gcPublishedObjectKey readyKeyFixture
+                            ]
+                          <> [experimentGcFenceRef experimentHash]
+                      stageObjects =
+                        MinIOSubprocess.runMinIOSubprocess minioSettings $
                           traverse_
                             ( \(manifest, logicalBlobKey, payload) ->
                                 void
@@ -8632,430 +8501,615 @@ main = do
                                   )
                             )
                             inputs
-                          (_, executed) <-
-                            executeUnrootedFixtureGcPlan
+                      cleanupObjects =
+                        cleanupMinioObjects
+                          minioSettings
+                          "live GC event fixture"
+                          ownedObjects
+                  result <-
+                    LiveWorkflow.withOwnedCleanup cleanupObjects $ do
+                      -- Stage six manifests + blobs inside the cleanup scope so
+                      -- a partial write or later assertion cannot leak them.
+                      stageObjects
+                      LiveWorkflow.runLiveWorkflow
+                        workflow
+                        (liveSubprocessTransport pulsarSettings)
+                        backend
+                  completed <- requireCompletedLiveWorkflow "live GC workflow" result
+                  let envelope =
+                        RunContract.exactlyOneValue
+                          (LiveWorkflow.completedRunEvidence completed)
+                  ProtoGc.gcEventExperimentHash envelope @?= experimentHash
+                  ProtoGc.gcEventManifestSha envelope
+                    @?= CheckpointStore.gcReapedManifestSha expectedGcEvent
+                  ProtoGc.gcEventReapedObjectKeys envelope
+                    @?= CheckpointStore.gcReapedObjectKeys expectedGcEvent
+                  assertBool
+                    "published GC event includes the exact snapshot commit"
+                    ( any
+                        ("/committed.cbor" `Text.isSuffixOf`)
+                        (ProtoGc.gcEventReapedObjectKeys envelope)
+                    )
+                  ProtoGc.gcEventId envelope @?= CheckpointStore.gcEventId expectedGcEvent
+                  ProtoGc.gcEventStepAtReap envelope @?= 1
+                  ProtoGc.gcEventSubstrate envelope
+                    @?= substrate
+            , testCase
+                "live GC republishes a recovered durable ready event with its first lane and timestamp (Phase 262)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      minioSettings =
+                        MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                      pulsarSettings =
+                        PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      substrateText = renderSubstrate substrate
+                      topic = topologyTopic GcEventRoute substrate
+                      firstReadyTimestamp = 1_700_000_000_000_000_262
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash = "live-gc-ready-recovery-" <> uniqueSuffix
+                      subscription = "live-gc-ready-recovery-sub-" <> uniqueSuffix
+                      steps = [1 .. 6] :: [Int]
+                      payloadFor stepIdx = Checkpoint.encodeJmw1 [fromIntegral stepIdx]
+                      inputFor stepIdx =
+                        let payload = payloadFor stepIdx
+                            logicalBlobKey =
+                              Checkpoint.blobKey
+                                experimentHash
+                                (WeightCodec.jmw1ContentSha payload)
+                            manifest =
+                              (Checkpoint.emptyManifest "recovered-ready" experimentHash [])
+                                { Checkpoint.manifestStep = fromIntegral stepIdx
+                                , Checkpoint.manifestTensors =
+                                    [ Checkpoint.TensorBlob
+                                        ("dense.weight.step" <> Text.pack (show stepIdx))
+                                        [1]
+                                        logicalBlobKey
+                                    ]
+                                }
+                         in (manifest, logicalBlobKey, payload)
+                      inputs = fmap inputFor steps
+                  prepared <-
+                    traverse
+                      ( \(manifest, logicalBlobKey, payload) ->
+                          requirePreparedCandidateSnapshot
+                            manifest
+                            [(logicalBlobKey, payload)]
+                      )
+                      inputs
+                  let manifests = fmap CheckpointStore.preparedSnapshotManifest prepared
+                      recoveryPlan =
+                        CheckpointStore.buildGcPlan
+                          experimentHash
+                          (CheckpointStore.LastN 5)
+                          manifests
+                          []
+                  (recoveryIntent, recoveryEvent) <-
+                    case CheckpointStore.gcPlanIntents recoveryPlan of
+                      [intent] ->
+                        pure
+                          ( intent
+                          , CheckpointStore.gcIntentEvent intent
+                          )
+                      intents ->
+                        assertFailureWithIO
+                          ("expected one recovery GC intent, got " <> show intents)
+                  let expectedReady =
+                        CheckpointStore.GcReadyEvent
+                          { CheckpointStore.gcReadyEvent = recoveryEvent
+                          , CheckpointStore.gcReadyEventId =
+                              CheckpointStore.gcIntentEventId recoveryIntent
+                          , CheckpointStore.gcReadySubstrate = substrateText
+                          , CheckpointStore.gcReadyTimestampNs = firstReadyTimestamp
+                          }
+                      ownedObjects =
+                        concatMap preparedSnapshotObjectRefs prepared
+                          <> fmap
+                            CheckpointStore.checkpointObjectRef
+                            [ CheckpointStore.gcIntentObjectKey recoveryIntent
+                            , CheckpointStore.gcReadyObjectKey expectedReady
+                            , CheckpointStore.gcPublishedObjectKey expectedReady
+                            ]
+                          <> [experimentGcFenceRef experimentHash]
+                  binary <-
+                    locateJitmlBinary >>= \case
+                      Nothing ->
+                        assertFailureWithIO
+                          "jitml binary not found — needed for recovered-ready live GC test"
+                      Just value -> pure value
+                  repoRoot <- makeAbsolute "."
+                  let gcCmd =
+                        (subprocess binary ["internal", "gc", experimentHash])
+                          { JitML.Sub.Subprocess.subprocessWorkingDirectory =
+                              Just repoRoot
+                          }
+                      executableCommand = LiveWorkflow.ExecutableCommand gcCmd
+                      renderedGcCommand =
+                        LiveWorkflow.liveCommandCanonicalText executableCommand
+                  contractPlanId <-
+                    expectValidationSuccess (planIdFromCanonicalText renderedGcCommand)
+                  let contract =
+                        RunContract.exactlyOne
+                          "recovered-gc-ready-event"
+                          contractPlanId
+                      gcSubscription =
+                        subscriptionFixture topic subscription FromLatest Owned
+                      ingestGcEvent progress envelope
+                        | ProtoGc.gcEventExperimentHash envelope /= experimentHash =
+                            Right progress
+                        | otherwise =
+                            case RunContract.evidenceEvent
+                              contractPlanId
+                              "recovered-gc-ready-event"
+                              ()
+                              envelope of
+                              Failure errors -> Left (Text.pack (show errors))
+                              Success event ->
+                                Bifunctor.first
+                                  (Text.pack . show)
+                                  (RunContract.ingestEvent contract progress event)
+                      workflow =
+                        LiveWorkflow.LiveWorkflow
+                          { LiveWorkflow.liveWorkflowPlanId = contractPlanId
+                          , LiveWorkflow.liveWorkflowCommand = executableCommand
+                          , LiveWorkflow.liveWorkflowEventSource =
+                              LiveWorkflow.pulsarEventSource gcSubscription
+                          , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
+                          , LiveWorkflow.liveWorkflowIngest = ingestGcEvent
+                          , LiveWorkflow.liveWorkflowFinish = finishContract contract
+                          , LiveWorkflow.liveWorkflowRenderViolation = id
+                          }
+                      backend =
+                        executableCommandBackend
+                          contractPlanId
+                          ("gc-ready-recovery-" <> experimentHash)
+                          60
+                  withTemporaryMinioObjects
+                    minioSettings
+                    "live recovered-ready GC fixture"
+                    ownedObjects
+                    ( do
+                        -- Simulate a crash/broker outage after deletion and
+                        -- first-ready persistence but before Pulsar publication.
+                        seededReady <-
+                          MinIOSubprocess.runMinIOSubprocess minioSettings $ do
+                            traverse_
+                              ( \(manifest, logicalBlobKey, payload) ->
+                                  void
+                                    ( stageCandidateSnapshot
+                                        manifest
+                                        [(logicalBlobKey, payload)]
+                                    )
+                              )
+                              inputs
+                            (_, executed) <-
+                              executeUnrootedFixtureGcPlan
+                                experimentHash
+                                (CheckpointStore.LastN 5)
+                                recoveryPlan
+                            liftIO $ do
+                              length (CheckpointStore.gcCompletedExecutions executed) @?= 1
+                              CheckpointStore.gcExecutionFailures executed @?= []
+                            let completedIntents =
+                                  fmap
+                                    CheckpointStore.gcExecutionIntent
+                                    (CheckpointStore.gcCompletedExecutions executed)
+                            promoted <-
+                              CheckpointStore.promoteGcIntents
+                                substrateText
+                                firstReadyTimestamp
+                                completedIntents
+                            liftIO $ do
+                              CheckpointStore.gcPromotionFailures promoted @?= []
+                              CheckpointStore.gcPromotedReadyEvents promoted @?= [expectedReady]
+                            pure (CheckpointStore.gcPromotedReadyEvents promoted)
+                        seededReady @?= [expectedReady]
+                        result <-
+                          LiveWorkflow.runLiveWorkflow
+                            workflow
+                            (liveSubprocessTransport pulsarSettings)
+                            backend
+                        completed <-
+                          requireCompletedLiveWorkflow
+                            "live recovered-ready GC workflow"
+                            result
+                        let envelope =
+                              RunContract.exactlyOneValue
+                                (LiveWorkflow.completedRunEvidence completed)
+                        ProtoGc.gcEventId envelope
+                          @?= CheckpointStore.gcIntentEventId recoveryIntent
+                        ProtoGc.gcEventManifestSha envelope
+                          @?= CheckpointStore.gcReapedManifestSha recoveryEvent
+                        ProtoGc.gcEventReapedObjectKeys envelope
+                          @?= CheckpointStore.gcReapedObjectKeys recoveryEvent
+                        ProtoGc.gcEventSubstrate envelope @?= substrate
+                        ProtoGc.gcEventTimestampNs envelope @?= firstReadyTimestamp
+                        (readyAfterRecovery, publishedAfterRecovery) <-
+                          MinIOSubprocess.runMinIOSubprocess minioSettings $ do
+                            ready <- CheckpointStore.loadGcReadyEvents experimentHash
+                            published <- CheckpointStore.loadGcPublishedEvents experimentHash
+                            pure (ready, published)
+                        readyAfterRecovery @?= Right []
+                        publishedAfterRecovery @?= Right [expectedReady]
+                    )
+            , testCase
+                "live non-product V1 checkpoint is adopted but rejected by completed admission"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      minioSettings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash = "live-inference-" <> uniqueSuffix
+                      payload = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
+                      (manifest, completedWitness, blobObjectKey) =
+                        completedLegacySnapshotForPayload
+                          "m1"
+                          experimentHash
+                          "dense.weight"
+                          [2, 2]
+                          1
+                          [("validation_accuracy", 0.9)]
+                          payload
+                  prepared <-
+                    requirePreparedCompletedSnapshot
+                      manifest
+                      [(blobObjectKey, payload)]
+                  let stageCheckpoint =
+                        MinIOSubprocess.runMinIOSubprocess minioSettings $ do
+                          writeResult <-
+                            CheckpointStore.writeCompletedCheckpointSnapshotWithMinIO
+                              Nothing
+                              completedWitness
+                              manifest
+                              [(blobObjectKey, payload)]
+                          liftIO $ case writeResult of
+                            Left err ->
+                              assertFailure ("checkpoint write failed: " <> show err)
+                            Right _ -> pure ()
+                      cleanupCheckpoint =
+                        cleanupMinioObjects
+                          minioSettings
+                          "live inference checkpoint fixture"
+                          ( preparedSnapshotObjectRefs prepared
+                              <> [ CheckpointStore.checkpointObjectRef
+                                     (Checkpoint.latestPointerKey experimentHash)
+                                 , experimentGcFenceRef experimentHash
+                                 ]
+                          )
+                  withOwnedScenarioCleanup
+                    "live legacy completed checkpoint"
+                    cleanupCheckpoint
+                    $ do
+                      stageCheckpoint
+                      admission <-
+                        MinIOSubprocess.runMinIOSubprocess
+                          minioSettings
+                          (CheckpointStore.admitLatestCompletedCheckpoint experimentHash)
+                      case admission of
+                        Left
+                          ( CheckpointStore.AdmissionCompletedV1ProductRowRequired
+                              rejectedExperiment
+                            )
+                            | rejectedExperiment == experimentHash -> pure ()
+                        Left err ->
+                          assertFailure
+                            ("expected non-product V1 admission rejection, got: " <> show err)
+                        Right _ ->
+                          assertFailure
+                            "legacy V1 checkpoint unexpectedly became inference-admitted"
+            , testCase "live tune trial persist + replay round-trip (Sprint 13.10)" $ do
+                publication <- requireLivePublication
+                let edgePort = Publication.publicationEdgePort publication
+                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                uniqueSuffix <- pickRandomSuffix
+                let experimentHash = "live-tune-" <> uniqueSuffix
+                    seeds = [101, 102, 103]
+                    transcripts =
+                      zipWith
+                        ( \seed trialIndex ->
+                            Tune.terminalTrialTranscript
                               experimentHash
-                              (CheckpointStore.LastN 5)
-                              recoveryPlan
-                          liftIO $ do
-                            length (CheckpointStore.gcCompletedExecutions executed) @?= 1
-                            CheckpointStore.gcExecutionFailures executed @?= []
-                          let completedIntents =
-                                fmap
-                                  CheckpointStore.gcExecutionIntent
-                                  (CheckpointStore.gcCompletedExecutions executed)
-                          promoted <-
-                            CheckpointStore.promoteGcIntents
-                              substrateText
-                              firstReadyTimestamp
-                              completedIntents
-                          liftIO $ do
-                            CheckpointStore.gcPromotionFailures promoted @?= []
-                            CheckpointStore.gcPromotedReadyEvents promoted @?= [expectedReady]
-                          pure (CheckpointStore.gcPromotedReadyEvents promoted)
-                      seededReady @?= [expectedReady]
+                              seed
+                              (Tune.trialObjectiveResult Tune.Grid trialIndex)
+                        )
+                        seeds
+                        [0 ..]
+                    trialRefs =
+                      fmap
+                        ( ObjectRef (BucketName "jitml-trials")
+                            . ObjectKey
+                            . Tune.trialStorageKey experimentHash
+                        )
+                        seeds
+                withTemporaryMinioObjects
+                  settings
+                  "live Tune replay fixture"
+                  trialRefs
+                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                      -- Persist each trial transcript through the production
+                      -- HasMinIO instance; the resulting ETag is opaque and just
+                      -- needs to be `Right`.
+                      mapM_
+                        ( \transcript -> do
+                            written <- TuneResume.persistTrialTranscript transcript
+                            liftIO $ case written of
+                              Right _ -> pure ()
+                              Left err ->
+                                assertFailure
+                                  ( "persistTrialTranscript failed live for seed "
+                                      <> show (Tune.transcriptTrialSeed transcript)
+                                      <> ": "
+                                      <> show err
+                                  )
+                        )
+                        transcripts
+                      -- Replay the sweep and assert the round-trip matches.
+                      outcome <- TuneResume.replaySweep experimentHash seeds
+                      liftIO $ do
+                        TuneResume.resumedSeeds outcome @?= seeds
+                        TuneResume.resumeReadFailures outcome @?= []
+                        TuneResume.resumedTrials outcome @?= transcripts
+                  )
+            , testCase
+                "live daemon dispatches resolved Tune plan and emits contract-complete events (Sprint 9.17 / 13.10 / 12.12)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      pulsarSettings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      commandTopic = topologyTopic TuneCommandRoute substrate
+                      eventTopic = topologyTopic TuneEventRoute substrate
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash =
+                        Text.take 16 ("tune" <> uniqueSuffix <> "abcdef0123456789")
+                      subscription = "live-tune-event-sub-" <> uniqueSuffix
+                      (start, plan) =
+                        -- Completion is held to the unchanged ProductRow
+                        -- best-objective bar, so execute the registered MNIST
+                        -- schedule used by the product publisher. The former
+                        -- two-trial, one-update smoke produced two 0.5 objectives
+                        -- and correctly could not mint CompletedTraining.
+                        preparedStartSweep
+                          (registeredTuningStartSweep substrate experimentHash)
+                      command = ProtoTune.TuneStart start
+                      expectedJobName = "jitml-tune-" <> experimentHash
+                      expectedPlanId = planIdText (tuningPlanId plan)
+                      expectedPromotions = quantityValue (tuningPlanPromotions plan)
+                      expectedTrials = quantityValue (tuningPlanTrials plan)
+                  ProtoTune.ssPlanId start @?= expectedPlanId
+                  ProtoTune.ssExperimentHash start
+                    @?= runPlanExperimentId (tuningPlanRunPlan plan)
+                  fromIntegral (ProtoTune.ssTrialBudget start) @?= expectedTrials
+                  fromIntegral (ProtoTune.ssPromotions start) @?= expectedPromotions
+                  assertBool
+                    "prepared StartSweep must carry a canonical resolved plan"
+                    (not (Text.null (ProtoTune.ssResolvedPlan start)))
+                  case substrate of
+                    AppleSilicon -> do
+                      assertAppleHostForwardingSmoke
+                        pulsarSettings
+                        commandTopic
+                        (topologyTopic TuneHostCommandRoute AppleSilicon)
+                        ("live-tune-host-command-sub-" <> uniqueSuffix)
+                        experimentHash
+                        command
+                        (publishThroughCursorOrFail commandTopic "StartSweep")
+                        20
+                      assertJobDoesNotAppear expectedJobName 5
+                    _ -> do
+                      let contract = tuningCompletionContract plan
+                          eventSubscription =
+                            subscriptionFixture eventTopic subscription FromLatest Owned
+                          workflow =
+                            LiveWorkflow.LiveWorkflow
+                              { LiveWorkflow.liveWorkflowPlanId = tuningPlanId plan
+                              , LiveWorkflow.liveWorkflowCommand =
+                                  LiveWorkflow.ProtocolCommand commandTopic command
+                              , LiveWorkflow.liveWorkflowEventSource =
+                                  LiveWorkflow.pulsarEventSource eventSubscription
+                              , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
+                              , LiveWorkflow.liveWorkflowIngest = ingestTuneEvent plan
+                              , LiveWorkflow.liveWorkflowFinish = finishContract contract
+                              , LiveWorkflow.liveWorkflowRenderViolation = Text.pack . show
+                              }
+                          backend =
+                            clusterJobBackend
+                              (tuningPlanId plan)
+                              expectedJobName
+                              600
+                              600
                       result <-
                         LiveWorkflow.runLiveWorkflow
                           workflow
-                          (liveSubprocessTransport pulsarSettings)
+                          (livePulsarTransport pulsarSettings)
                           backend
-                      completed <-
-                        requireCompletedLiveWorkflow
-                          "live recovered-ready GC workflow"
-                          result
-                      let envelope =
-                            RunContract.exactlyOneValue
-                              (LiveWorkflow.completedRunEvidence completed)
-                      ProtoGc.gcEventId envelope
-                        @?= CheckpointStore.gcIntentEventId recoveryIntent
-                      ProtoGc.gcEventManifestSha envelope
-                        @?= CheckpointStore.gcReapedManifestSha recoveryEvent
-                      ProtoGc.gcEventReapedObjectKeys envelope
-                        @?= CheckpointStore.gcReapedObjectKeys recoveryEvent
-                      ProtoGc.gcEventSubstrate envelope @?= substrate
-                      ProtoGc.gcEventTimestampNs envelope @?= firstReadyTimestamp
-                      (readyAfterRecovery, publishedAfterRecovery) <-
-                        MinIOSubprocess.runMinIOSubprocess minioSettings $ do
-                          ready <- CheckpointStore.loadGcReadyEvents experimentHash
-                          published <- CheckpointStore.loadGcPublishedEvents experimentHash
-                          pure (ready, published)
-                      readyAfterRecovery @?= Right []
-                      publishedAfterRecovery @?= Right [expectedReady]
-                  )
-          , testCase
-              "live non-product V1 checkpoint is adopted but rejected by completed admission"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    minioSettings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                uniqueSuffix <- pickRandomSuffix
-                let experimentHash = "live-inference-" <> uniqueSuffix
-                    payload = Checkpoint.encodeJmw1 [1.0, 2.0, 3.0, 4.0]
-                    (manifest, completedWitness, blobObjectKey) =
-                      completedLegacySnapshotForPayload
-                        "m1"
+                      completed <- requireCompletedLiveWorkflow "live Tune workflow" result
+                      let completion = LiveWorkflow.completedRunEvidence completed
+                          sweep = tuningCompletedSweep completion
+                      Map.size (tuningCompletedTrials completion)
+                        @?= fromIntegral expectedTrials
+                      fromIntegral (tuningSweepTrialsPromoted sweep)
+                        @?= expectedPromotions
+                      fromIntegral (tuningSweepTrialsCompleted sweep)
+                        @?= expectedTrials
+            , testCase
+                "live daemon dispatches resolved AlphaZero plan and emits contract-complete events (Sprint 9.17)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      pulsarSettings =
+                        PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
+                      substrate = Publication.publicationSubstrate publication
+                      commandTopic = topologyTopic RlCommandRoute substrate
+                      eventTopic = topologyTopic RlEventRoute substrate
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash =
+                        Text.take 16 ("liveaz" <> uniqueSuffix <> "abcdef0123456789")
+                      subscription = "live-alphazero-event-sub-" <> uniqueSuffix
+                      (start, plan) =
+                        preparedStartAlphaZero
+                          ProtoRl.StartAlphaZeroRun
+                            { ProtoRl.sazSubstrate = substrate
+                            , ProtoRl.sazExperimentHash = experimentHash
+                            , ProtoRl.sazPlanId = ""
+                            , ProtoRl.sazResolvedPlan = ""
+                            , ProtoRl.sazGame = "connect4"
+                            , ProtoRl.sazGenerations = 1
+                            , ProtoRl.sazSelfPlayGames = 1
+                            , ProtoRl.sazMctsSimulationsPerMove = 1
+                            , ProtoRl.sazMaxPlies = 2
+                            , ProtoRl.sazOptimizerUpdates = 1
+                            , ProtoRl.sazArenaGames = 1
+                            , ProtoRl.sazSeed = 23
+                            }
+                      command = ProtoRl.RlStartAlphaZero start
+                      expectedJobName = "jitml-alphazero-" <> experimentHash
+                  case substrate of
+                    AppleSilicon -> do
+                      assertAppleHostForwardingSmoke
+                        pulsarSettings
+                        commandTopic
+                        (topologyTopic RlHostCommandRoute AppleSilicon)
+                        ("live-alphazero-host-command-sub-" <> uniqueSuffix)
                         experimentHash
-                        "dense.weight"
-                        [2, 2]
-                        1
-                        [("validation_accuracy", 0.9)]
-                        payload
-                prepared <-
-                  requirePreparedCompletedSnapshot
-                    manifest
-                    [(blobObjectKey, payload)]
-                let stageCheckpoint =
-                      MinIOSubprocess.runMinIOSubprocess minioSettings $ do
-                        writeResult <-
-                          CheckpointStore.writeCompletedCheckpointSnapshotWithMinIO
-                            Nothing
-                            completedWitness
-                            manifest
-                            [(blobObjectKey, payload)]
-                        liftIO $ case writeResult of
-                          Left err ->
-                            assertFailure ("checkpoint write failed: " <> show err)
-                          Right _ -> pure ()
-                    cleanupCheckpoint =
-                      cleanupMinioObjects
-                        minioSettings
-                        "live inference checkpoint fixture"
-                        ( preparedSnapshotObjectRefs prepared
-                            <> [ CheckpointStore.checkpointObjectRef
-                                   (Checkpoint.latestPointerKey experimentHash)
-                               , experimentGcFenceRef experimentHash
-                               ]
-                        )
-                withOwnedScenarioCleanup
-                  "live legacy completed checkpoint"
-                  cleanupCheckpoint
-                  $ do
-                    stageCheckpoint
-                    admission <-
-                      MinIOSubprocess.runMinIOSubprocess
-                        minioSettings
-                        (CheckpointStore.admitLatestCompletedCheckpoint experimentHash)
-                    case admission of
-                      Left
-                        ( CheckpointStore.AdmissionCompletedV1ProductRowRequired
-                            rejectedExperiment
-                          )
-                          | rejectedExperiment == experimentHash -> pure ()
-                      Left err ->
-                        assertFailure
-                          ("expected non-product V1 admission rejection, got: " <> show err)
-                      Right _ ->
-                        assertFailure
-                          "legacy V1 checkpoint unexpectedly became inference-admitted"
-          , testCase "live tune trial persist + replay round-trip (Sprint 13.10)" $ do
-              publication <- requireLivePublication
-              let edgePort = Publication.publicationEdgePort publication
-                  settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-              uniqueSuffix <- pickRandomSuffix
-              let experimentHash = "live-tune-" <> uniqueSuffix
-                  seeds = [101, 102, 103]
-                  transcripts =
-                    zipWith
-                      ( \seed trialIndex ->
-                          Tune.terminalTrialTranscript
-                            experimentHash
-                            seed
-                            (Tune.trialObjectiveResult Tune.Grid trialIndex)
-                      )
-                      seeds
-                      [0 ..]
-                  trialRefs =
-                    fmap
-                      ( ObjectRef (BucketName "jitml-trials")
-                          . ObjectKey
-                          . Tune.trialStorageKey experimentHash
-                      )
-                      seeds
-              withTemporaryMinioObjects
-                settings
-                "live Tune replay fixture"
-                trialRefs
-                ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                    -- Persist each trial transcript through the production
-                    -- HasMinIO instance; the resulting ETag is opaque and just
-                    -- needs to be `Right`.
-                    mapM_
-                      ( \transcript -> do
-                          written <- TuneResume.persistTrialTranscript transcript
-                          liftIO $ case written of
-                            Right _ -> pure ()
-                            Left err ->
-                              assertFailure
-                                ( "persistTrialTranscript failed live for seed "
-                                    <> show (Tune.transcriptTrialSeed transcript)
-                                    <> ": "
-                                    <> show err
-                                )
-                      )
-                      transcripts
-                    -- Replay the sweep and assert the round-trip matches.
-                    outcome <- TuneResume.replaySweep experimentHash seeds
-                    liftIO $ do
-                      TuneResume.resumedSeeds outcome @?= seeds
-                      TuneResume.resumeReadFailures outcome @?= []
-                      TuneResume.resumedTrials outcome @?= transcripts
-                )
-          , testCase
-              "live daemon dispatches resolved Tune plan and emits contract-complete events (Sprint 9.17 / 13.10 / 12.12)"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    pulsarSettings = PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                    substrate = Publication.publicationSubstrate publication
-                    commandTopic = topologyTopic TuneCommandRoute substrate
-                    eventTopic = topologyTopic TuneEventRoute substrate
-                uniqueSuffix <- pickRandomSuffix
-                let experimentHash =
-                      Text.take 16 ("tune" <> uniqueSuffix <> "abcdef0123456789")
-                    subscription = "live-tune-event-sub-" <> uniqueSuffix
-                    (start, plan) =
-                      -- Completion is held to the unchanged ProductRow
-                      -- best-objective bar, so execute the registered MNIST
-                      -- schedule used by the product publisher. The former
-                      -- two-trial, one-update smoke produced two 0.5 objectives
-                      -- and correctly could not mint CompletedTraining.
-                      preparedStartSweep
-                        (registeredTuningStartSweep substrate experimentHash)
-                    command = ProtoTune.TuneStart start
-                    expectedJobName = "jitml-tune-" <> experimentHash
-                    expectedPlanId = planIdText (tuningPlanId plan)
-                    expectedPromotions = quantityValue (tuningPlanPromotions plan)
-                    expectedTrials = quantityValue (tuningPlanTrials plan)
-                ProtoTune.ssPlanId start @?= expectedPlanId
-                ProtoTune.ssExperimentHash start
-                  @?= runPlanExperimentId (tuningPlanRunPlan plan)
-                fromIntegral (ProtoTune.ssTrialBudget start) @?= expectedTrials
-                fromIntegral (ProtoTune.ssPromotions start) @?= expectedPromotions
-                assertBool
-                  "prepared StartSweep must carry a canonical resolved plan"
-                  (not (Text.null (ProtoTune.ssResolvedPlan start)))
-                case substrate of
-                  AppleSilicon -> do
-                    assertAppleHostForwardingSmoke
-                      pulsarSettings
-                      commandTopic
-                      (topologyTopic TuneHostCommandRoute AppleSilicon)
-                      ("live-tune-host-command-sub-" <> uniqueSuffix)
-                      experimentHash
-                      command
-                      (publishThroughCursorOrFail commandTopic "StartSweep")
-                      20
-                    assertJobDoesNotAppear expectedJobName 5
-                  _ -> do
-                    let contract = tuningCompletionContract plan
-                        eventSubscription =
-                          subscriptionFixture eventTopic subscription FromLatest Owned
-                        workflow =
-                          LiveWorkflow.LiveWorkflow
-                            { LiveWorkflow.liveWorkflowPlanId = tuningPlanId plan
-                            , LiveWorkflow.liveWorkflowCommand =
-                                LiveWorkflow.ProtocolCommand commandTopic command
-                            , LiveWorkflow.liveWorkflowEventSource =
-                                LiveWorkflow.pulsarEventSource eventSubscription
-                            , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
-                            , LiveWorkflow.liveWorkflowIngest = ingestTuneEvent plan
-                            , LiveWorkflow.liveWorkflowFinish = finishContract contract
-                            , LiveWorkflow.liveWorkflowRenderViolation = Text.pack . show
-                            }
-                        backend =
-                          clusterJobBackend
-                            (tuningPlanId plan)
-                            expectedJobName
-                            600
-                            600
-                    result <-
-                      LiveWorkflow.runLiveWorkflow
-                        workflow
-                        (livePulsarTransport pulsarSettings)
-                        backend
-                    completed <- requireCompletedLiveWorkflow "live Tune workflow" result
-                    let completion = LiveWorkflow.completedRunEvidence completed
-                        sweep = tuningCompletedSweep completion
-                    Map.size (tuningCompletedTrials completion)
-                      @?= fromIntegral expectedTrials
-                    fromIntegral (tuningSweepTrialsPromoted sweep)
-                      @?= expectedPromotions
-                    fromIntegral (tuningSweepTrialsCompleted sweep)
-                      @?= expectedTrials
-          , testCase
-              "live daemon dispatches resolved AlphaZero plan and emits contract-complete events (Sprint 9.17)"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    pulsarSettings =
-                      PulsarWebSocketSubprocess.pulsarSettingsForLocalEdge edgePort
-                    substrate = Publication.publicationSubstrate publication
-                    commandTopic = topologyTopic RlCommandRoute substrate
-                    eventTopic = topologyTopic RlEventRoute substrate
-                uniqueSuffix <- pickRandomSuffix
-                let experimentHash =
-                      Text.take 16 ("liveaz" <> uniqueSuffix <> "abcdef0123456789")
-                    subscription = "live-alphazero-event-sub-" <> uniqueSuffix
-                    (start, plan) =
-                      preparedStartAlphaZero
-                        ProtoRl.StartAlphaZeroRun
-                          { ProtoRl.sazSubstrate = substrate
-                          , ProtoRl.sazExperimentHash = experimentHash
-                          , ProtoRl.sazPlanId = ""
-                          , ProtoRl.sazResolvedPlan = ""
-                          , ProtoRl.sazGame = "connect4"
-                          , ProtoRl.sazGenerations = 1
-                          , ProtoRl.sazSelfPlayGames = 1
-                          , ProtoRl.sazMctsSimulationsPerMove = 1
-                          , ProtoRl.sazMaxPlies = 2
-                          , ProtoRl.sazOptimizerUpdates = 1
-                          , ProtoRl.sazArenaGames = 1
-                          , ProtoRl.sazSeed = 23
+                        command
+                        (publishThroughCursorOrFail commandTopic "StartAlphaZeroRun")
+                        20
+                      assertJobDoesNotAppear expectedJobName 5
+                    _ -> do
+                      let contract = alphaZeroCompletionContract plan
+                          eventSubscription =
+                            subscriptionFixture eventTopic subscription FromLatest Owned
+                          workflow =
+                            LiveWorkflow.LiveWorkflow
+                              { LiveWorkflow.liveWorkflowPlanId = alphaZeroPlanId plan
+                              , LiveWorkflow.liveWorkflowCommand =
+                                  LiveWorkflow.ProtocolCommand commandTopic command
+                              , LiveWorkflow.liveWorkflowEventSource =
+                                  LiveWorkflow.pulsarEventSource eventSubscription
+                              , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
+                              , LiveWorkflow.liveWorkflowIngest = ingestAlphaZeroEvent plan
+                              , LiveWorkflow.liveWorkflowFinish = finishContract contract
+                              , LiveWorkflow.liveWorkflowRenderViolation = Text.pack . show
+                              }
+                          backend =
+                            clusterJobBackend
+                              (alphaZeroPlanId plan)
+                              expectedJobName
+                              180
+                              180
+                      result <-
+                        LiveWorkflow.runLiveWorkflow
+                          workflow
+                          (livePulsarTransport pulsarSettings)
+                          backend
+                      _ <- requireCompletedLiveWorkflow "live AlphaZero workflow" result
+                      pure ()
+            , testCase
+                "live SelfPlayBuffer MinIO round-trip via writeSelfPlayBuffer / readSelfPlayBuffer (Sprint 13.9)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                  uniqueSuffix <- pickRandomSuffix
+                  let experimentHash = "live-selfplay-" <> uniqueSuffix
+                      -- Use a tiny self-play config so the buffer write
+                      -- finishes in milliseconds on the live cluster.
+                      config =
+                        SelfPlay.defaultSelfPlayConfig
+                          { SelfPlay.selfPlayGamesPerGeneration = 2
+                          , SelfPlay.selfPlaySimulationsPerMove = 4
+                          , SelfPlay.selfPlayMaxPlies = 6
+                          , SelfPlay.selfPlaySeed = 17
+                          , SelfPlay.selfPlayActionSpace = 7
                           }
-                    command = ProtoRl.RlStartAlphaZero start
-                    expectedJobName = "jitml-alphazero-" <> experimentHash
-                case substrate of
-                  AppleSilicon -> do
-                    assertAppleHostForwardingSmoke
-                      pulsarSettings
-                      commandTopic
-                      (topologyTopic RlHostCommandRoute AppleSilicon)
-                      ("live-alphazero-host-command-sub-" <> uniqueSuffix)
-                      experimentHash
-                      command
-                      (publishThroughCursorOrFail commandTopic "StartAlphaZeroRun")
-                      20
-                    assertJobDoesNotAppear expectedJobName 5
-                  _ -> do
-                    let contract = alphaZeroCompletionContract plan
-                        eventSubscription =
-                          subscriptionFixture eventTopic subscription FromLatest Owned
-                        workflow =
-                          LiveWorkflow.LiveWorkflow
-                            { LiveWorkflow.liveWorkflowPlanId = alphaZeroPlanId plan
-                            , LiveWorkflow.liveWorkflowCommand =
-                                LiveWorkflow.ProtocolCommand commandTopic command
-                            , LiveWorkflow.liveWorkflowEventSource =
-                                LiveWorkflow.pulsarEventSource eventSubscription
-                            , LiveWorkflow.liveWorkflowInitialProgress = initialProgress contract
-                            , LiveWorkflow.liveWorkflowIngest = ingestAlphaZeroEvent plan
-                            , LiveWorkflow.liveWorkflowFinish = finishContract contract
-                            , LiveWorkflow.liveWorkflowRenderViolation = Text.pack . show
-                            }
-                        backend =
-                          clusterJobBackend
-                            (alphaZeroPlanId plan)
-                            expectedJobName
-                            180
-                            180
-                    result <-
-                      LiveWorkflow.runLiveWorkflow
-                        workflow
-                        (livePulsarTransport pulsarSettings)
-                        backend
-                    _ <- requireCompletedLiveWorkflow "live AlphaZero workflow" result
-                    pure ()
-          , testCase
-              "live SelfPlayBuffer MinIO round-trip via writeSelfPlayBuffer / readSelfPlayBuffer (Sprint 13.9)"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                uniqueSuffix <- pickRandomSuffix
-                let experimentHash = "live-selfplay-" <> uniqueSuffix
-                    -- Use a tiny self-play config so the buffer write
-                    -- finishes in milliseconds on the live cluster.
-                    config =
-                      SelfPlay.defaultSelfPlayConfig
-                        { SelfPlay.selfPlayGamesPerGeneration = 2
-                        , SelfPlay.selfPlaySimulationsPerMove = 4
-                        , SelfPlay.selfPlayMaxPlies = 6
-                        , SelfPlay.selfPlaySeed = 17
-                        , SelfPlay.selfPlayActionSpace = 7
-                        }
-                    buffer = SelfPlay.runSelfPlay config
-                    contentHash = SelfPlay.bufferTranscriptHash buffer
-                    bufferRef =
-                      ObjectRef
-                        (BucketName "jitml-checkpoints")
-                        (ObjectKey ("jitml-checkpoints/" <> experimentHash <> "/selfplay/" <> contentHash <> ".cbor"))
-                withTemporaryMinioObjects
-                  settings
-                  "live SelfPlay buffer fixture"
-                  [bufferRef]
-                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                      writeResult <- SelfPlay.writeSelfPlayBuffer experimentHash buffer
-                      liftIO $ case writeResult of
-                        Right _ -> pure ()
-                        Left err ->
-                          assertFailure
-                            ("writeSelfPlayBuffer failed live: " <> show err)
-                      readResult <- SelfPlay.readSelfPlayBuffer experimentHash contentHash
-                      liftIO $ case readResult of
-                        Right roundTripped -> roundTripped @?= buffer
-                        Left err ->
-                          assertFailure
-                            ("readSelfPlayBuffer failed live: " <> Text.unpack err)
-                  )
-          , testCase
-              "live AlphaZero generation drive: self-play + training, then .jmw1 weight checkpoint round-trips through live MinIO (Sprint 13.9)"
-              $ do
-                publication <- requireLivePublication
-                let edgePort = Publication.publicationEdgePort publication
-                    settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
-                uniqueSuffix <- pickRandomSuffix
-                -- Run one real generation: self-play sample generation +
-                -- gradient training + an arena evaluation against the uniform
-                -- opponent. Small knobs keep it to a few seconds on the live
-                -- cluster while exercising the production generation loop.
-                let net0 = PVN.initPolicyValueNet 43 7 16 29
-                    adam0 = PVN.initAdamFor net0
-                    generation = PVN.runOneGenerationOfSelfPlay net0 adam0 2 6 4 4 4 31
-                    trainedFlat = PVN.policyValueNetToFlat (PVN.genNet generation)
-                    experimentHash = "live-azgen-" <> uniqueSuffix
-                    objectKey = Checkpoint.blobKey experimentHash "azgen-weights"
-                    weightRef = CheckpointStore.checkpointObjectRef objectKey
-                    blob = ByteString.Lazy.toStrict (Checkpoint.encodeJmw1 trainedFlat)
-                assertBool
-                  "generation produced self-play training samples"
-                  (PVN.genSamplesCount generation > 0)
-                assertBool
-                  "arena win rate is a probability in [0, 1]"
-                  ( PVN.genArenaWinRate generation >= 0.0
-                      && PVN.genArenaWinRate generation <= 1.0
-                  )
-                withTemporaryMinioObjects
-                  settings
-                  "live AlphaZero generation checkpoint"
-                  [weightRef]
-                  ( MinIOSubprocess.runMinIOSubprocess settings $ do
-                      writeResult <- putBlobBytesIfAbsent weightRef blob
-                      requireTemporaryObjectWrite weightRef writeResult
-                      readResult <- minioReadBytes weightRef
-                      liftIO $ case readResult of
-                        Left err ->
-                          assertFailure
-                            ("live AlphaZero weight checkpoint read failed: " <> show err)
-                        Right bytes ->
-                          case Checkpoint.decodeJmw1 (ByteString.Lazy.fromStrict bytes) of
-                            Left err ->
-                              assertFailure
-                                ("decode .jmw1 from live MinIO failed: " <> Text.unpack err)
-                            Right reloadedFlat -> do
-                              -- The trained weights survive the live MinIO
-                              -- round-trip bit-for-bit and reload into the network.
-                              reloadedFlat @?= trainedFlat
-                              case PVN.loadPolicyValueNetWeights net0 reloadedFlat of
-                                Left err ->
-                                  assertFailure
-                                    ("loadPolicyValueNetWeights failed: " <> Text.unpack err)
-                                Right loaded ->
-                                  PVN.policyValueNetToFlat loaded @?= trainedFlat
-                  )
-          , GenericArsLiveControls.genericArsCliCase
-          , GenericArsLiveControls.genericArsDaemonCase
-          ]
-      ]
+                      buffer = SelfPlay.runSelfPlay config
+                      contentHash = SelfPlay.bufferTranscriptHash buffer
+                      bufferRef =
+                        ObjectRef
+                          (BucketName "jitml-checkpoints")
+                          (ObjectKey ("jitml-checkpoints/" <> experimentHash <> "/selfplay/" <> contentHash <> ".cbor"))
+                  withTemporaryMinioObjects
+                    settings
+                    "live SelfPlay buffer fixture"
+                    [bufferRef]
+                    ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                        writeResult <- SelfPlay.writeSelfPlayBuffer experimentHash buffer
+                        liftIO $ case writeResult of
+                          Right _ -> pure ()
+                          Left err ->
+                            assertFailure
+                              ("writeSelfPlayBuffer failed live: " <> show err)
+                        readResult <- SelfPlay.readSelfPlayBuffer experimentHash contentHash
+                        liftIO $ case readResult of
+                          Right roundTripped -> roundTripped @?= buffer
+                          Left err ->
+                            assertFailure
+                              ("readSelfPlayBuffer failed live: " <> Text.unpack err)
+                    )
+            , testCase
+                "live AlphaZero generation drive: self-play + training, then .jmw1 weight checkpoint round-trips through live MinIO (Sprint 13.9)"
+                $ do
+                  publication <- requireLivePublication
+                  let edgePort = Publication.publicationEdgePort publication
+                      settings = MinIOSubprocess.minioSettingsForLocalEdge edgePort
+                  uniqueSuffix <- pickRandomSuffix
+                  -- Run one real generation: self-play sample generation +
+                  -- gradient training + an arena evaluation against the uniform
+                  -- opponent. Small knobs keep it to a few seconds on the live
+                  -- cluster while exercising the production generation loop.
+                  let net0 = PVN.initPolicyValueNet 43 7 16 29
+                      adam0 = PVN.initAdamFor net0
+                      generation = PVN.runOneGenerationOfSelfPlay net0 adam0 2 6 4 4 4 31
+                      trainedFlat = PVN.policyValueNetToFlat (PVN.genNet generation)
+                      experimentHash = "live-azgen-" <> uniqueSuffix
+                      objectKey = Checkpoint.blobKey experimentHash "azgen-weights"
+                      weightRef = CheckpointStore.checkpointObjectRef objectKey
+                      blob = ByteString.Lazy.toStrict (Checkpoint.encodeJmw1 trainedFlat)
+                  assertBool
+                    "generation produced self-play training samples"
+                    (PVN.genSamplesCount generation > 0)
+                  assertBool
+                    "arena win rate is a probability in [0, 1]"
+                    ( PVN.genArenaWinRate generation >= 0.0
+                        && PVN.genArenaWinRate generation <= 1.0
+                    )
+                  withTemporaryMinioObjects
+                    settings
+                    "live AlphaZero generation checkpoint"
+                    [weightRef]
+                    ( MinIOSubprocess.runMinIOSubprocess settings $ do
+                        writeResult <- putBlobBytesIfAbsent weightRef blob
+                        requireTemporaryObjectWrite weightRef writeResult
+                        readResult <- minioReadBytes weightRef
+                        liftIO $ case readResult of
+                          Left err ->
+                            assertFailure
+                              ("live AlphaZero weight checkpoint read failed: " <> show err)
+                          Right bytes ->
+                            case Checkpoint.decodeJmw1 (ByteString.Lazy.fromStrict bytes) of
+                              Left err ->
+                                assertFailure
+                                  ("decode .jmw1 from live MinIO failed: " <> Text.unpack err)
+                              Right reloadedFlat -> do
+                                -- The trained weights survive the live MinIO
+                                -- round-trip bit-for-bit and reload into the network.
+                                reloadedFlat @?= trainedFlat
+                                case PVN.loadPolicyValueNetWeights net0 reloadedFlat of
+                                  Left err ->
+                                    assertFailure
+                                      ("loadPolicyValueNetWeights failed: " <> Text.unpack err)
+                                  Right loaded ->
+                                    PVN.policyValueNetToFlat loaded @?= trainedFlat
+                    )
+            , GenericArsLiveControls.genericArsCliCase
+            , GenericArsLiveControls.genericArsDaemonCase
+            ]
+        ]
+          <> TuningLiveControls.groups
+          <> SupervisedReadinessControls.groups
+      )
 
 canonicalStagedDatasetArtifacts
   :: [(Dataset.DatasetRef, Dataset.DatasetArtifact)]

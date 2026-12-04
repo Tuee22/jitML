@@ -67,6 +67,8 @@ Implement and verify actual host Metal placement, admission and cancellation, pr
 
 - Implement actual macOS host dispatch through the fixed Metal bridge and visible GPU; bind the native executable, bridge/runtime and host device identities to the invocation rather than treating a container probe as host execution.
 - Admit native heap/CPU and measured process/unified-memory growth alongside the named VM, cluster, client and helper budgets. Verify actual limits and reserve readers; Docker quotas are not a native Metal memory ceiling.
+- Decode Mac footprint and compressed memory without double counting, keep RSS distinct, and observe host pressure, swap and disk reserves separately. Validate missing/stale readings, failed-observation retention and owned-only bounded retirement against safe fixture thresholds and the actual host/VM boundary.
+- Observe effective project-VM node/pod limits, readiness and limit/OOM counters for the finite admitted cluster window, including client/helper coexistence and explicit helper and VM retirement.
 - Exercise finite host dispatch and owned cancellation. Wrong residency/device, absent bridge/runtime, stale reserve observations, duplicate ownership and cancellation of an unowned identity must fail with bounded retirement and retained terminal outcomes.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
@@ -87,8 +89,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 319.2: Metal numerical, storage and process controls
 
@@ -108,6 +109,9 @@ Implement and verify Metal numerical, storage and process controls, preserving a
 - Implement and exercise an actual host Metal cache miss, runtime MSL compilation and weight-dependent numerical execution, observing generated source/temporary/final paths and exact checkpoint publication/readback.
 - Exercise real host forwarding and observer disconnect/reconnect, then controlled supervisor/safety-owner loss and bounded family retirement. Missing host handoff, stale identities, fabricated device evidence and substituted artifact bytes must be rejected without losing original application state.
 - Audit retained retired-default-VM recovery data offline and verify replacement image/volume/host-state retention and restored readback under the policy below; retain failed migration evidence and never automatically start, recreate or purge the retired VM.
+- With known original application data, exercise the admitted project-VM lifecycle and restore, verify publication invalidation and helper retirement, and retain before/after and controlled-failure results without reconstructing missing evidence.
+- Exercise finite native-host subprocess controls for exact zero/nonzero and signal outcomes, bounded dual-stream capture, descendant escalation, observer reconnect and stale ownership. Preserve incomplete/partial receipts and the primary child failure across reader, renderer, diagnostic and cleanup failures without exhausting the host or signalling unrelated work.
+- Measure actual Metal producer roots and nested, temporary and final paths, recording longest paths/components and units; classify host and project-VM paths separately and preserve generated-output guard boundaries.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
 
@@ -127,8 +131,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 319.3: Affected scientific readiness and frozen-schema measurement producers
 
@@ -167,8 +170,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Required inherited detail
 

@@ -209,11 +209,6 @@ resolveNeuralTrainerRecipe plan =
                     { ContinuousTrainer.ctSeed = seed
                     , ContinuousTrainer.ctHidden = ContinuousTrainer.productContinuousHiddenUnits
                     , ContinuousTrainer.ctNumSteps = ProductBudget.scheduleFixedSteps schedule
-                    , ContinuousTrainer.ctActorLr =
-                        continuousActorLrFor
-                          variant
-                          envName
-                          (ContinuousTrainer.ctActorLr (ContinuousTrainer.defaultContinuousTrainConfig variant))
                     , ContinuousTrainer.ctMaxEpisodeSteps =
                         ProductBudget.scheduleFixedMaxEpisodeSteps schedule
                     , ContinuousTrainer.ctObsSize = RLSim.cEnvObservationSize environment
@@ -257,9 +252,6 @@ resolveNeuralTrainerRecipe plan =
   onPolicyEntropyCoefFor PpoTrainer.VariantTRPO _ = 0.0
   onPolicyEntropyCoefFor _ "mountain-car" = 0.05
   onPolicyEntropyCoefFor _ _ = 0.01
-  -- SAC/pendulum now warm-starts the actor from a swing-up controller and then
-  -- runs real SAC replay updates; an additional count bonus over-explores and
-  -- degrades the deterministic eval policy.
+  -- SAC-family rows learn their exploration from the policy's own entropy; an
+  -- additional count bonus over-explores and degrades the deterministic eval policy.
   continuousCountBetaFor _ _ = 0.0
-  continuousActorLrFor ContinuousTrainer.VariantSAC "pendulum" _ = 1.0e-10
-  continuousActorLrFor _ _ fallback = fallback

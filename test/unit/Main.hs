@@ -26,6 +26,7 @@ import Data.Aeson.KeyMap qualified as AesonKeyMap
 import Data.ByteString qualified as StrictByteString
 import Data.ByteString.Lazy qualified as ByteString
 import Data.Char (intToDigit, isDigit)
+import Data.Either (isLeft, isRight)
 import Data.Foldable (for_, toList, traverse_)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, isInfixOf, nub)
@@ -66,6 +67,7 @@ import System.Timeout (timeout)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.QuickCheck qualified as QuickCheck
 
+import AdmissionControls qualified
 import AlphaZeroEvaluation qualified
 import ArsAppliedStep qualified
 import ArsHostPhysicalAdmission qualified
@@ -73,22 +75,27 @@ import ArsHostRecordedData qualified
 import ArsRecordedEvidence qualified
 import ArsSingletonProducer qualified
 import BootstrapLifecycle qualified
+import CancellationControls qualified
 import CheckpointPublication qualified
 import CheckpointV1Admission qualified
 import ClusterLifecyclePublication qualified
 import ClusterLifecyclePurge qualified
 import ClusterLifecycleTarget qualified
+import ClusterObservationControls qualified
 import ClusterResourceBudget qualified
 import ClusterResourceNodes qualified
 import ClusterResourcePods qualified
 import ClusterResourceRendering qualified
 import ClusterResourceRuntime qualified
 import CriterionReviewData qualified
+import DispatchControls qualified
 import DqnEvaluationControls qualified
 import DurableStateTopology (durableStateTopologyTests)
+import GeneratedProducerControls qualified
 import GenericArsHostPublication qualified
 import GenericRlDeviceWitness qualified
 import GenericRlPhysicalControls qualified
+import HelperAdmissionControls qualified
 import InitialComparison qualified
 import JournalDerivedStatus qualified
 import LaneRegistration qualified
@@ -147,9 +154,12 @@ import NativeRlStoreLoadedReplay qualified
 import NativeRlStoredServing qualified
 import NativeScenarioReceiptData qualified
 import NativeSourceJournalV5 qualified
+import NodePodFitControls qualified
 import OffPolicyEvaluation qualified
 import OnPolicyEvaluation qualified
+import OnPolicyFailureCohort qualified
 import OnPolicyHorizon qualified
+import OwnedFamilyControls qualified
 import PVSnapshot qualified
 import PVSnapshotClaim qualified
 import PVSnapshotPosix qualified
@@ -163,19 +173,26 @@ import ProductBarProvenance qualified
 import ProductExperimentExactness qualified
 import ProductTruthScanner qualified
 import ProductTuneTranscript qualified
+import ProspectiveControls qualified
 import QualificationObjects qualified
+import RealnessControls qualified
 import ReconcileStamp qualified
 import RegressionStandardization qualified
 import RegressionTrainingOrder qualified
 import ReportMeasurements qualified
+import SacPolicyGradient qualified
+import ScopedReadinessControls qualified
 import ServedMetricVerification qualified
 import SupervisedCheckpointV2 qualified
 import SupervisedCohortExecution qualified
 import SupervisedCohortPlan qualified
+import SupervisedMemoryControls qualified
 import SupervisedQualification qualified
 import SupervisedQualificationPolicy qualified
 import SupervisedQualificationReceipt qualified
 import SupervisedTrainingSeed qualified
+import SupervisorControls qualified
+import TerminalOutcomeControls qualified
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase, (@?=))
 import TrainerConfiguration qualified
 import TrainerObservation qualified
@@ -192,6 +209,11 @@ import TrpoFisherControls
   , smallTrpoConfig
   )
 import TrpoFisherControls qualified
+import TrpoStageObservation qualified
+import TuningMemoryControls qualified
+import TuningReplayControls qualified
+import TuningRowControls qualified
+import VmLifecycleControls qualified
 
 import Data.Vector qualified as Vector
 import Data.Vector.Unboxed qualified
@@ -276,6 +298,7 @@ import JitML.Generated.Paths
   ( TrackedGeneratedPath (..)
   , trackingGeneratedPaths
   )
+import JitML.Generated.Producers qualified as Producers
 import JitML.Generated.Registry
   ( GeneratedSectionRule (..)
   , generatedSectionRules
@@ -447,6 +470,7 @@ import JitML.Sub.Stream
 import JitML.Sub.Subprocess (Subprocess (..), subprocess)
 import JitML.Substrate qualified as Substrate
 import JitML.Test.BrowserEvidenceJournal qualified as BrowserEvidenceJournal
+import JitML.Test.Command qualified as TestCommand
 import JitML.Test.DeviceWitnessFixture qualified as DeviceWitnessFixture
 import JitML.Test.HostWorkloadRegistry qualified as HostWorkloadRegistry
 import JitML.Test.InferenceBatch qualified as InferenceBatch
@@ -472,6 +496,7 @@ import JitML.Test.RunPlan qualified as RunPlanTest
 import JitML.Test.RuntimeState qualified as RuntimeStateTest
 import JitML.Test.ScenarioJournal qualified as ScenarioJournal
 import JitML.Test.TrainingMeasurement qualified as TrainingMeasurement
+import JitML.Test.ValidationEvidence qualified as ValidationEvidence
 import JitML.Test.WorkflowMatrix qualified as WorkflowMatrix
 import JitML.Test.Workload qualified as WorkloadTest
 import JitML.Test.WorkloadContract qualified as WorkloadContractTest
@@ -3112,7 +3137,41 @@ main =
         _ -> JournalDerivedStatus.withCliWorker unitTestMain
 
 unitTestMain :: IO ()
-unitTestMain =
+unitTestMain = do
+  inventoryIdentity <- lookupEnv "JITML_INVENTORY_TEST_IDENTITY"
+  case inventoryIdentity of
+    Just "1" -> do
+      path <- getExecutablePath
+      digest <- WeightCodec.jmw1ContentSha <$> ByteString.readFile path
+      CLIOutput.writeLineIO (ProductValidationRecord.inventoryTestMarker <> digest)
+    _ -> pure ()
+  vmProbeCommandArguments <- getArgs
+  let vmProbePattern = any (Text.isInfixOf "Phase 296." . Text.pack) vmProbeCommandArguments
+      vmProbeUnfiltered =
+        not
+          ( any
+              ( \argument ->
+                  argument == "-p" || "--pattern" `Text.isPrefixOf` Text.pack argument || argument == "--list-tests"
+              )
+              vmProbeCommandArguments
+          )
+  Control.Monad.when (inventoryIdentity == Just "1" && (vmProbePattern || vmProbeUnfiltered)) $ do
+    probeStamp <- ProductSource.computeVmProbeCodeStampIn "." >>= either (fail . Text.unpack) pure
+    CLIOutput.writeLineIO
+      (ProductSource.vmProbeCodeMarker <> ProductSource.vmProbeCodeSha256 probeStamp)
+  let clusterProbePattern = any (Text.isInfixOf "Phase 297.2" . Text.pack) vmProbeCommandArguments
+  Control.Monad.when (inventoryIdentity == Just "1" && (clusterProbePattern || vmProbeUnfiltered)) $ do
+    probeStamp <- ProductSource.computeClusterProbeCodeStampIn "." >>= either (fail . Text.unpack) pure
+    CLIOutput.writeLineIO
+      (ProductSource.clusterProbeCodeMarker <> ProductSource.vmProbeCodeSha256 probeStamp)
+  filesystemIdentity <- lookupEnv "JITML_FULL_FILESYSTEM_IDENTITY"
+  case filesystemIdentity of
+    Just "1" -> do
+      observed <- ValidationEvidence.probeConfiguredFilesystem
+      case observed of
+        Right digest -> CLIOutput.writeLineIO (ProductValidationRecord.filesystemTestMarker <> digest)
+        Left _ -> pure ()
+    _ -> pure ()
   defaultMain $
     testGroup
       "jitml-unit"
@@ -3135,6 +3194,111 @@ unitTestMain =
       , ProductAggregation.productAggregationTests
       , ProductBarProvenance.productBarProvenanceTests
       , JournalDerivedStatus.journalDerivedStatusTests
+      , OwnedFamilyControls.finiteExits
+      , OwnedFamilyControls.boundedCapture
+      , OwnedFamilyControls.ownershipIdentity
+      , OwnedFamilyControls.operationalPolicy
+      , OwnedFamilyControls.ownedRetirement
+      , OwnedFamilyControls.observerHandoff
+      , OwnedFamilyControls.captureFailures
+      , TerminalOutcomeControls.signalOutcomes
+      , TerminalOutcomeControls.captureStates
+      , TerminalOutcomeControls.partialReceiptFixtures
+      , TerminalOutcomeControls.failurePrecedence
+      , TerminalOutcomeControls.childRendering
+      , TerminalOutcomeControls.typedTerminalOutcomes
+      , TerminalOutcomeControls.failedObservation
+      , TerminalOutcomeControls.primaryFailureRetention
+      , TerminalOutcomeControls.atomicReceiptPublication
+      , AdmissionControls.measurementFixtures
+      , AdmissionControls.exclusiveOwnership
+      , AdmissionControls.boundedRetirement
+      , AdmissionControls.cgroupFixtures
+      , AdmissionControls.effectiveRuntime
+      , AdmissionControls.policyGeneration
+      , AdmissionControls.aggregateAdmission
+      , AdmissionControls.linuxReaders
+      , HelperAdmissionControls.helperAdmission
+      , HelperAdmissionControls.explicitVmLifecycle
+      , HelperAdmissionControls.helperFit
+      , VmLifecycleControls.preservationRefusals
+      , VmLifecycleControls.restoreReadback
+      , VmLifecycleControls.publicationInvalidated
+      , VmLifecycleControls.failureRetention
+      , VmLifecycleControls.stateAcrossTeardown
+      , VmLifecycleControls.originalProof
+      , VmLifecycleControls.recoveryReadback
+      , NodePodFitControls.arithmeticRefusals
+      , NodePodFitControls.profileDerivation
+      , NodePodFitControls.workloadPeaks
+      , ClusterObservationControls.observeCaps
+      , ClusterObservationControls.retireWindow
+      , ClusterObservationControls.effectiveLimits
+      , ClusterObservationControls.resourceRefusal
+      , DispatchControls.dispatchIdentity'
+      , DispatchControls.applePlans
+      , DispatchControls.nativeDispatch
+      , DispatchControls.nativeBudget
+      , CancellationControls.observerLoss
+      , CancellationControls.stopEscalation
+      , CancellationControls.exactCancellation
+      , CancellationControls.daemonIdentity
+      , SupervisorControls.attemptManifest
+      , SupervisorControls.handoffRecords
+      , SupervisorControls.reconnect
+      , SupervisorControls.observerOwnership
+      , SupervisorControls.finiteCleanup
+      , SupervisorControls.ownerStates
+      , SupervisorControls.captureOutcomes
+      , SupervisorControls.preserveState
+      , SupervisorControls.safetyLoss
+      , SupervisorControls.supervisionDeadline
+      , RealnessControls.negative
+      , RealnessControls.indirection
+      , RealnessControls.weights
+      , RealnessControls.cpuFoundation
+      , RealnessControls.scope
+      , RealnessControls.renamedFake
+      , RealnessControls.indirectionFake
+      , RealnessControls.exemption
+      , RealnessControls.authority
+      , RealnessControls.cpuControls
+      , RealnessControls.indirectionDetect
+      , RealnessControls.authorityKeys
+      , RealnessControls.behaviorPair
+      , RealnessControls.witnessBinding
+      , RealnessControls.typesMetrics
+      , RealnessControls.typesArchitecture
+      , RealnessControls.helperAliasImport
+      , ProspectiveControls.criteria245
+      , ProspectiveControls.criteria249
+      , ProspectiveControls.provenance
+      , ProspectiveControls.selfReference
+      , ProspectiveControls.policy
+      , ProspectiveControls.development
+      , ProspectiveControls.epochs
+      , ProspectiveControls.reader
+      , ProspectiveControls.criteria278
+      , ProspectiveControls.diagnosticReview
+      , ProspectiveControls.reviewKeying
+      , ProspectiveControls.reviewRefusals
+      , ProspectiveControls.statusReconcile
+      , SupervisedQualification.supervisedMemoryTests
+      , SupervisedMemoryControls.tests
+      , ScopedReadinessControls.tests
+      , ScopedReadinessControls.barVerdicts
+      , ScopedReadinessControls.catalogue
+      , TuningMemoryControls.residency
+      , TuningMemoryControls.semantics
+      , TuningMemoryControls.feature
+      , TuningMemoryControls.concurrency
+      , TuningMemoryControls.recheck
+      , TuningRowControls.completeRow
+      , TuningRowControls.changeImpact
+      , TuningRowControls.fullStanza
+      , TuningRowControls.provenance
+      , TuningReplayControls.replayOrder
+      , TuningReplayControls.replayEquality
       , ProductExperimentExactness.productExperimentExactnessTests
       , ProductTruthScanner.productTruthScannerTests
       , ProductTuneTranscript.productTuneTranscriptTests
@@ -3187,6 +3351,10 @@ unitTestMain =
       , NativeParentAttemptRetention.nativeParentAttemptRetentionTests
       , NativeQualificationGc.nativeQualificationGcTests
       , NativeRlExecution.nativeRlExecutionTests
+      , OnPolicyFailureCohort.onPolicyFailureCohortTests
+      , SacPolicyGradient.sacPolicyGradientTests
+      , TrpoStageObservation.trpoStageObservationTests
+      , NativeRlExecution.nativeStageDurationTests
       , NativeRlReplayRetention.nativeRlReplayRetentionTests
       , NativeQualificationPublication.nativeQualificationPublicationTests
       , NativeQualificationReference.nativeQualificationReferenceTests
@@ -3406,6 +3574,19 @@ unitTestMain =
                   "invalid --games value: \"0\"; expected an integer >= 1"
               )
       , testCase "substrateTestInvocations builds the right cabal lanes" $ do
+          let listing cases = Text.unlines (cases <> ["Test suite jitml-integration: PASS"])
+              localCase = "jitml-integration.local-topology: local fixture"
+              productCase = "jitml-integration.ProductRow authenticated integration evidence.matrix.row"
+          TestCommand.integrationSelectionRequiresProductScenario (listing [localCase]) @?= Right False
+          TestCommand.integrationSelectionRequiresProductScenario (listing [localCase, productCase])
+            @?= Right True
+          TestCommand.integrationSelectionRequiresProductScenario (listing [])
+            @?= Left "focused integration discovery selected no tests"
+          TestCommand.integrationSelectionRequiresProductScenario productCase
+            @?= Left "focused integration discovery did not complete successfully"
+          TestCommand.integrationSelectionRequiresProductScenario
+            (listing [localCase <> " ProductRow authenticated integration evidence.spoof"])
+            @?= Right False
           assertBool
             "integration ProductScenario rows must trigger the selected substrate runtime probe"
             ("jitml-integration" `elem` Report.substrateRuntimeStanzas)
@@ -4302,6 +4483,30 @@ unitTestMain =
                 ]
             )
             @?= []
+      , testCase "historical evidence accepts a one-way reference without a backlink" $
+          withSystemTempDirectory "jitml-historical-reference" $ \root -> do
+            let current =
+                  Text.unlines
+                    [ "# Current contract"
+                    , "**Status**: Authoritative source"
+                    , "**Supersedes**: N/A"
+                    , "**Referenced by**: N/A"
+                    , "**Generated sections**: none"
+                    , "> **Purpose**: Current contract."
+                    , ""
+                    , "## Historical evidence"
+                    , "The scoped result is retained in [history](history.md#retained-result)."
+                    ]
+                history = "# Historical evidence\n\n## Retained result\nScoped result.\n"
+                broken = Text.replace "history.md#retained-result" "history.md#missing-result" current
+            Text.IO.writeFile (root </> "current.md") current
+            Text.IO.writeFile (root </> "history.md") history
+            DocsCheck.checkDocumentMetadataText "current.md" current @?= []
+            DocsCheck.checkLocalLinkTargets root "current.md" current >>= (@?= [])
+            DocsCheck.checkLocalLinkAnchors root "current.md" current >>= (@?= [])
+            assertBool "historical target does not link back" (not ("current.md" `Text.isInfixOf` history))
+            missing <- DocsCheck.checkLocalLinkAnchors root "current.md" broken
+            fmap DocsCheck.driftKey missing @?= ["local-anchor.history.md#missing-result"]
       , testCase "canonical owner registry detects missing and conflicting owners" $
           withSystemTempDirectory "jitml-canonical-owner" $ \root -> do
             Text.IO.writeFile (root </> "owner.md") "**Status**: Authoritative source\n"
@@ -4319,6 +4524,233 @@ unitTestMain =
             fmap DocsCheck.driftReason draft @?= ["registered canonical owner is not an authoritative source"]
             unexpected <- check [("resource", "owner.md"), ("other", "other.md")]
             fmap DocsCheck.driftReason unexpected @?= ["contract is not in the required inventory"]
+            Text.IO.writeFile (root </> "README.md") "**Status**: Governed orientation document\n"
+            DocsCheck.checkCanonicalOwners root ["cli-project-doctrine"] [("cli-project-doctrine", "README.md")]
+              >>= (@?= [])
+            wrongKey <- DocsCheck.checkCanonicalOwners root ["resource"] [("resource", "README.md")]
+            fmap DocsCheck.driftReason wrongKey
+              @?= ["registered canonical owner is not an authoritative source"]
+            Text.IO.writeFile (root </> "other.md") "**Status**: Governed orientation document\n"
+            wrongPath <-
+              DocsCheck.checkCanonicalOwners root ["cli-project-doctrine"] [("cli-project-doctrine", "other.md")]
+            fmap DocsCheck.driftReason wrongPath
+              @?= ["registered canonical owner is not an authoritative source"]
+            Text.IO.writeFile (root </> "README.md") "# CLI command topology, typed\n"
+            let inbound = "[CLI](README.md#cli-command-topology-typed)"
+            DocsCheck.checkLocalLinkTargets root "consumer.md" inbound >>= (@?= [])
+            DocsCheck.checkLocalLinkAnchors root "consumer.md" inbound >>= (@?= [])
+            missingTarget <-
+              DocsCheck.checkLocalLinkTargets root "consumer.md" "[CLI](missing.md#cli-command-topology-typed)"
+            fmap DocsCheck.driftKey missingTarget @?= ["local-link.missing.md#cli-command-topology-typed"]
+            missingAnchor <- DocsCheck.checkLocalLinkAnchors root "consumer.md" "[CLI](README.md#retired-cli)"
+            fmap DocsCheck.driftKey missingAnchor @?= ["local-anchor.README.md#retired-cli"]
+            let command = "cabal test jitml-unit --test-options '-p \"canonical owner\"'"
+                stamp = ProductSource.SourceStamp ProductSource.sourceDigestAlgorithm (Text.replicate 64 "a")
+                baseline = ValidationEvidence.ValidationBaseline Substrate.LinuxCPU (Text.replicate 64 "b") stamp
+                firstName = "canonical owner registry detects missing and conflicting owners"
+                secondName = "canonical owner declarations expose conflicting claims"
+                thirdName = "canonical owner transfer acceptance passes on the governed documents"
+                fourthName = "canonical owner transfer acceptance refuses unresolved references and doctrine loss"
+                names = [firstName, secondName, thirdName, fourthName]
+                output cases =
+                  Text.unlines $
+                    [ProductValidationRecord.inventoryTestMarker <> Text.replicate 64 "c", "jitml-unit"]
+                      <> fmap (\name -> "  " <> name <> ": OK") cases
+                      <> ["All 4 tests passed (0.01s)"]
+                run cases =
+                  ValidationEvidence.writeValidationRecordsWith
+                    (const (pure ()))
+                    (pure (Right stamp))
+                    root
+                    (Just (Right baseline))
+                    ( Report.appendInvocation
+                        Report.emptyInvocationJournal
+                        ( Report.passedInvocation
+                            "jitml-unit"
+                            fixtureProcessTranscript
+                              { processTranscriptCommand = command
+                              , processTranscriptStdout = output cases
+                              }
+                        )
+                    )
+                selectedPath = root </> ProductValidationRecord.ownerScopeFileName
+                selectionPath = root </> ProductValidationRecord.ownerSelectionFileName
+            run names
+            recordBytes <- StrictByteString.readFile selectedPath
+            selection <- StrictByteString.readFile selectionPath
+            case ProductValidationRecord.admitValidationRecord recordBytes of
+              Left problem -> assertFailure (show problem)
+              Right record -> do
+                assertBool
+                  "selected owner receipt matches record"
+                  (ProductValidationRecord.ownerSelectionEvidenceMatches record selection)
+                let reviewed = ProductSource.AuthorityReviewStamp (Text.replicate 64 "d")
+                    changedReview = ProductSource.AuthorityReviewStamp (Text.replicate 64 "e")
+                case ProductValidationRecord.mkAuthorityReviewBinding reviewed reviewed record of
+                  Left reason -> assertFailure (Text.unpack reason)
+                  Right binding -> do
+                    let bytes = ProductValidationRecord.renderAuthorityReviewBinding binding
+                    ProductValidationRecord.admitAuthorityReviewBinding record reviewed bytes @?= Right binding
+                    assertBool
+                      "changed review is refused"
+                      (isLeft (ProductValidationRecord.admitAuthorityReviewBinding record changedReview bytes))
+                    assertBool
+                      "malformed review binding is refused"
+                      (isLeft (ProductValidationRecord.admitAuthorityReviewBinding record reviewed "{}\n"))
+                    assertBool
+                      "noncanonical review binding is refused"
+                      (isLeft (ProductValidationRecord.admitAuthorityReviewBinding record reviewed (bytes <> " ")))
+                assertBool
+                  "changed review during run is refused"
+                  (isLeft (ProductValidationRecord.mkAuthorityReviewBinding reviewed changedReview record))
+            ProductValidationRecord.ownerScopeCasePaths @?= fmap (\name -> ["jitml-unit", name]) names
+            run [firstName, firstName]
+            doesFileExist selectedPath >>= (@?= False)
+            doesFileExist selectionPath >>= (@?= False)
+            run [firstName, secondName, thirdName, fourthName, "unrelated passing case"]
+            doesFileExist selectedPath >>= (@?= False)
+            doesFileExist selectionPath >>= (@?= False)
+      , testCase "generated producer inventory covers every build root referenced by source" $ do
+          sources <- concat <$> traverse haskellSourcesUnder ["src", "app"]
+          let referenced = concatMap (Producers.buildPathLiterals . snd) sources
+          assertBool "an empty source scan is not an observation" (length referenced > 10)
+          Producers.uncoveredBuildPaths referenced @?= []
+      , testCase "generated producer inventory refuses an unregistered root" $ do
+          Producers.uncoveredBuildPaths [".build/unregistered-output/x"] @?= [".build/unregistered-output/x"]
+          Producers.uncoveredBuildPaths [".build/runtime/validation", ".build/jit/linux-cpu/x.so"] @?= []
+          Producers.buildPathLiterals "root </> \".build\" </> \"surprise\" </> \"x\""
+            @?= [".build/surprise/x"]
+          Producers.buildPathLiterals "write \".build/other/y\" now" @?= [".build/other/y"]
+      , testCase "generated producer inventory declares exposure, suffixes and boundary for every root" $ do
+          let roots = Producers.producerRoots
+              keys = fmap Producers.producerKey roots
+              paths = fmap Producers.producerRoot roots
+          length (List.nub keys) @?= length keys
+          length (List.nub paths) @?= length paths
+          assertBool "keys and roots are named" (not (any Text.null keys) && not (any null paths))
+          assertBool
+            "ignored outputs are included"
+            (any ((== Producers.IgnoredLocal) . Producers.producerExposure) roots)
+          assertBool
+            "an unsupported boundary states its reason"
+            ( and
+                [ not (Text.null (Text.strip reason))
+                | Producers.Unsupported reason <- fmap Producers.producerBoundary roots
+                ]
+            )
+          for_
+            [ Producers.SystemTemporary
+            , Producers.CallerSelected
+            , Producers.RegisteredSource
+            , Producers.ToolControlled
+            ]
+            $ \exposure ->
+              assertBool
+                ("missing external/generated exposure: " <> show exposure)
+                (exposure `elem` fmap Producers.producerExposure roots)
+          GeneratedProducerControls.observeProducers
+      , testCase "generated producer inventory matches the documented roots" $ do
+          documented <- Text.IO.readFile "documents/engineering/execution_resources.md"
+          let undocumented =
+                [ Producers.producerRoot root
+                | root <- Producers.producerRoots
+                , not (Text.pack ("`" <> Producers.producerRoot root <> "`") `Text.isInfixOf` documented)
+                ]
+          undocumented @?= []
+      , testCase "generated path guard controls pass on the actual guard" $ do
+          outcome <-
+            runStreaming
+              defaultSubprocessEnv
+              (subprocess "python3" ["-I", "test/unit/generated_path_guard_test.py"])
+          case outcome of
+            ProcessSucceeded transcript -> do
+              assertBool
+                "the guard suite ran its 25 controls"
+                ("Ran 25 tests" `Text.isInfixOf` processTranscriptStderr transcript)
+              assertBool "the guard suite reported OK" ("OK" `Text.isInfixOf` processTranscriptStderr transcript)
+            ProcessFailed failure -> assertFailure (Text.unpack (processFailureStderr failure))
+      , testCase "generated path guard refuses an unsafe fixture tree and accepts a clean one" $
+          withSystemTempDirectory "jitml-path-guard" $ \root -> do
+            let guard tree =
+                  runStreaming
+                    defaultSubprocessEnv
+                    ( subprocess
+                        "python3"
+                        ["-I", "bootstrap/check-generated-paths.py", Text.pack tree, "--windows-root", "C:\\x"]
+                    )
+            Text.IO.writeFile (root </> "fine.txt") "x"
+            clean <- guard root
+            case clean of
+              ProcessSucceeded _ -> pure ()
+              ProcessFailed failure -> assertFailure (Text.unpack (processFailureStderr failure))
+            Text.IO.writeFile (root </> "CON.txt") "x"
+            unsafe <- guard root
+            case unsafe of
+              ProcessFailed failure ->
+                assertBool
+                  "the device name is named in the refusal"
+                  ("reserved Windows device name" `Text.isInfixOf` processFailureStderr failure)
+              ProcessSucceeded _ -> assertFailure "an unsafe fixture tree must be refused"
+      , testCase "portability boundary acceptance passes on the governed documents" $
+          DocsCheck.checkPortabilityBoundary "." >>= (@?= [])
+      , testCase "portability boundary acceptance refuses a retained WSL2 venue" $
+          withSystemTempDirectory "jitml-portability" $ \root -> do
+            createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+            Text.IO.writeFile (root </> "AGENTS.md") "## Windows WSL2 Linux CPU validation\n\nWSL2 text\n"
+            Text.IO.writeFile (root </> "CLAUDE.md") "# nothing\n"
+            Text.IO.writeFile
+              (root </> "DEVELOPMENT_PLAN" </> "phase-999-x.md")
+              "**Validation hardware**: Windows host with dedicated WSL2 + linux-cpu.\n"
+            drifts <- DocsCheck.checkPortabilityBoundary root
+            let reasons = fmap DocsCheck.driftReason drifts
+            assertBool
+              "a retained WSL2 venue is refused"
+              ("operator document still declares a WSL2 venue" `elem` reasons)
+            assertBool
+              "a missing VirtualBox section is refused"
+              ("VirtualBox Linux CPU validation section is missing" `elem` reasons)
+            assertBool
+              "Windows validation hardware is refused"
+              ("a phase declares Windows validation hardware" `elem` reasons)
+      , testCase "documentation links acceptance passes on the governed documents" $
+          DocsCheck.checkLinkAcceptance "." >>= (@?= [])
+      , testCase "documentation links acceptance refuses broken targets and markers" $
+          withSystemTempDirectory "jitml-link-acceptance" $ \root -> do
+            Text.IO.writeFile (root </> "README.md") "# jitML\n[gone](missing.md) [nowhere](#absent)\n"
+            drifts <- DocsCheck.checkLinkAcceptance root
+            let keys = fmap DocsCheck.driftKey drifts
+            assertBool "broken target is refused" (any ("local-link." `Text.isPrefixOf`) keys)
+            assertBool "broken anchor is refused" (any ("local-anchor." `Text.isPrefixOf`) keys)
+            assertBool
+              "missing generated regions are refused"
+              (any ((== "file is missing") . DocsCheck.driftReason) drifts)
+      , testCase "docs metadata acceptance passes on the governed documents" $
+          DocsCheck.checkMetadataAcceptance "." >>= (@?= [])
+      , testCase "docs metadata acceptance refuses missing headers" $
+          withSystemTempDirectory "jitml-metadata-acceptance" $ \root -> do
+            createDirectoryIfMissing True (root </> "documents")
+            Text.IO.writeFile (root </> "README.md") "# jitML\n"
+            Text.IO.writeFile (root </> "documents" </> "bare.md") "# bare\n"
+            drifts <- DocsCheck.checkMetadataAcceptance root
+            assertBool "missing headers are refused" (not (null drifts))
+            assertBool
+              "refusals are metadata drifts"
+              (all (("metadata." `Text.isPrefixOf`) . DocsCheck.driftKey) drifts)
+      , testCase "canonical owner transfer acceptance passes on the governed documents" $
+          DocsCheck.checkOwnerTransferAcceptance "." >>= (@?= [])
+      , testCase "canonical owner transfer acceptance refuses unresolved references and doctrine loss" $
+          withSystemTempDirectory "jitml-transfer-acceptance" $ \root -> do
+            createDirectoryIfMissing True (root </> "documents")
+            Text.IO.writeFile (root </> "README.md") "# jitML\n"
+            Text.IO.writeFile
+              (root </> "documents" </> "consumer.md")
+              "**Status**: Governed orientation document\n[CLI](../README.md#cli-command-topology-typed) [gone](missing.md)\n"
+            drifts <- DocsCheck.checkOwnerTransferAcceptance root
+            let keys = fmap DocsCheck.driftKey drifts
+            assertBool "unresolved inbound target is refused" (any ("local-link." `Text.isPrefixOf`) keys)
+            assertBool "missing root anchor is refused" (any ("local-anchor." `Text.isPrefixOf`) keys)
+            assertBool "missing registered owners are refused" (any ("canonical-owner." `Text.isPrefixOf`) keys)
+            assertBool "root doctrine loss is refused" (not (null (DocsCheck.checkRootCliDoctrine "# jitML\n")))
       , testCase "canonical owner declarations expose conflicting claims" $ do
           let owners = [("resource", "owner.md")]
               owner = "**Canonical contracts**: resource\n> **Purpose**: owner\n"
@@ -4333,6 +4765,154 @@ unitTestMain =
             @?= ["canonical contract is declared more than once"]
           fmap DocsCheck.driftReason (check [("owner.md", "**Canonical contracts**: resource, unknown\n")])
             @?= ["canonical contract is claimed outside its registered owner"]
+          let rootOwners = [("cli-project-doctrine", "README.md")]
+              rootClaim = "**Canonical contracts**: cli-project-doctrine\n> **Purpose**: root\n"
+          DocsCheck.checkCanonicalDeclarations rootOwners [("README.md", rootClaim)] @?= []
+          fmap
+            DocsCheck.driftReason
+            (DocsCheck.checkCanonicalDeclarations rootOwners [("README.md", rootClaim), ("other.md", rootClaim)])
+            @?= ["canonical contract is claimed outside its registered owner"]
+          let topicOwners = [("typed-run-contract", "run.md"), ("numerical-core", "numerical.md")]
+              runClaim = "**Canonical contracts**: typed-run-contract\n> **Purpose**: run\n"
+              numericalClaim = "**Canonical contracts**: numerical-core\n> **Purpose**: numerical\n"
+          DocsCheck.checkCanonicalDeclarations
+            topicOwners
+            [("run.md", runClaim), ("numerical.md", numericalClaim)]
+            @?= []
+          let covered = "**Status**: Authoritative source\n**Canonical contracts**: typed-run-contract\n"
+              support = "**Status**: Supporting reference\n"
+              coverageOwners = [("typed-run-contract", "documents/run.md")]
+          DocsCheck.checkAuthoritativeTopicCoverage
+            coverageOwners
+            [("documents/run.md", covered), ("documents/support.md", support)]
+            @?= []
+          fmap
+            DocsCheck.driftReason
+            (DocsCheck.checkAuthoritativeTopicCoverage coverageOwners [("documents/new.md", covered)])
+            @?= ["authoritative topic has no registered contract"]
+          fmap
+            DocsCheck.driftReason
+            ( DocsCheck.checkCanonicalDeclarations
+                topicOwners
+                [ ("run.md", "**Canonical contracts**: typed-run-contract, numerical-core\n> **Purpose**: run\n")
+                , ("numerical.md", numericalClaim)
+                ]
+            )
+            @?= ["canonical contract is claimed outside its registered owner"]
+          let doctrine = "This README is the authoritative project and CLI doctrine."
+              heading = "# CLI command topology, typed\n"
+          DocsCheck.checkRootCliDoctrine ("> **Doctrine:** " <> doctrine <> "\n\n" <> heading) @?= []
+          fmap
+            DocsCheck.driftReason
+            (DocsCheck.checkRootCliDoctrine ("> **Doctrine:** `" <> doctrine <> "`\n\n" <> heading))
+            @?= ["binding root doctrine statement is missing"]
+          fmap
+            DocsCheck.driftReason
+            (DocsCheck.checkRootCliDoctrine ("> " <> doctrine <> "\n\n```markdown\n" <> heading <> "```\n"))
+            @?= ["root CLI topology heading is missing or duplicated"]
+          fmap
+            DocsCheck.driftReason
+            (DocsCheck.checkRootCliDoctrine ("> " <> doctrine <> "\n\n" <> heading <> heading))
+            @?= ["root CLI topology heading is missing or duplicated"]
+          DocsCheck.rootReferenceInventory
+            [ ("README.md", "[local](#cli-command-topology-typed) `[example](#ignored)`")
+            ,
+              ( "documents/topic.md"
+              , Text.unlines
+                  [ "[root](../README.md#cli-command-topology-typed)"
+                  , "[again](../README.md#cli-command-topology-typed)"
+                  , "[encoded](..%2FREADME.md#typed-run-contracts)"
+                  , "[escape](../../README.md#outside)"
+                  , "[other](../OTHER.md#x) [remote](https://example.com/README.md)"
+                  , "```markdown"
+                  , "[example](../README.md#not-a-reference)"
+                  , "```"
+                  ]
+              )
+            ]
+            @?= [ ("README.md", "#cli-command-topology-typed")
+                , ("documents/topic.md", "..%2FREADME.md#typed-run-contracts")
+                , ("documents/topic.md", "../README.md#cli-command-topology-typed")
+                ]
+          let linked = [("documents/topic.md", "[root](../README.md#cli-command-topology-typed)")]
+              review =
+                Text.unlines
+                  [ "### Governed root-reference consumers"
+                  , "| Root destination | Governed sources |"
+                  , "|---|---|"
+                  , "| `cli-command-topology-typed` | `documents/topic.md` |"
+                  ]
+              checkReferences = DocsCheck.checkRootReferenceInventory linked
+          checkReferences (Just review) @?= []
+          assertBool "missing inventory is rejected" (not (null (checkReferences Nothing)))
+          assertBool
+            "missing reviewed consumer is rejected"
+            (not (null (checkReferences (Just (Text.replace "topic.md" "other.md" review)))))
+          assertBool
+            "duplicate reviewed consumer is rejected"
+            ( not
+                ( null
+                    (checkReferences (Just (review <> "| `cli-command-topology-typed` | `documents/topic.md` |\n")))
+                )
+            )
+          assertBool
+            "fenced inventory is rejected"
+            (not (null (checkReferences (Just ("```markdown\n" <> review <> "```\n")))))
+          assertBool
+            "table outside the review section is rejected"
+            ( not
+                ( null
+                    (checkReferences (Just (Text.replace "| Root destination" "### Other\n| Root destination" review)))
+                )
+            )
+          assertBool
+            "duplicate review sections are rejected"
+            (not (null (checkReferences (Just (review <> "\n" <> review)))))
+          let rootSections = "# A\n# `B`\n```markdown\n# example\n```\n"
+              sectionReview =
+                Text.unlines
+                  [ "### Root top-level authority inventory"
+                  , "| Boundary | Root sections inventoried |"
+                  , "|---|---|"
+                  , "| first | A; `B` |"
+                  ]
+              checkSections = DocsCheck.checkRootSectionInventory (Just rootSections)
+          checkSections (Just sectionReview) @?= []
+          assertBool
+            "unreviewed root heading is rejected"
+            (not (null (checkSections (Just (Text.replace "A; `B`" "A" sectionReview)))))
+          assertBool
+            "duplicate reviewed section is rejected"
+            (not (null (checkSections (Just (Text.replace "A; `B`" "A; A; `B`" sectionReview)))))
+          assertBool
+            "fenced section inventory is rejected"
+            (not (null (checkSections (Just ("```markdown\n" <> sectionReview <> "```\n")))))
+          assertBool
+            "duplicate root heading is rejected"
+            (not (null (DocsCheck.checkRootSectionInventory (Just "# A\n# A\n") (Just sectionReview))))
+          withSystemTempDirectory "jitml-authority-review-stamp" $ \root -> do
+            createDirectoryIfMissing True (root </> "documents" </> "engineering")
+            createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+            let readme = root </> "README.md"
+                productDoc = root </> "documents" </> "engineering" </> "product_completion_contract.md"
+                tuningDoc = root </> "documents" </> "engineering" </> "training_workloads.md"
+                plan = root </> "DEVELOPMENT_PLAN" </> "phase-291-governed-authority.md"
+                reviewed = "### Initial ownership inspection\nreviewed inventory\n"
+                planText status = status <> "\n" <> reviewed <> "\n## Sprint 291.2:\nfuture\n"
+            Text.IO.writeFile readme "root\n"
+            Text.IO.writeFile productDoc "product\n"
+            Text.IO.writeFile tuningDoc "tuning\n"
+            Text.IO.writeFile plan (planText "Active")
+            firstStamp <- ProductSource.computeAuthorityReviewStampIn root
+            assertBool "authority review stamp is produced" (isRight firstStamp)
+            Text.IO.writeFile plan (planText "Done")
+            ProductSource.computeAuthorityReviewStampIn root >>= (@?= firstStamp)
+            Text.IO.writeFile tuningDoc "changed tuning\n"
+            changed <- ProductSource.computeAuthorityReviewStampIn root
+            assertBool "changed topic alters authority review stamp" (changed /= firstStamp)
+            Text.IO.writeFile plan "### Initial ownership inspection\nmissing end\n"
+            malformed <- ProductSource.computeAuthorityReviewStampIn root
+            assertBool "missing review boundary is rejected" (isLeft malformed)
       , testCase "execution target boundary requires labeled summary and owning phase" $ do
           let document summary targetLine =
                 Text.unlines
@@ -11243,7 +11823,7 @@ unitTestMain =
               canonicalRlUnits "DQN" "cartpole" @?= Right 50_000
               canonicalRlUnits "DQN" "mountain-car" @?= Right 120_000
               canonicalRlUnits "QR-DQN" "key-door-grid" @?= Right 120_000
-              canonicalRlUnits "SAC" "pendulum" @?= Right 4_000
+              canonicalRlUnits "SAC" "pendulum" @?= Right 50_000
               canonicalRlUnits "ARS" "cartpole" @?= Right 800_000
               canonicalRlUnits "HER" "goal-reaching" @?= Right 2_004
           , testCase
@@ -11841,17 +12421,17 @@ unitTestMain =
                     ,
                       ( "connect4"
                       , Substrate.AppleSilicon
-                      , "a966451502b6cb37a06e01d536fed665d9bf4436b63b63a127f43573d59f8e38"
+                      , "b4a3d416b1dd090f74b3cc91da39fd8e8b7641a0d6dbad7ffadbf570cb53015c"
                       )
                     ,
                       ( "connect4"
                       , Substrate.LinuxCPU
-                      , "c1c7a5571e64ce8711a83cb771662c65219123aa7cb2ea7927106d0258b6c74e"
+                      , "c2c5caf762d9b1d322d87b12ce1406a74f44d40d04b054f635814c6906338ea9"
                       )
                     ,
                       ( "connect4"
                       , Substrate.LinuxCUDA
-                      , "2ed82af6d0b5281591ffc747087b802ee72552644e0d4b213c77139f3410dd6d"
+                      , "48dfb77931d2e665aed13b0c5d5f4adf1feb9dfa25c43b473275e1b8a10d92d0"
                       )
                     ,
                       ( "hyperparameter-tuning"
@@ -18467,3 +19047,18 @@ canonicalLeafPaths =
   , ["commands"]
   , ["help"]
   ]
+
+-- | Every Haskell source file below a directory with its text, for scans of
+-- what the code actually names.
+haskellSourcesUnder :: FilePath -> IO [(FilePath, Text)]
+haskellSourcesUnder directory = do
+  names <- List.sort <$> listDirectory directory
+  fmap concat . Control.Monad.forM names $ \name -> do
+    let path = directory </> name
+    isDirectory <- doesDirectoryExist path
+    if isDirectory
+      then haskellSourcesUnder path
+      else
+        if ".hs" `List.isSuffixOf` name
+          then (\content -> [(path, content)]) <$> Text.IO.readFile path
+          else pure []

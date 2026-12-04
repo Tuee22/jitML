@@ -46,6 +46,14 @@ core.[0-9]*
 !/DEVELOPMENT_PLAN/attestations/apple-silicon-product-lane-journal.json.qualifications/*.cbor
 !/DEVELOPMENT_PLAN/attestations/product-aggregate.json
 !/DEVELOPMENT_PLAN/attestations/validation/*.json
+!/DEVELOPMENT_PLAN/attestations/validation-config/*.json
+!/DEVELOPMENT_PLAN/attestations/validation-device/jitml-hyperparameter.linux-cpu.device.json
+!/DEVELOPMENT_PLAN/attestations/validation-test-executable/jitml-hyperparameter.linux-cpu.test-executable.json
+!/DEVELOPMENT_PLAN/attestations/validation-test-executable/jitml-negative-controls.linux-cpu.test-executable.json
+!/DEVELOPMENT_PLAN/attestations/validation-test-executable/jitml-model-convergence.linux-cpu.test-executable.json
+!/DEVELOPMENT_PLAN/attestations/validation-repository-scan/jitml-model-convergence.linux-cpu.repository-scan.json
+!/DEVELOPMENT_PLAN/attestations/validation-filesystem/jitml-negative-controls.linux-cpu.filesystem.json
+!/DEVELOPMENT_PLAN/attestations/validation-bootstrap/jitml-unit.linux-cpu.bootstrap.json
 !/DEVELOPMENT_PLAN/attestations/product-lane-registrations/linux-cpu.json
 !/DEVELOPMENT_PLAN/attestations/product-lane-registrations/linux-cuda.json
 !/DEVELOPMENT_PLAN/attestations/product-lane-registrations/apple-silicon.json

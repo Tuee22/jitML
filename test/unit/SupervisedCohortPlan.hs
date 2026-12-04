@@ -13,6 +13,7 @@ import Data.Either (isLeft)
 import Data.Foldable (for_)
 import Data.List (find, nub)
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
@@ -304,6 +305,28 @@ preRegressionRevisionIdentity projection =
             (Plan.runPlanId prior /= Plan.runPlanId plan)
           pure (Plan.planIdText (Plan.runPlanId prior), Plan.runPlanSubjectId prior)
         _ -> assertFailure "PPO allocation counterfactual reached an unrelated resolved run kind"
+    Matrix.RlAlgorithmEnvironment "SAC" "pendulum" ->
+      case Matrix.productProjectionResolvedPlan projection of
+        Matrix.ResolvedRlProductPlan plan -> do
+          let (_, ticks, environments, horizon, episodes) = Plan.runPlanRlBudget plan
+              subject = Plan.runPlanSubjectId plan
+              -- Phase 304.2 removed SAC/pendulum's 4,000-step allocation, which
+              -- existed only to compensate a hand-written warm start; the
+              -- captured identity predates that allocation revision.
+              budget =
+                Plan.RawRlBudget
+                  { Plan.rawRlEnvironmentTransitions = 4000
+                  , Plan.rawRlRolloutTicksPerEnv = quantityInteger ticks
+                  , Plan.rawRlVectorEnvironments = quantityInteger environments
+                  , Plan.rawRlEpisodeSteps = quantityInteger horizon
+                  , Plan.rawRlEvaluationEpisodes = quantityInteger episodes
+                  }
+          prior <-
+            expectSuccess
+              (Plan.resolveRun (requestWithBudget Plan.ReinforcementLearningWitness plan budget subject))
+          Plan.runPlanSubjectId prior @?= subject
+          pure (Plan.planIdText (Plan.runPlanId prior), Plan.runPlanSubjectId prior)
+        _ -> assertFailure "SAC allocation counterfactual reached an unrelated resolved run kind"
     _ ->
       pure
         ( Plan.planIdText (Matrix.productProjectionPlanId projection)
@@ -409,7 +432,7 @@ checkCombinedRlLane slOnly lane = do
         fields <- expectRight (parseSubject (Plan.runPlanSubjectId plan))
         stripped <- expectRight (removeEvaluationRecipe recipe fields)
         renderSubject stripped @?= oldSubject
-        reconstructRlRecipeIdentity projection oldSubject >>= (@?= oldId)
+        reconstructRlRecipeIdentity (Matrix.rowId row) projection oldSubject >>= (@?= oldId)
         assertBool "planned RL recipe did not version identity" (currentId /= oldId)
         pure True
 
@@ -425,14 +448,20 @@ removeEvaluationRecipe recipe fields = case indices of
 
 -- Preserve actual common-vs-workload identity boundaries. AlphaZero's outer
 -- PlanId includes its actual game and must not be replaced by common RunPlanId.
-reconstructRlRecipeIdentity :: Matrix.ProductProjection kind -> Text -> IO Text
-reconstructRlRecipeIdentity projection subject =
+reconstructRlRecipeIdentity :: Text -> Matrix.ProductProjection kind -> Text -> IO Text
+reconstructRlRecipeIdentity rowIdentity projection subject =
   case Matrix.productProjectionResolvedPlan projection of
     Matrix.ResolvedRlProductPlan plan -> do
       let (steps, ticks, environments, horizon, episodes) = Plan.runPlanRlBudget plan
+          -- SAC/pendulum's canonical budget was deliberately raised from the
+          -- 4,000-step allocation that existed only to compensate a hand-written
+          -- warm start (Phase 304.2). The captured identity predates that, so
+          -- the historical budget is restored explicitly, like California's
+          -- ten-epoch counterfactual; no successor identity is invented.
+          historicalSteps = lookup rowIdentity [("SAC/pendulum", 4000)]
           budget =
             Plan.RawRlBudget
-              (quantityInteger steps)
+              (fromMaybe (quantityInteger steps) historicalSteps)
               (quantityInteger ticks)
               (quantityInteger environments)
               (quantityInteger horizon)

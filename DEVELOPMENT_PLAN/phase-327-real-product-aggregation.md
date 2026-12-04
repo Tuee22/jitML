@@ -69,6 +69,11 @@ Execute and admit production reader over complete admitted real campaign objects
 
 - Own the `production reader over complete admitted real campaign objects` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
 - Consume the Phase 320 frozen candidate through existing production APIs; preserve source, schema, recipes, criteria, seed order, served index and execution policy.
+- Preserve former 280.1's real aggregate acceptance: reopen the three pinned
+  lane journals and their exact qualification objects through the production
+  reader, then regenerate the aggregate without launching an accelerator or
+  replacement training. Historical bytes and current registrations remain
+  distinct inputs; missing or substituted objects cannot establish admission.
 - Retain actual observations, terminal outcomes, source/device bindings and preservation seals. Any discovered implementation defect reopens its earliest engineering owner and invalidates affected downstream evidence.
 
 ### Validation
@@ -85,5 +90,4 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.

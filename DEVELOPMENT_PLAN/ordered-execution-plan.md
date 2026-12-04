@@ -9,24 +9,22 @@
 
 ## Current scope
 
-Phases **290–335** are the current execution sequence. Phases **1–289** are
-historical planning/evidence records with explicit ownership transfers. They are
-not earlier open gates blocked on 290: supersession changes current ownership,
-not software completion. No sprint became Done through this documentation edit.
-The first current owner is **290.1**; all subsequent sprints are Blocked by their
-immediate numerical predecessor. Implement, validate and close each phase before
-starting the next. Missing required hardware stops execution at that phase.
+The status-truth defect reopened [Sprint 43.1](phase-43-live-cluster-lifecycle-and-publication-truth.md#reopened-finding);
+that owner has been corrected and revalidated. Resume phases **290–338**. Other
+phases **1–289** remain historical planning/evidence records with explicit
+ownership transfers. Supersession changes current ownership, not software
+completion. **Current candidate validation**: Frozen `3d37d504…` passed the full warning-as-error build, both projection/ownership controls and lossless executable inventory capture (7,454 cases across ten stanzas). Phases 290–304.3 passed owned controls, typed status, full unchanged-source quality and final documentation. The typed frontier is 305.1. All earlier `be5d2eac…`, `c27b0e7c…` and other-source receipts retain their actual scopes; no historical result is relabelled as current.
 
 ## Validation contract
 
 1. Dependencies name only lower phase numbers or earlier sprints in the same phase. No cycles, self-edges, future implementation, future records or future full-suite results may block an earlier phase's retained validation.
 2. Every original assertion is inventoried as engineering, selected-hardware or real-input acceptance. Engineering closes on independently issued hermetic fixtures and its own actual runtime probes. Later full-lane and aggregate assertions stay mandatory under their named owners; they do not retroactively gate engineering.
 3. Later phases extend completed contracts and execute predeclared acceptance. They cannot undo an earlier promise or quietly change its schemas, CLI, evidence, criteria or semantics. A discovered defect reopens the earliest affected owner and explicitly invalidates dependent results before work resumes.
-4. Phases 290–319 implement all producers, consumer/issuer/browser/report/aggregate/closure/status machinery and fixture controls. Phase 320 freezes one common source/criterion/recipe/policy epoch with predeclared per-lane build/toolchain requirements and immutable lane executable seals. Phases 321–335 produce and admit evidence without executable-source/schema/recipe edits. A needed fix returns to its engineering owner and creates a new epoch; it cannot preserve stale lane qualifications.
+4. Phases 290–319 implement all producers, consumer/issuer/browser/report/aggregate/closure/status machinery and fixture controls. Phase 320 freezes one common source/criterion/recipe/policy epoch with predeclared per-lane build/toolchain requirements and immutable lane executable seals. Phases 321–338 produce and admit evidence without executable-source/schema/recipe edits. A needed fix returns to its engineering owner and creates a new epoch; it cannot preserve stale lane qualifications.
 5. Each phase requires linux-cpu and at most one additional specific OS/device profile. CPU aggregation reads retained hardware records without launching either accelerator. Hardware-specific phases include their own CPU support, never the other device's tests.
-6. Linux CPU validation may run on native Linux, the admitted Linux container/VM, or a dedicated right-sized WSL2 distribution with Docker, Kind and needed Linux dependencies, the host repository bind-mounted, and no NVIDIA execution. WSL2 is an execution venue for linux-cpu, not a CUDA or Windows-native numerical lane. Phase 292 separately verifies Windows-host filesystem exposure; it is the first specific-host wall.
+6. Linux CPU validation may run on native Linux, the admitted Linux container/VM, or a dedicated right-sized VirtualBox VM with Docker, Kind and needed Linux dependencies, the host repository shared into it, and no NVIDIA execution. The VirtualBox VM is an execution venue for linux-cpu, not a CUDA lane. No Windows host-filesystem portability proof is required (retired 2026-11-19); the first specific-host wall is the NVIDIA phase 318.
 7. Sprint packages target 2–4 engineer-days, separately budgeting compute. Scientific qualification uses fixed groups of at most four whole row cohorts in canonical order. Split excessive scope prospectively, never science or its assertions. Qualification preserves all 55 rows and all prescribed seeds.
-8. Phase 290 implements scoped gate projection and source-catalogue migration before any successor uses it. Current source checks still reflect the old catalogue. Documentation structural validation can establish this plan's consistency; it cannot claim software, full docs/check-code, WSL2, Windows, CUDA, Metal or qualification passes.
+8. Phase 290 implements scoped gate projection and source-catalogue migration before any successor uses it. Current source checks still reflect the old catalogue. Documentation structural validation can establish this plan's consistency; it cannot claim software, full docs/check-code, CUDA, Metal or qualification passes.
 
 ## Numerical sequence
 
@@ -34,7 +32,7 @@ starting the next. Missing required hardware stops execution at that phase.
 |---|---|---|---|---|
 | [290](phase-290-ordered-plan-and-validation-foundation.md) | Ordered plan and validation foundation | linux-cpu | 290.1–290.3 | Engineering |
 | [291](phase-291-governed-authority.md) | Governed authority | linux-cpu | 291.1–291.3 | Engineering |
-| [292](phase-292-generated-output-portability.md) | Generated output portability | windows+linux-cpu | 292.1–292.3 | Engineering |
+| [292](phase-292-generated-output-portability.md) | Generated output portability | linux-cpu | 292.1–292.3 | Engineering |
 | [293](phase-293-owned-process-families.md) | Owned process families | linux-cpu | 293.1–293.2 | Engineering |
 | [294](phase-294-terminal-outcomes.md) | Terminal outcomes | linux-cpu | 294.1–294.2 | Engineering |
 | [295](phase-295-host-resource-admission.md) | Host resource admission | linux-cpu | 295.1–295.3 | Engineering |
@@ -44,7 +42,7 @@ starting the next. Missing required hardware stops execution at that phase.
 | [299](phase-299-durable-diagnostic-supervisor.md) | Durable diagnostic supervisor | linux-cpu | 299.1–299.3 | Engineering |
 | [300](phase-300-behavioral-realness.md) | Behavioral realness | linux-cpu | 300.1–300.2 | Engineering |
 | [301](phase-301-prospective-criteria.md) | Prospective criteria | linux-cpu | 301.1–301.3 | Engineering |
-| [302](phase-302-tuning-readiness.md) | Tuning readiness | linux-cpu | 302.1–302.2 | Engineering |
+| [302](phase-302-tuning-readiness.md) | Tuning readiness | linux-cpu | 302.1–302.4 | Engineering |
 | [303](phase-303-supervised-readiness.md) | Supervised readiness | linux-cpu | 303.1–303.2 | Engineering |
 | [304](phase-304-rl-readiness.md) | RL readiness | linux-cpu | 304.1–304.3 | Engineering |
 | [305](phase-305-arena-readiness.md) | Arena readiness | linux-cpu | 305.1–305.2 | Engineering |
@@ -77,7 +75,10 @@ starting the next. Missing required hardware stops execution at that phase.
 | [332](phase-332-real-closure-admission.md) | Pre-handoff closure admission | linux-cpu | 332.1–332.1 | Frozen evidence |
 | [333](phase-333-standing-final-audit.md) | Standing final audit | linux-cpu | 333.1–333.1 | Frozen evidence |
 | [334](phase-334-final-derived-status.md) | Final derived status | linux-cpu | 334.1–334.1 | Frozen evidence |
-| [335](phase-335-final-report-handoff.md) | Final report handoff | linux-cpu | 335.1–335.1 | Frozen evidence |
+| [335](phase-335-final-report-handoff.md) | Pre-bootstrap report and handoff preparation | linux-cpu | 335.1–335.1 | Frozen evidence |
+| [336](phase-336-cuda-full-bootstrap.md) | Complete CUDA bootstrap test | nvidia+linux-cpu | 336.1–336.1 | Frozen evidence |
+| [337](phase-337-apple-full-bootstrap.md) | Complete Apple bootstrap test | macos+linux-cpu | 337.1–337.1 | Frozen evidence |
+| [338](phase-338-final-closure-handoff.md) | Final closure and handoff | linux-cpu | 338.1–338.1 | Frozen evidence |
 
 ## Completion and compatibility
 
@@ -98,9 +99,9 @@ into a pass.
 
 ## Hardware and final-decision partitions
 
-292 closes CPU/Windows-exposed portability and the mechanical criterion layout;
+292 closes the CPU output-root boundary and the mechanical criterion layout (the Windows host proof is retired);
 318/319 separately close actual NVIDIA/Metal/native producer and OS controls.
 The common core freeze 320 is separate from authenticated per-lane binary seals
 made before each lane's first seed. CPU bootstrap 290.1 validates its own minimal
 gate before 290.2/.3 extend it. Pre-handoff admission 332 correctly leaves later
-audit/status/handoff Pending;335 owns the final non-circular complete decision.
+audit/status/handoff Pending. Phase 335 prepares its output; 336 and 337 run the complete hardware bootstrap commands after the real join, and 338 owns the final non-circular decision.

@@ -16,6 +16,7 @@ module JitML.Product.ServedMetric
   )
 where
 
+import Control.Monad (foldM)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector.Unboxed qualified as VU
@@ -34,28 +35,36 @@ data HeldOutExamples
 
 -- | List-shaped view of the evidence. Rows are stored as unboxed vectors (one
 -- 'Double' is 8 bytes, not a 40-byte boxed list cell) and the boxed list is
--- rebuilt lazily on each match, so large image held-out sets are never
--- resident as boxed lists. Construction settles every row.
+-- rebuilt lazily on each match. Settle labels first, then compress each row
+-- before visiting the next: measuring all boxed row lengths first retains the
+-- entire expanded input until the feature pass. Only packed rows coexist with
+-- their concatenated buffer; caller-owned boxed inputs may still be live.
 pattern HeldOutClassification :: [([Double], Int)] -> HeldOutExamples
 pattern HeldOutClassification examples <-
   (unpackClassification -> Just examples)
   where
     HeldOutClassification examples =
-      let (lengths, features) = packRows (fmap fst examples)
-       in PackedHeldOutClassification lengths features (VU.fromList (fmap snd examples))
+      let labels = VU.fromList (fmap snd examples)
+          (lengths, features) = packRows (fmap fst examples)
+       in labels `seq` PackedHeldOutClassification lengths features labels
 
 pattern HeldOutRegression :: Double -> [([Double], Double)] -> HeldOutExamples
 pattern HeldOutRegression scale examples <-
   (unpackRegression -> Just (scale, examples))
   where
     HeldOutRegression scale examples =
-      let (lengths, features) = packRows (fmap fst examples)
-       in PackedHeldOutRegression scale lengths features (VU.fromList (fmap snd examples))
+      let targets = VU.fromList (fmap snd examples)
+          (lengths, features) = packRows (fmap fst examples)
+       in targets `seq` PackedHeldOutRegression scale lengths features targets
 
 {-# COMPLETE HeldOutClassification, HeldOutRegression #-}
 
 packRows :: [[Double]] -> (VU.Vector Int, VU.Vector Double)
-packRows rows = (VU.fromList (fmap length rows), VU.fromList (concat rows))
+packRows rows =
+  -- Detach each row from the spare capacity of the growing list builder before
+  -- retaining all rows for concatenation. Do not size all boxed rows first.
+  let packed = fmap (VU.force . VU.fromList) rows
+   in (VU.fromList (fmap VU.length packed), VU.concat packed)
 
 unpackRows :: VU.Vector Int -> VU.Vector Double -> [[Double]]
 unpackRows lengths features = go 0 0
@@ -119,25 +128,11 @@ recomputeAdmittedHeldOutMeasurement admitted evidence =
     case evidence of
       HeldOutClassification [] -> Left "held-out classification examples are empty"
       HeldOutClassification examples -> do
-        predicted <- traverse (inferClassification infer . fst) examples
-        let labels = fmap snd examples
-        if or (zipWith (\label output -> label < 0 || label >= length output) labels predicted)
-          then Left "held-out classification label lies outside the admitted runtime output"
-          else
-            let winners = fmap (VU.maxIndex . VU.fromList) predicted
-                correct = length (filter id (zipWith (==) winners labels))
-             in case predicted of
-                  [] -> Left "held-out classification examples are empty"
-                  firstOutput : rest
-                    | any ((/= length firstOutput) . length) rest ->
-                        Left "admitted classification output width changes between examples"
-                    | otherwise ->
-                        Right
-                          ( ClassificationMeasurement
-                              (fromIntegral correct / fromIntegral (length examples))
-                              correct
-                              (length firstOutput)
-                          )
+        (correct, count, width) <- foldM (classificationStep infer) (0, 0 :: Int, Nothing) examples
+        case width of
+          Nothing -> Left "held-out classification examples are empty"
+          Just classes ->
+            Right (ClassificationMeasurement (fromIntegral correct / fromIntegral count) correct classes)
       HeldOutRegression scale [] ->
         if validScale scale
           then Left "held-out regression examples are empty"
@@ -164,11 +159,22 @@ recomputeAdmittedHeldOutMeasurement admitted evidence =
   checkpoint = CheckpointStore.admittedCompletedCheckpoint admitted
   manifest = CheckpointStore.admittedCheckpointManifest checkpoint
   weights = CheckpointStore.admittedCheckpointWeights checkpoint
-  inferClassification infer input = do
+  classificationStep infer (correct, count, width) (input, label) = do
     output <- infer input
+    let classes = length output
     if null output || not (all finite output)
       then Left "admitted classification output is empty or non-finite"
-      else Right output
+      else
+        if label < 0 || label >= classes
+          then Left "held-out classification label lies outside the admitted runtime output"
+          else
+            if maybe False (/= classes) width
+              then Left "admitted classification output width changes between examples"
+              else
+                let winner = VU.maxIndex (VU.fromList output)
+                    correct' = correct + fromEnum (winner == label)
+                    count' = count + 1
+                 in correct' `seq` count' `seq` Right (correct', count', Just classes)
   inferRegression infer input = do
     output <- infer input
     case output of

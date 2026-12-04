@@ -78,7 +78,7 @@ trainerObservationTests =
         assertBool
           "quantile tensor changed"
           (Common.rawTrainerFinalParams raw /= Common.rawTrainerInitialParams raw)
-    , testCase "SAC retains the actual warm-start actor seen by the first device callback" $ do
+    , testCase "SAC retains the actual cold actor (no warm start) seen by the first device callback" $ do
         calls <- newIORef []
         raw <-
           Continuous.trainContinuousOnDeviceWithEnvironmentRaw
@@ -92,8 +92,8 @@ trainerObservationTests =
           first : _ -> assertSameParams first (Common.rawTrainerInitialParams raw)
           [] -> assertFailure "actual SAC actor device callbacks were not executed"
         assertBool
-          "retained initialization includes actual warm-start fitting"
-          (Common.rawTrainerInitialParams raw /= Mlp.mlpInit (Mlp.MlpShape 3 1 1) (Continuous.ctSeed sacConfig))
+          "retained initialization is the seeded cold actor: SAC has no hand-written warm start"
+          (Common.rawTrainerInitialParams raw == Mlp.mlpInit (Mlp.MlpShape 3 1 1) (Continuous.ctSeed sacConfig))
         strict <- expectRight (Continuous.refineContinuousTrainObservation raw)
         Continuous.contResultInitialActor strict @?= Common.rawTrainerInitialParams raw
     , testCase "actual HER online callback initial parameters survive the episode recursion" $ do

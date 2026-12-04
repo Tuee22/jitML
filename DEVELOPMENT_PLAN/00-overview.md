@@ -8,11 +8,13 @@
 > **Purpose**: Capture the target architecture, current baseline, doctrine scope,
 > hard constraints, and dependency chain that every jitML phase depends on.
 
+**Current candidate validation**: Frozen `3d37d504…` passed the full warning-as-error build, both projection/ownership controls and lossless executable inventory capture (7,454 cases across ten stanzas). Phases 290–304.3 passed owned controls, typed status, full unchanged-source quality and final documentation. The typed frontier is 305.1. All earlier `be5d2eac…`, `c27b0e7c…` and other-source receipts retain their actual scopes; no historical result is relabelled as current.
+
 ## Current execution authority
 
-The [ordered plan](ordered-execution-plan.md) defines current phases290–335;
+The [ordered plan](ordered-execution-plan.md) defines current phases290–338;
 [ownership transfers](ordered-plan-transfers.md) preserve all prior unmet work.
-The first current sprint is290.1. Numerical dependencies point only backward;
+The current-source validation frontier is 305.1. Numerical dependencies point only backward;
 earlier gates need no future implementation or evidence. Later phases preserve
 completed contracts and reopen the earliest affected owner on a defect.
 Every phase uses CPU plus at most one specific OS/device set. All engineering

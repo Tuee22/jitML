@@ -5,6 +5,7 @@ module JitML.Codegen.RuntimeSource
   , RuntimeSource (..)
   , SourceFile (..)
   , materializeRuntimeSource
+  , materializeRuntimeSourceObserved
   , renderRuntimeSource
   , runtimeSourceDirectory
   , runtimeSourcePayload
@@ -39,6 +40,7 @@ import JitML.Codegen.Metal (renderMetalMetadata)
 import JitML.Codegen.OneDnn (renderOneDnnSource)
 import JitML.Codegen.SourceFile (SourceFile (..))
 import JitML.Env.Env (Env (..))
+import JitML.Generated.Producers (OutputObserver, OutputStage (..), ignoreOutput)
 
 -- | Which generated program an artifact is.
 --
@@ -161,11 +163,15 @@ runtimeSourceRelativeDirectory source hash =
     FilePath.</> Text.unpack (hashHex hash)
 
 materializeRuntimeSource :: Env -> RuntimeSource -> Hash -> IO (Path Abs Dir)
-materializeRuntimeSource env source hash = do
+materializeRuntimeSource = materializeRuntimeSourceObserved ignoreOutput
+
+materializeRuntimeSourceObserved
+  :: OutputObserver -> Env -> RuntimeSource -> Hash -> IO (Path Abs Dir)
+materializeRuntimeSourceObserved observe env source hash = do
   directory <- runtimeSourceDirectory env source hash
   let root = toFilePath directory
   createDirectoryIfMissing True root
-  traverse_ (writeSourceFile root) (runtimeSourceFiles source)
+  traverse_ (writeSourceFile observe root) (runtimeSourceFiles source)
   pure directory
 
 -- | Publish a rendered source file by atomic rename from a per-invocation path.
@@ -180,8 +186,8 @@ materializeRuntimeSource env source hash = do
 --
 -- Overwriting the destination is safe precisely because the address is a hash of
 -- the contents: every racing writer publishes identical bytes.
-writeSourceFile :: FilePath -> SourceFile -> IO ()
-writeSourceFile root sourceFile = do
+writeSourceFile :: OutputObserver -> FilePath -> SourceFile -> IO ()
+writeSourceFile observe root sourceFile = do
   let path = root FilePath.</> sourceRelativePath sourceFile
   createDirectoryIfMissing True (FilePath.takeDirectory path)
   processId <- getProcessID
@@ -189,4 +195,6 @@ writeSourceFile root sourceFile = do
   let tmpPath =
         path <> "." <> show processId <> "." <> show unique <> ".tmp"
   Text.IO.writeFile tmpPath (sourceContents sourceFile)
+  observe StagedOutput tmpPath
   renameFile tmpPath path
+  observe PublishedOutput path

@@ -12,6 +12,7 @@ where
 
 import Control.Monad (unless, when)
 import Control.Monad.Reader (ask, liftIO)
+import Data.Bifunctor (first)
 import Data.Foldable (traverse_)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Text (Text)
@@ -419,12 +420,29 @@ publishWorkerTuneEvent runtime plan = do
     tuningIntPlanValue
       "tuning sweep seed"
       (NonEmpty.head (seedCohortValues (runPlanSeeds (WorkloadPlan.tuningPlanRunPlan plan))))
+  -- Each completed cohort is persisted as it finishes, and a restarted worker with
+  -- the same experiment hash restores the leading cohorts and continues, so a
+  -- partial sweep survives the loss of its worker.
+  let store =
+        Tune.ExactSweepStore
+          { Tune.sweepRestore =
+              first Tune.renderCheckpointRestoreFailure
+                <$> MinIOSubprocess.runMinIOSubprocess
+                  minioSettings
+                  (Tune.restoreCohortCheckpoints experimentHash)
+          , Tune.sweepPersist = \checkpoint ->
+              first (Text.pack . show)
+                <$> MinIOSubprocess.runMinIOSubprocess
+                  minioSettings
+                  (Tune.persistCohortCheckpoint experimentHash checkpoint)
+          }
   trialExecutionE <-
     if Tune.tuningExecutionDataset executionSpec == "synthetic"
       then do
         resultsE <-
           liftIO
-            ( Tune.trialObjectiveResultsWithDeviceForSyntheticExecutionSpec
+            ( Tune.trialObjectiveResultsWithDeviceForSyntheticExecutionSpecStored
+                store
                 device
                 sweepSeed
                 executionSpec
@@ -435,9 +453,14 @@ publishWorkerTuneEvent runtime plan = do
         case datasetE of
           Left err -> pure (Left err)
           Right dataset -> do
+            -- Each completed cohort is persisted as it finishes, and a restarted
+            -- worker with the same experiment hash restores the leading cohorts
+            -- and continues, so a partial sweep survives the loss of its worker.
             resultsE <-
               liftIO
-                ( Tune.trialObjectiveResultsWithDeviceForExecutionSpec
+                ( Tune.trialObjectiveResultsWithDeviceForExecutionSpecStored
+                    store
+                    Tune.noTrialObserver
                     device
                     sweepSeed
                     executionSpec

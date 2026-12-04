@@ -1,6 +1,7 @@
 # PureScript Frontend
 
 **Status**: Authoritative source
+**Canonical contracts**: purescript-frontend
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 135](../../DEVELOPMENT_PLAN/phase-135-browser-contract-adts-and-local-contract-rendering.md), [Phase 144](../../DEVELOPMENT_PLAN/phase-144-all-model-trained-artifact-ui-and-admin-navigation.md), [Phase 255](../../DEVELOPMENT_PLAN/phase-255-train-and-publish-artifact-selectors.md), [Phase 256](../../DEVELOPMENT_PLAN/phase-256-row-specific-renderers.md), [Phase 257](../../DEVELOPMENT_PLAN/phase-257-browser-fail-closed.md), [Phase 259](../../DEVELOPMENT_PLAN/phase-259-row-complete-playwright.md), ../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md, ../../DEVELOPMENT_PLAN/phase-272-apple-integration-e2e-and-attestation.md, ../../DEVELOPMENT_PLAN/system-components.md, product_completion_contract.md, training_metrics_and_splits.md, run_contract.md
 **Generated sections**: none

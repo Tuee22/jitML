@@ -20,6 +20,23 @@ phase references below retain their original scope; they are not an alternate
 execution order or future prerequisites of an earlier phase.
 
 
+[Phase 303](../../DEVELOPMENT_PLAN/phase-303-supervised-readiness.md) owns current
+supervised working-set readiness. Accuracy and cross-entropy reduce examples in
+input order with strict scalar accumulators, so evaluation does not keep a list
+of forward tapes or predictions. Store-loaded classification similarly retains
+only count, correct count and output width; regression retains its prediction
+vector for the existing learning-signal check. Packed held-out inputs retain
+binary64 feature/target bits and original row boundaries. These implementation
+changes have separate acceptance owners: [Sprint 303.1](../../DEVELOPMENT_PLAN/phase-303-supervised-readiness.md#sprint-3031-working-set-and-allocation-controls)
+measures full-input-shape retention, physical codec transients and eleven-cohort
+accumulation; [Sprint 303.2](../../DEVELOPMENT_PLAN/phase-303-supervised-readiness.md#sprint-3032-targeted-learning-correction-and-affected-pass-checks)
+requires authentic affected-row execution, all five outcomes and production
+Store/qualification replay. Synthetic retention controls do not establish
+literal-architecture memory fit or five-outcome learning. Shared evaluation
+changes invalidate reuse of older supervised/tuning passes as current-source
+acceptance. Historical Tiny ImageNet post-training heap failures remain at their
+original source boundary.
+
 The bar discipline below is the contract. Its anchoring invariant is enforced by
 two predicates and a source lint (first point); what a literal constant's origin
 is cannot be enforced mechanically (second point), so this section states that
@@ -295,7 +312,8 @@ mechanisms do not replace the required five actual runs or owned live gates.
   placeholders. The *bar* each metric is graded against is structurally distinct
   from the measurement, and that separation is what forbids a self-referential
   `threshold = measured` gate. Compact SL requires the prospective fixed
-  comparison procedure above; its historical extra floors are not claimed
+  comparison procedure above, with a finite threshold and finite measurement
+  for every seed; `NaN` and infinities refuse acceptance. Its historical extra floors are not claimed
   published anchors. Native RL adds the fixed paired learning procedure below
   while retaining every existing target/slack restriction and its independent
   provenance obligation. The numeric representation `literatureTarget − slack`

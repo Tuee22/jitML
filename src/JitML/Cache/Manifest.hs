@@ -11,6 +11,7 @@ module JitML.Cache.Manifest
   , readManifest
   , upsertManifest
   , writeManifestAtomic
+  , writeManifestAtomicObserved
   )
 where
 
@@ -23,6 +24,7 @@ import System.FilePath (takeDirectory)
 
 import JitML.Cache.Key (Hash, Kind, ModelId, Substrate, ToolchainFingerprint)
 import JitML.Cache.Layout (manifestPath)
+import JitML.Generated.Producers (OutputObserver, OutputStage (..), ignoreOutput)
 
 newtype Manifest = Manifest
   { manifestEntries :: [ManifestEntry]
@@ -81,13 +83,18 @@ readManifest buildRoot = do
     else pure (Right emptyManifest)
 
 writeManifestAtomic :: Path Abs Dir -> Manifest -> IO ()
-writeManifestAtomic buildRoot manifest = do
+writeManifestAtomic = writeManifestAtomicObserved ignoreOutput
+
+writeManifestAtomicObserved :: OutputObserver -> Path Abs Dir -> Manifest -> IO ()
+writeManifestAtomicObserved observe buildRoot manifest = do
   path <- manifestPath buildRoot
   let pathText = toFilePath path
       tmpPath = pathText <> ".tmp"
   createDirectoryIfMissing True (takeDirectory pathText)
   LazyByteString.writeFile tmpPath (encode manifest)
+  observe StagedOutput tmpPath
   renameFile tmpPath pathText
+  observe PublishedOutput pathText
 
 instance ToJSON Manifest where
   toJSON manifest =

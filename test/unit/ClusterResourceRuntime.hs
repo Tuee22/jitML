@@ -26,7 +26,11 @@ import JitML.Cluster.ResourceRuntime
   , resolveUnifiedCgroupDirectory
   , validateCallerResourceLimits
   )
-import JitML.Cluster.Resources (ClusterResources (..), defaultClusterResources)
+import JitML.Cluster.Resources
+  ( ClusterResources (..)
+  , ComponentBudget (..)
+  , defaultClusterResources
+  )
 import JitML.Substrate (Substrate (LinuxCPU))
 
 tests :: TestTree
@@ -245,6 +249,9 @@ jobEnvelope =
       ( defaultClusterResources
           { nodeMemoryMiB = 5120
           , nodeCpus = "1"
+          , -- The node reserves 250m for the system, so its fixture workload
+            -- must fit the remaining 750m before caller limits can be tested.
+            numericalWorkload = (numericalWorkload defaultClusterResources) {budgetCpuRequest = "500m"}
           , jobMemoryMiB = 4096
           , jobCpus = "2"
           , scheduleOnControlPlane = True

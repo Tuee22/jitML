@@ -39,6 +39,7 @@ module JitML.Product.NativeArenaLearningPolicy
   , nativeArenaSeedComparisonLegacyCriteria
   , nativeArenaSeedComparisonJointLearning
   , nativeArenaSeedComparisonFindings
+  , renderNativeArenaCohortObservations
   ) where
 
 import Control.Exception (evaluate)
@@ -602,6 +603,29 @@ medianFive values = do
   case sort values of
     [_, _, value, _, _] -> Right value
     _ -> Left "native arena median requires all five values"
+
+-- | Bounded one-line rendering of the exact win/draw/loss counts of the nine
+-- addressed cases: both reference calibrations and every seed's initial and
+-- final observation. Diagnosis only; it never creates or changes a decision.
+renderNativeArenaCohortObservations :: NativeArenaCohortComparison -> Text
+renderNativeArenaCohortObservations comparison =
+  "arena counts (W/D/L of nine): "
+    <> Text.intercalate
+      "; "
+      ( [ referenceName reference <> "=" <> renderCounts counts
+        | (reference, counts) <- nativeArenaCalibrationCounts (nativeArenaComparisonCalibration comparison)
+        ]
+          <> [ "seed" <> Text.pack (show (nativeArenaSeedComparisonIndex seed))
+                 <> " initial=" <> renderCounts (nativeArenaSeedComparisonInitialCounts seed)
+                 <> " final=" <> renderCounts (nativeArenaSeedComparisonFinalCounts seed)
+             | seed <- nativeArenaComparisonSeeds comparison
+             ]
+      )
+ where
+  renderCounts counts =
+    Text.pack (show (nativeArenaCountsWins counts))
+      <> "/" <> Text.pack (show (nativeArenaCountsDraws counts))
+      <> "/" <> Text.pack (show (nativeArenaCountsLosses counts))
 
 referenceName :: Ref.NativeArenaReference -> Text
 referenceName reference = case reference of

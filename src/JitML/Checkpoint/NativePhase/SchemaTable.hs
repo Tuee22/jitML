@@ -413,6 +413,7 @@ fieldTypes kind = case kind of
     , ("observation", TReference (NodeTargets [NTensorLeaf, NTensorManifest]))
     , ("countEntries", TReference (SequenceTarget (ScalarElement ScalarCountTriple)))
     , ("warmUpdateCount", TInt)
+    , ("logStd", TBits)
     ]
   NHerSnapshot ->
     [ ("config", TReference (NodeTargets [NHerConfig]))

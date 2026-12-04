@@ -137,7 +137,18 @@ resetState environment gen =
     Just f ->
       let (u1, gen1) = Random.uniformR (0.0 :: Double, 1.0) gen
           (u2, gen2) = Random.uniformR (0.0 :: Double, 1.0) gen1
-       in (f u1 u2, gen2)
+       in -- Exploring starts help discovery, but the task itself begins at the
+          -- environment's own initial state, which is a single point inside
+          -- the exploring distribution. A fixed share of episodes therefore
+          -- starts there so the graded start is never traded away for the
+          -- wider distribution; the remaining share keeps the exploring starts.
+          if u1 < standardStartShare
+            then (envInitial environment, gen2)
+            else (f ((u1 - standardStartShare) / (1.0 - standardStartShare)) u2, gen2)
+
+-- | Share of training resets that begin at the environment's standard start.
+standardStartShare :: Double
+standardStartShare = 0.25
 
 observationFor :: SimulatedEnvironment state -> state -> Vector Double
 observationFor environment =

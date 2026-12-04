@@ -57,10 +57,27 @@ actual owner and affected downstream claims explicitly.
 Every phase declares Linux CPU and at most one additional specific OS/device
 set. Device qualifications have separate phases; a later Linux CPU aggregation
 phase reads their already admitted objects without launching accelerators.
-Missing the current phase's hardware stops that phase. The Linux CPU WSL2 venue
-requires the dedicated bounded instance, installed Linux dependencies and
-host-repository mount in [execution resources](execution_resources.md#windows-hosts-through-wsl2-linux-cpu-only).
-It admits no NVIDIA work and establishes no native Windows validation.
+Missing the current phase's hardware stops that phase. The Linux CPU VirtualBox
+venue requires the dedicated bounded VM, installed Linux dependencies and
+shared host repository in [execution resources](execution_resources.md#virtualbox-vm-linux-cpu-only).
+It admits no NVIDIA work and requires no host-filesystem portability proof.
+
+## Diagnostic supervision boundary
+
+`JitML.Sub.Supervisor.startSupervision` binds a validated nine-identity manifest
+to one monotonic row deadline and launches a watchdog independently of its
+observers. The owner, safety reader and worker have distinct process identities.
+The watchdog reads actual kernel ownership; owner or reader loss retires the
+selected worker family and retains the failed reading, actual retirement and
+terminal capture state. `awaitSupervision` only observes the result, so observer
+thread loss does not change execution or renew the deadline. The atomic
+`supervision.txt` receipt lives beside the owned worker's bounded capture;
+persistence errors remain separate from the primary stop reason.
+
+This is the controlled Linux diagnostic boundary owned by
+[Phase 299](../../DEVELOPMENT_PLAN/phase-299-durable-diagnostic-supervisor.md).
+Complete daemon/campaign and native adapter acceptance retain their ordered
+owners. VM start and stop remain explicit operator actions.
 
 ## Target Owner and Observer Boundary
 

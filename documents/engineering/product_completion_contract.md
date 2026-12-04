@@ -78,6 +78,22 @@ are not intrinsically correct, and naming one literatureTarget proves no origin.
 See [metric and split discipline](training_metrics_and_splits.md).
 
 
+## Cross-Substrate Performance Obligation
+
+**Target; not met.** For every one of the 55 product rows, the `linux-cuda`
+wall-clock must be strictly less than the corresponding `linux-cpu` wall-clock,
+without per-row exemptions. The previously committed timing table is withdrawn;
+the accepted result requires a retained per-row timing table in the CUDA
+attestation. The specified mechanism is persistent CUDA device weight buffers:
+weights upload once per fixed-parameter phase and are reused across every batch
+and vectorized environment step, removing per-call `cudaMalloc` and host-to-device
+weight copies from the per-batch kernel path, together with vectorized environments.
+This is a performance obligation and does not assert numerical equivalence
+between substrates. The [root product-completion section](../../README.md#product-completion-contract)
+retains the summary and the [plan exit definition](../../DEVELOPMENT_PLAN/README.md#exit-definition)
+retains the acceptance status.
+
+
 ## Status Ownership
 
 Current phase state, remaining work, blockers, and validation evidence live only
@@ -347,6 +363,32 @@ the trainer that performed them. The report-card knobs
 `sl_epochs=5` and `rl_steps=100_000` parameterize canonical measurement
 stanzas; neither value is ProductRow completion evidence, and neither can mint
 `CompletedTraining`.
+
+## Per-Row Completion Requirements
+
+Completion is per row, not per category. Every row in the documented supervised,
+reinforcement-learning, convergence and AlphaZero surfaces must have all of the
+following:
+
+1. an implementation matching the documented dataset/environment/model/algorithm;
+2. a checked-in or generated Dhall experiment configuration that runs that row;
+3. product training that verifies dataset bytes at read time before decode,
+   executes the selected substrate device for update-critical work, and records
+   that learned state changed from initialization. The earlier declaration-only
+   device cell is not an execution witness and cannot satisfy this requirement;
+   the [Phase 229 record](../../DEVELOPMENT_PLAN/phase-229-phase-specific-product-evidence-payloads.md)
+   describes its replacement with an artifact-bound witness. That implementation
+   does not by itself establish a current qualifying lane run;
+4. a completed checkpoint with `CompletedTraining` and convergence metrics;
+5. inference that accepts only an inference-eligible trained artifact;
+6. demo rendering from that trained artifact, not from a static row name or
+   seeded synthetic checkpoint; and
+7. integration and end-to-end tests named for that exact row.
+
+Fake, mock, deterministic, synthetic and hardcoded helpers may exist only in
+explicitly named test or scaffold namespaces. They cannot satisfy a product row,
+be imported by production train, inference or demo paths, or appear in the final
+report card except as "forbidden surface absent" audit evidence.
 
 ## Real-ML Rules
 

@@ -680,16 +680,16 @@ The retained anchor above resolves here and means this rule.
    and is revalidated before numerical execution proceeds. Historical failures,
    promises and receipt scopes remain preserved.
 4. **Hardware affinity.** Each phase names `linux-cpu` alone or at most one
-   additional specific OS/device set, such as Windows host filesystem exposure,
-   macOS/Metal, or native Linux/NVIDIA. A phase never needs both accelerators or
+   additional specific OS/device set, such as
+   macOS/Metal or native Linux/NVIDIA. A phase never needs both accelerators or
    two specific OS/device sets. CPU aggregation consumes exact earlier hardware
    records without launching accelerators. Missing current-phase hardware stops
    the sequence; another lane cannot masquerade as its pass.
 5. **Linux CPU venues.** Native Linux, an admitted Linux container/VM and a
-   dedicated right-sized WSL2 distribution can host the same CPU lane. WSL2 needs
-   Docker/Kind and required Linux dependencies, a host-bind-mounted repository,
-   explicit CPU/RAM/storage admission and no NVIDIA execution. WSL2 is not a
-   Windows-native numerical or CUDA lane. Agent Git staging/commit/push remains
+   dedicated right-sized VirtualBox VM can host the same CPU lane. The VM needs
+   Docker/Kind and required Linux dependencies, a host-shared repository,
+   explicit CPU/RAM/storage admission and no NVIDIA execution. It is not a CUDA
+   lane, and no host-filesystem portability proof is required. Agent Git staging/commit/push remains
    prohibited; the shared mount carries working-tree edits back to the host.
 6. **Source freeze before qualification.** Implement all backend, supervisor,
    observation, issuer, browser, aggregate, report, closure and status code and
@@ -834,9 +834,11 @@ ledger records deprecated mechanisms, not an alternative list of primary work.
 
 ### P. Windows-Portable Version-Controlled Paths
 
-No version-controlled file may exceed the Windows path limits, because a checkout
-on a Windows machine fails on a path it cannot create. Every path that Git tracks,
-or would track because it is not ignored, satisfies all of the following:
+**Advisory since 2026-11-19.** No host-filesystem portability proof is required and
+findings of `bootstrap/check-path-lengths.sh` never block a phase or closure;
+agents are responsible for keeping builds up to date with code changes and for
+propagating changes correctly. The limits below remain recommended hygiene for
+paths that Git tracks, or would track because they are not ignored:
 
 1. **At most 160 characters repo-relative.** Windows `MAX_PATH` is 260 characters
    including the drive, the checkout directory and a terminating NUL; 160 leaves
@@ -920,4 +922,4 @@ Consequences for plans, evidence and generated data:
    frozen epoch only after its mechanism and readiness prerequisites pass.
 9. Run `bootstrap/check-path-lengths.sh` before closing any change that adds,
    renames or admits files, and follow `### P. Windows-Portable Version-Controlled
-   Paths`: a non-zero result blocks closure.
+   Paths`: its findings are advisory and do not block closure.

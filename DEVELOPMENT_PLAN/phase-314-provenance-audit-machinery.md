@@ -14,7 +14,7 @@ no software, hardware, scientific or qualification pass.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
-**Inherited obligations**: [278.3](phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [279.1](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md), [279.2](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md).
+**Inherited obligations**: [278.1](phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [278.3](phase-278-external-bars-no-self-referential-gate-lint-and-exact-served.md), [279.1](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md), [279.2](phase-279-measured-declared-type-split-behavioral-scaffold-lint.md).
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
@@ -64,6 +64,9 @@ Implement and verify independent source/criterion audit readers, preserving all 
 ### Deliverables
 
 - Implement source/criterion/provenance audit over exact retained objects and independently issued controls before freezing.
+- Preserve 278.1's exact admitted manifest and served-weight binding, including
+  independently issued fixtures for metadata-consistent byte substitution and
+  metric mismatch. Real lane outputs remain later acceptance inputs.
 - Boundary: Independent audit readers.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
@@ -84,8 +87,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 314.2: Measured-versus-declared cuda evidence readers using producer-issued fixtures
 
@@ -102,7 +104,7 @@ Implement and verify measured-versus-declared CUDA evidence readers using produc
 
 ### Deliverables
 
-- Implement typed measured/declaration/provenance checks using fixtures from actual prior protocol producers.
+- Implement typed measured/declaration/provenance checks using fixtures from actual prior protocol producers. Exercise the retained behavioral negatives through assurance so that it cannot bypass the detector.
 - Boundary: Measured CUDA evidence reader.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
@@ -123,5 +125,4 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.

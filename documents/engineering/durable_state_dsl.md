@@ -33,6 +33,21 @@ and that the Haskell runtime projects from.
   writes a default `./jitml.dhall` (`--output`/`--force`); see the generated
   [CLI command reference](../cli/commands.md).
 
+## Selected cluster resources
+
+Durable-store resource declarations coexist with the selected cluster profile in
+`dhall/cluster/`, decoded by `JitML.Cluster.Resources`. The profile supplies service
+requests, limits and replicas; `JitML.Cluster.ResourceBudget` checks node reserves,
+worker cardinality and aggregate workload requests before rollout.
+[Phase 297](../../DEVELOPMENT_PLAN/phase-297-node-pod-fit.md) owns that arithmetic
+and the separate effective-runtime observations. Store retention assertions do
+not establish that the rendered pods fit the actual cluster; see
+[cluster resource budgets](cluster_topology.md#resource-budgets-and-the-kind-node-cap).
+The separate v2 resource probe verifies effective node/pod cgroup ancestry and
+bounded helper overlap using actual Linux receipts. Its disposable pod retirement
+and VM cleanup do not replace store preservation, snapshot restoration or
+application-data readback.
+
 ## Illegal states are typecheck failures
 
 The generated `jitml.dhall` inlines the schema, a **closed `StoreId` union** plus an

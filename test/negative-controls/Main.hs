@@ -20,18 +20,22 @@
 module Main where
 
 import Control.Monad (forM_, unless)
+import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
+import System.Environment (getExecutablePath, lookupEnv)
 import Test.Tasty (TestTree, defaultMain, testGroup, withResource)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import LocalGateRegistry qualified as Local
 
+import JitML.CLI.Output qualified as CLIOutput
 import JitML.Product.Matrix qualified as ProductMatrix
+import JitML.Product.ValidationRecord qualified as ValidationRecord
 import JitML.Test.NegativeControls
   ( ControlCategory (..)
   , ControlOutcome (..)
@@ -88,9 +92,25 @@ import JitML.Test.NegativeControls.PerRow
   )
 import JitML.Test.NegativeControls.Request (baselineFailures)
 import JitML.Test.ReducerProperties (reducerPropertySubset)
+import JitML.Test.ValidationEvidence qualified as ValidationEvidence
 
 main :: IO ()
-main =
+main = do
+  identity <- lookupEnv "JITML_INVENTORY_TEST_IDENTITY"
+  case identity of
+    Just "1" -> do
+      path <- getExecutablePath
+      digest <- ValidationRecord.sha256Hex <$> ByteString.readFile path
+      CLIOutput.writeLineIO (ValidationRecord.inventoryTestMarker <> digest)
+    _ -> pure ()
+  filesystemIdentity <- lookupEnv "JITML_FULL_FILESYSTEM_IDENTITY"
+  case filesystemIdentity of
+    Just "1" -> do
+      observed <- ValidationEvidence.probeConfiguredFilesystem
+      case observed of
+        Right digest -> CLIOutput.writeLineIO (ValidationRecord.filesystemTestMarker <> digest)
+        Left _ -> pure ()
+    _ -> pure ()
   defaultMain $
     testGroup
       "jitml-negative-controls"

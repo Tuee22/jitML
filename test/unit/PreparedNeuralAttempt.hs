@@ -289,7 +289,7 @@ preparedNeuralAttemptTests = withResource fixtures (\_ -> pure ()) $ \get ->
         case readContinuous (N.neuralEffectiveSnapshot running) of
           Just (stage, warm, Just target, scheduled) -> do
             stage @?= Continuous.ContinuousEffective
-            warm @?= 425 * 800
+            warm @?= 0
             target @?= bits (N.neuralSnapshotInitialParams (N.neuralEffectiveSnapshot running))
             scheduled @?= 0
           _ -> assertFailure "actual effective warm/target state absent"

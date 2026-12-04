@@ -2,24 +2,29 @@
 
 module Main where
 
+import Control.Monad (when)
+import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text.IO
 import Data.Vector.Unboxed qualified as VU
 import Data.Word (Word64)
-import System.Environment (lookupEnv)
+import System.Environment (getExecutablePath, lookupEnv)
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
+import JitML.CLI.Output qualified as CLIOutput
 import JitML.CLI.Parser (ParsedOption (..))
 import JitML.Checkpoint.Format qualified as Checkpoint
 import JitML.Env.Build (buildEnv, defaultGlobalFlags)
 import JitML.Experiment.Overrides qualified as Overrides
-import JitML.Numerics.MlpDevice (MlpDevice, probeMlpDevice, pureReferenceMlpDevice)
+import JitML.Numerics.MlpDevice (MlpDevice (..), probeMlpDevice, pureReferenceMlpDevice)
 import JitML.Numerics.MlpDeviceSelect (mlpDeviceForSubstrate)
 import JitML.Plan.Plan qualified as Plan
 import JitML.Product.Convergence qualified as ProductConvergence
+import JitML.Product.DeviceWitness qualified as DeviceWitness
 import JitML.Product.Evidence qualified as ProductEvidence
+import JitML.Product.ValidationRecord qualified as ValidationRecord
 import JitML.Proto.Tune
   ( StartSweep (..)
   , StopSweep (..)
@@ -56,6 +61,7 @@ import JitML.Test.Report
 import JitML.Training.Budget qualified as TrainingBudget
 import JitML.Tune.Catalog
   ( FloatSearchSpace (..)
+  , HyperbandBracket (..)
   , NaturalCategoricalSearchSpace (..)
   , Pruner (..)
   , Sampler (..)
@@ -76,6 +82,7 @@ import JitML.Tune.Catalog
   , deterministicTrials
   , deterministicTrialsWithDevice
   , encodeTrialTranscript
+  , hyperbandBrackets
   , legacyTuningExecutionSpec
   , loadTuningExperiment
   , medianPrunedTrialIndices
@@ -181,7 +188,14 @@ convergenceObservationsFixture metrics =
     )
 
 main :: IO ()
-main =
+main = do
+  identity <- lookupEnv "JITML_INVENTORY_TEST_IDENTITY"
+  case identity of
+    Just "1" -> do
+      path <- getExecutablePath
+      digest <- ValidationRecord.sha256Hex <$> ByteString.readFile path
+      CLIOutput.writeLineIO (ValidationRecord.inventoryTestMarker <> digest)
+    _ -> pure ()
   defaultMain $
     testGroup
       "jitml-hyperparameter"
@@ -218,7 +232,7 @@ main =
             @?= renderTuningExecutionSpec positiveZero
           parseTuningExecutionSpec (renderTuningExecutionSpec negativeZero)
             @?= Right positiveZero
-      , testCase "exact tuning rejects eta one and unavailable Hyperband semantics" $ do
+      , testCase "exact tuning rejects eta one and executes standard Hyperband brackets" $ do
           let canonical = canonicalMnistTuningExecutionSpec
               scheduler = tuningExecutionScheduler canonical
               etaOne =
@@ -238,9 +252,23 @@ main =
                   }
           validateTuningExecutionSpec etaOne
             @?= Left "non-Fifo tuning scheduler eta must be at least 2"
-          validateTuningExecutionSpec hyperband
-            @?= Left
-              "exact Hyperband execution is unavailable until bracket count and start-budget semantics are configured"
+          -- Standard Hyperband brackets are executable: the plan's total trial budget is
+          -- split across brackets, each bracket has its own rungs, and the last rung of
+          -- every bracket is the ceiling.
+          validateTuningExecutionSpec hyperband @?= Right ()
+          let brackets = hyperbandBrackets 128 3 1000
+          sum (fmap hyperbandBracketTrials brackets) @?= 128
+          fmap hyperbandBracketIndex brackets @?= [6, 5, 4, 3, 2, 1, 0]
+          assertBool "every bracket has a trial" (all ((>= 1) . hyperbandBracketTrials) brackets)
+          assertBool
+            "every bracket's rungs increase strictly below the ceiling"
+            ( all
+                ( \bracket ->
+                    let rungs = hyperbandBracketRungs bracket
+                     in and (zipWith (<) rungs (afterFirst rungs)) && all (< 1000) rungs
+                )
+                brackets
+            )
       , testCase
           "tiny exact ASHA run retains every terminal trial and checkpoint prefix"
           assertTinyExactAshaRun
@@ -387,6 +415,28 @@ main =
                 mapM_
                   (\value -> assertBool "device value is [0,1]" (value >= 0 && value <= 1))
                   a
+                when (substrate == LinuxCPU) $ do
+                  observed <- mlpdExecutionWitness device
+                  witness <- case observed of
+                    Right (Just value) -> pure value
+                    other -> assertFailure ("expected actual CPU device witness: " <> show other) >> fail "unreachable"
+                  DeviceWitness.witnessSubstrate witness @?= LinuxCPU
+                  DeviceWitness.witnessBackend witness @?= "onednn"
+                  DeviceWitness.witnessExecutedIdentity witness @?= "mlp-forward-backward-tanh-linear"
+                  executable <- getExecutablePath >>= ByteString.readFile
+                  CLIOutput.writeLineIO
+                    ( "\n"
+                        <> ValidationRecord.tuningDeviceMarker
+                        <> Text.intercalate
+                          "|"
+                          [ "linux-cpu"
+                          , DeviceWitness.witnessBackend witness
+                          , DeviceWitness.witnessKernelHash witness
+                          , DeviceWitness.witnessArtifactSha256 witness
+                          , DeviceWitness.witnessExecutedIdentity witness
+                          , ValidationRecord.sha256Hex executable
+                          ]
+                    )
               (Left err, _) ->
                 assertBool ("first device-backed trial run failed: " <> Text.unpack err) False
               (_, Left err) ->
@@ -992,3 +1042,8 @@ requireMlpDevice substrate device = do
                 <> err
             )
         )
+
+afterFirst :: [a] -> [a]
+afterFirst items = case items of
+  [] -> []
+  _ : rest -> rest

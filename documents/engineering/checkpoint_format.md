@@ -18,6 +18,16 @@
 (`JitML.Project.Config.lookupStoreRetention`), replacing the former hardcoded
 `LastN 5` literal. See [durable_state_dsl.md](durable_state_dsl.md).
 
+**VM preservation observation:**
+[Phase 296](../../DEVELOPMENT_PLAN/phase-296-lifecycle-preservation.md) retains a
+bounded host-backed generation-1 archive and verifies its exact original payload
+and before-state SHA-256 before deleting the original probe volume. Restoration
+into a fresh volume must reproduce that original digest. Missing, unsafe,
+oversized or mismatched recovery data cannot authorize destructive continuation;
+the stopped VM retains unproved original data. A later healthy readback cannot
+replace missing original evidence. This lifecycle probe archive does not change
+the checkpoint envelope or establish application-store restoration.
+
 **Snapshot concurrency:** the snapshot-scoped writer plus experiment-scoped
 writer/GC CAS protocol below is the binding contract. Phase status,
 implementation sequencing, and
@@ -82,6 +92,13 @@ inference requires a trained-artifact witness refined from completed run
 evidence. See
 [Typed Run Contract](run_contract.md) and
 [Training Metrics and Data Splits](training_metrics_and_splits.md).
+
+Checkpoint object and filesystem-interpreter path observations use the real
+publication/readback functions at a bounded caller-selected root, including live
+random staging names, exact redelivery and conflicting/stale-write refusal.
+They prove local producer behavior, not live remote persistence or restoration.
+The [generated-output inventory](execution_resources.md#generated-output-roots)
+owns exposure, observed path measurements and unsupported tool/root boundaries.
 
 ## Current Status
 

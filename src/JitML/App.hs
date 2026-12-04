@@ -2914,7 +2914,10 @@ readClusterPublication = do
   observed <- tryAny (LifecycleFilesystem.readLifecyclePublication root)
   pure $ case observed of
     Left err -> Left (Text.pack (displayException err))
-    Right (LifecycleTarget.PublicationPresent publication, _) -> Right publication
+    Right (LifecycleTarget.PublicationPresent publication, _)
+      | Publication.publicationHasLiveEvidence publication -> Right publication
+      | otherwise ->
+          Left "cluster publication has no live readiness evidence; run bootstrap for the selected substrate"
     Right (LifecycleTarget.PublicationCorrupt message, _) -> Left ("cluster publication is corrupt: " <> message)
     Right (LifecycleTarget.PublicationMissing, _) -> Left "cluster publication is missing; run bootstrap for the selected substrate"
 

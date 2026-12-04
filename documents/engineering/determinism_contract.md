@@ -1,6 +1,7 @@
 # Determinism Contract
 
 **Status**: Authoritative source
+**Canonical contracts**: determinism-contract
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, ../../DEVELOPMENT_PLAN/README.md, ../../DEVELOPMENT_PLAN/00-overview.md, ../../DEVELOPMENT_PLAN/system-components.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 124](../../DEVELOPMENT_PLAN/phase-124-bit-determinism-contract-and-retention-reconciler.md), [Phase 206](../../DEVELOPMENT_PLAN/phase-206-remove-the-cross-substrate-parity-surface-reframe-the-determ.md), [Phase 233](../../DEVELOPMENT_PLAN/phase-233-typed-layer-ir-reverse-mode-autodiff.md), ../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md, checkpoint_format.md, jit_codegen_architecture.md, training_workloads.md, unit_testing_policy.md, run_contract.md
 **Generated sections**: none
@@ -767,6 +768,15 @@ compile/load/launch; in unavailable environments it fails closed before compile.
 Apple Metal source metadata carries the same family/output-count contract for
 the fixed bridge. The live Apple backend lane and live CUDA lane exercise these
 runtime proofs on matching hardware.
+
+### TRPO stage observation
+
+`PpoTrainer.observeTrpoUpdate` times the policy-gradient, natural-step, line-search and critic
+stages of one TRPO update under a monotonic clock while running the same update functions, and
+its returned parameters and Adam state equal `ppoUpdate`'s exactly; observing a stage never
+changes a seed, budget, floor or numerical result. The native child execution report likewise
+records monotonic stage-entry times. These are operational observations: a stage duration or a
+finite-deadline stop is never a learning or qualification result.
 
 ## Layer-Graph Gradient Determinism
 

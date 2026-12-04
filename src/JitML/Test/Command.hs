@@ -4,6 +4,8 @@ module JitML.Test.Command
   ( TestCommandRuntime (..)
   , runTest
   , withProductScenarioAttemptDirectory
+  , integrationSelectionRequiresProductScenario
+  , fullFilesystemMarkerEligible
   )
 where
 
@@ -64,10 +66,20 @@ import JitML.Env.Env (App, Env)
 import JitML.Plan.Plan (Validation (..))
 import JitML.Product.BrowserCatalogue qualified as BrowserCatalogue
 import JitML.Product.Matrix qualified as ProductMatrix
+import JitML.Product.ValidationRecord
+  ( ValidationGate (JitmlUnit)
+  , inventoryScopeCommandMatches
+  , ownerScopeCommandMatches
+  , selectionScopeCommandMatches
+  , selectionScopeGate
+  , selectionScopes
+  , selectionScopesForTargets
+  )
 import JitML.Sub.Outcome
   ( ObservedProcessFailure (..)
   , ObservedProcessOutcome (..)
   , ProcessOutcome (..)
+  , ProcessTranscript (processTranscriptStdout)
   , processFailureExitCode
   )
 import JitML.Sub.Render (renderSubprocess)
@@ -213,7 +225,6 @@ runCabalTest runtime parsedOptions targets =
     []
       | testCommandHasOption runtime "live" parsedOptions -> do
           substrate <- liveE2ESubstrate runtime parsedOptions
-          ensureSubstrateRuntimeFor substrate targets
           runCabalInvocations
             runtime
             parsedOptions
@@ -231,7 +242,6 @@ runCabalTest runtime parsedOptions targets =
       case parseSubstrate substrateName of
         Nothing -> exitWithError (InvalidConfig ("unknown substrate: " <> substrateName))
         Just substrate -> do
-          ensureSubstrateRuntimeFor substrate targets
           runCabalInvocations
             runtime
             parsedOptions
@@ -288,7 +298,83 @@ runCabalInvocations
   -> [[Text]]
   -> App ()
 runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocations = do
+  -- Invalidate previous full-run candidates before setup can fail. A missing
+  -- substrate, Cabal executable or report configuration must not leave them.
+  let unfiltered = testCommandSelectedValue runtime "test-options" "" parsedOptions == ""
+      inventoryFilesystem =
+        selectedTestSubstrate == Just LinuxCPU
+          && "jitml-unit" `elem` targets
+          && testCommandSelectedValue runtime "test-options" "" parsedOptions
+            == "-p \"Phase 290 assertion inventory\""
+      ownerSelection =
+        selectedTestSubstrate == Just LinuxCPU
+          && "jitml-unit" `elem` targets
+          && testCommandSelectedValue runtime "test-options" "" parsedOptions == "-p \"canonical owner\""
+  ownerInvalidation <- liftIO (ValidationEvidence.invalidateOwnerCandidates ownerSelection)
+  either (exitWithError . InvalidConfig) pure ownerInvalidation
+  let selectedScopes =
+        if selectedTestSubstrate == Just LinuxCPU
+          then
+            selectionScopesForTargets targets (testCommandSelectedValue runtime "test-options" "" parsedOptions)
+          else []
+  scopeInvalidation <- liftIO (ValidationEvidence.invalidateSelectionScopeCandidates selectedScopes)
+  either (exitWithError . InvalidConfig) pure scopeInvalidation
+  authorityReviewBaseline <- liftIO (ValidationEvidence.captureAuthorityReviewBaseline ownerSelection)
+  inventoryFilesystemBaseline <-
+    liftIO (ValidationEvidence.captureInventoryFilesystemBaseline inventoryFilesystem)
+  executablePreparation <-
+    liftIO
+      ( ValidationEvidence.prepareTestExecutableCapture
+          selectedTestSubstrate
+          targets
+          (testCommandSelectedValue runtime "test-options" "" parsedOptions == "")
+      )
+  filesystemBaseline <-
+    liftIO
+      ( ValidationEvidence.captureFilesystemBaseline
+          selectedTestSubstrate
+          targets
+          unfiltered
+      )
+  configBaseline <-
+    liftIO
+      ( ValidationEvidence.captureConfigBaseline
+          selectedTestSubstrate
+          targets
+          unfiltered
+      )
+  planDocumentBaseline <-
+    liftIO
+      ( ValidationEvidence.capturePlanDocumentBaseline
+          selectedTestSubstrate
+          targets
+          unfiltered
+      )
+  bootstrapBaseline <-
+    liftIO
+      ( ValidationEvidence.captureBootstrapBaseline
+          selectedTestSubstrate
+          targets
+          unfiltered
+      )
+  projectDhallBaseline <-
+    liftIO
+      ( ValidationEvidence.captureProjectDhallBaseline
+          selectedTestSubstrate
+          targets
+          unfiltered
+      )
+  repositoryScanBaseline <-
+    liftIO
+      ( ValidationEvidence.captureRepositoryScanBaseline
+          selectedTestSubstrate
+          targets
+          unfiltered
+      )
+  Foldable.for_ selectedTestSubstrate (`ensureSubstrateRuntimeFor` targets)
   cabalExecutable <- resolveCabalExecutable
+  executableBaseline <-
+    liftIO (ValidationEvidence.captureTestExecutableBaseline cabalExecutable executablePreparation)
   loadedKnobs <- liftIO (loadReportCardKnobs "cabal.project")
   case loadedKnobs of
     Left err -> exitWithError (InvalidConfig err)
@@ -310,9 +396,27 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
               selectedTestSubstrate
               planned
           else do
-            let evidenceTargets
-                  | integrationFocusedWithoutProductScenario = []
-                  | otherwise = targets
+            evidenceTargets <-
+              if "jitml-integration" `elem` targets
+                && testCommandSelectedValue runtime "test-options" "" parsedOptions /= ""
+                then do
+                  integrationArgs <- case [args | (target, args) <- planned, target == "jitml-integration"] of
+                    [args] -> pure args
+                    _ -> exitWithError (InvalidConfig "focused integration plan has no unique invocation")
+                  listing <-
+                    liftIO $
+                      runStreamingObserved
+                        (testDiscoveryEnvironment selectedTestSubstrate)
+                        (commandFor cabalExecutable integrationArgs)
+                  needsScenario <- case listing of
+                    ObservedProcessFailed failure -> exitWithError (observedProcessAppError failure)
+                    ObservedProcessSucceeded transcript ->
+                      either
+                        (exitWithError . InvalidConfig)
+                        pure
+                        (integrationSelectionRequiresProductScenario (processTranscriptStdout transcript))
+                  pure (if needsScenario then targets else filter (/= "jitml-integration") targets)
+                else pure targets
             scenarioBatch <-
               productScenarioBatchFor evidenceTargets selectedTestSubstrate
             env <- ask
@@ -341,6 +445,27 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
               Right () ->
                 pure (observed, [], notRequestedMeasurements, Nothing)
       liftIO (ValidationEvidence.writeValidationRecords validationBaseline journal)
+      liftIO (ValidationEvidence.writeAuthorityReviewBinding authorityReviewBaseline validationBaseline)
+      liftIO (ValidationEvidence.writeConfigBindings configBaseline validationBaseline journal)
+      liftIO (ValidationEvidence.writePlanDocumentBinding planDocumentBaseline validationBaseline journal)
+      liftIO (ValidationEvidence.writeBootstrapBinding bootstrapBaseline validationBaseline journal)
+      liftIO (ValidationEvidence.writeProjectDhallBinding projectDhallBaseline validationBaseline journal)
+      liftIO
+        (ValidationEvidence.writeRepositoryScanBinding repositoryScanBaseline validationBaseline journal)
+      liftIO (ValidationEvidence.writeFilesystemBindings filesystemBaseline validationBaseline journal)
+      liftIO
+        ( ValidationEvidence.writeInventoryFilesystemBinding
+            inventoryFilesystemBaseline
+            validationBaseline
+            journal
+        )
+      liftIO
+        ( ValidationEvidence.writeTestExecutableBindings
+            cabalExecutable
+            executableBaseline
+            validationBaseline
+            journal
+        )
       writeText
         ( renderReportCardWithKnobs
             knobs
@@ -357,11 +482,6 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
             (firstObservedInvocationFailure journal)
             (exitWithError . observedProcessAppError)
  where
-  integrationFocusedWithoutProductScenario =
-    any
-      (`Text.isInfixOf` testCommandSelectedValue runtime "test-options" "" parsedOptions)
-      ["local-topology", "cardinality"]
-
   pairPlannedInvocations [] [] = Just []
   pairPlannedInvocations (target : remainingTargets) (args : remainingInvocations) =
     ((target, args) :) <$> pairPlannedInvocations remainingTargets remainingInvocations
@@ -378,6 +498,45 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
             selectedTestSubstrate
             target
             scenarioScope
+            ( maybe
+                False
+                (\substrate -> inventoryScopeCommandMatches JitmlUnit substrate (renderSubprocess command))
+                selectedTestSubstrate
+                || maybe
+                  False
+                  (\substrate -> ownerScopeCommandMatches JitmlUnit substrate (renderSubprocess command))
+                  selectedTestSubstrate
+                || maybe
+                  False
+                  ( \substrate ->
+                      any
+                        ( \scope ->
+                            selectionScopeCommandMatches scope (selectionScopeGate scope) substrate (renderSubprocess command)
+                        )
+                        selectionScopes
+                  )
+                  selectedTestSubstrate
+                || ( selectedTestSubstrate == Just LinuxCPU
+                       && target
+                         `elem` [ "jitml-unit"
+                                , "jitml-negative-controls"
+                                , "jitml-hyperparameter"
+                                , "jitml-integration"
+                                , "jitml-model-convergence"
+                                ]
+                       && testCommandSelectedValue runtime "test-options" "" parsedOptions == ""
+                   )
+            )
+            ( ( selectedTestSubstrate == Just LinuxCPU
+                  && target == "jitml-unit"
+                  && testCommandSelectedValue runtime "test-options" "" parsedOptions
+                    == "-p \"Phase 290 assertion inventory\""
+              )
+                || fullFilesystemMarkerEligible
+                  selectedTestSubstrate
+                  target
+                  (testCommandSelectedValue runtime "test-options" "" parsedOptions == "")
+            )
     (outcome, keyRemoval) <-
       liftIO
         ( generalBracket
@@ -506,6 +665,8 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
                                       (Just substrate)
                                       "jitml-e2e-playwright"
                                       scenarioScope
+                                      False
+                                      False
                                 }
                             postRefinementInvocations =
                               fmap
@@ -589,6 +750,21 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
             (Just substrate)
             target
             scenarioScope
+            ( substrate == LinuxCPU
+                && target
+                  `elem` [ "jitml-unit"
+                         , "jitml-negative-controls"
+                         , "jitml-hyperparameter"
+                         , "jitml-integration"
+                         , "jitml-model-convergence"
+                         ]
+                && testCommandSelectedValue runtime "test-options" "" parsedOptions == ""
+            )
+            ( fullFilesystemMarkerEligible
+                (Just substrate)
+                target
+                (testCommandSelectedValue runtime "test-options" "" parsedOptions == "")
+            )
       }
 
   -- The non-browser live scope's post-body.  There is no other measurement
@@ -676,6 +852,8 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
             (Just substrate)
             "live-e2e-lifecycle"
             scenarioScope
+            False
+            False
       , LiveE2EScope.liveE2EDiagnosticSteps =
           [ LivePlanStep
               "cluster-pods"
@@ -730,6 +908,20 @@ runCabalInvocations runtime parsedOptions targets selectedTestSubstrate invocati
     | not live = command
     | otherwise = underNice command
 {-# NOINLINE runCabalInvocations #-}
+
+-- | Ask the same Tasty executable to list the exact user selection before
+-- deciding whether its shared ProductScenario resource is needed. A successful
+-- but empty or incomplete listing is not authority to omit that resource.
+integrationSelectionRequiresProductScenario :: Text -> Either Text Bool
+integrationSelectionRequiresProductScenario output
+  | "Test suite jitml-integration: PASS" `notElem` linesOfOutput =
+      Left "focused integration discovery did not complete successfully"
+  | null cases = Left "focused integration discovery selected no tests"
+  | otherwise = Right (any (Text.isPrefixOf productScenarioPrefix) cases)
+ where
+  linesOfOutput = fmap Text.strip (Text.lines output)
+  cases = filter (Text.isPrefixOf "jitml-integration.") linesOfOutput
+  productScenarioPrefix = "jitml-integration.ProductRow authenticated integration evidence."
 
 productScenarioAcquisitionRequired :: [Text] -> Bool
 productScenarioAcquisitionRequired = elem "jitml-integration"
@@ -1167,8 +1359,32 @@ testInvocationEnvironment
   :: Maybe Substrate
   -> Text
   -> Maybe ProductScenarioCommandScope
+  -> Bool
+  -> Bool
   -> SubprocessEnv
-testInvocationEnvironment substrateMaybe target scenarioScope =
+testInvocationEnvironment = testInvocationEnvironmentWithDiscovery False
+
+-- | Force listing only for the separate discovery subprocess; the user's
+-- opaque Tasty options remain unchanged, even when they request listing too.
+testDiscoveryEnvironment :: Maybe Substrate -> SubprocessEnv
+testDiscoveryEnvironment substrate =
+  testInvocationEnvironmentWithDiscovery True substrate "jitml-integration" Nothing False False
+
+fullFilesystemMarkerEligible :: Maybe Substrate -> Text -> Bool -> Bool
+fullFilesystemMarkerEligible substrate target unfiltered =
+  substrate == Just LinuxCPU
+    && target `elem` ["jitml-unit", "jitml-negative-controls"]
+    && unfiltered
+
+testInvocationEnvironmentWithDiscovery
+  :: Bool
+  -> Maybe Substrate
+  -> Text
+  -> Maybe ProductScenarioCommandScope
+  -> Bool
+  -> Bool
+  -> SubprocessEnv
+testInvocationEnvironmentWithDiscovery discovery substrateMaybe target scenarioScope inventoryIdentity filesystemIdentity =
   subprocessEnvOverrideAndRemove overrides removals
  where
   overrides =
@@ -1177,11 +1393,17 @@ testInvocationEnvironment substrateMaybe target scenarioScope =
       (\substrate -> [("JITML_SUBSTRATE", renderSubstrate substrate)])
       substrateMaybe
       <> productScenarioEnvironment target scenarioScope
+      <> [("JITML_INVENTORY_TEST_IDENTITY", "1") | inventoryIdentity]
+      <> [("JITML_FULL_FILESYSTEM_IDENTITY", "1") | filesystemIdentity]
+      <> [("TASTY_LIST_TESTS", "true") | discovery]
   overriddenNames = fmap fst overrides
   removals =
     filter
       (`notElem` overriddenNames)
       ( "JITML_SUBSTRATE"
+          : "JITML_INVENTORY_TEST_IDENTITY"
+          : "JITML_FULL_FILESYSTEM_IDENTITY"
+          : "TASTY_LIST_TESTS"
           : productScenarioEnvironmentVariableNames
             <> browserEvidenceEnvironmentVariableNames
       )

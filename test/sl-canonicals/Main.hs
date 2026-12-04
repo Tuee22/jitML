@@ -23,7 +23,7 @@ import Data.Text.IO qualified as Text.IO
 import Data.Vector.Unboxed qualified as VU
 import Data.Word (Word64, Word8)
 import Numeric (showOct)
-import System.Environment (lookupEnv)
+import System.Environment (getExecutablePath, lookupEnv)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -52,6 +52,7 @@ import JitML.SL.Classifier
   )
 
 import JitML.Bootstrap (readExistingLivePublication)
+import JitML.CLI.Output qualified as CLIOutput
 import JitML.Checkpoint.Format qualified as Checkpoint
 import JitML.Checkpoint.Store qualified as CheckpointStore
 import JitML.Checkpoint.WeightCodec qualified as WeightCodec
@@ -72,6 +73,7 @@ import JitML.Plan.Workload qualified as WorkloadPlan
 import JitML.Product.Convergence qualified as ProductConvergence
 import JitML.Product.Evidence qualified as ProductEvidence
 import JitML.Product.Matrix qualified as ProductMatrix
+import JitML.Product.ValidationRecord qualified as ValidationRecord
 import JitML.Proto.Training
   ( CheckpointDone (..)
   , EpochCompleted (..)
@@ -199,7 +201,14 @@ convergenceObservationsFixture metrics =
     )
 
 main :: IO ()
-main =
+main = do
+  identity <- lookupEnv "JITML_INVENTORY_TEST_IDENTITY"
+  case identity of
+    Just "1" -> do
+      path <- getExecutablePath
+      digest <- ValidationRecord.sha256Hex <$> ByteString.readFile path
+      CLIOutput.writeLineIO (ValidationRecord.inventoryTestMarker <> digest)
+    _ -> pure ()
   defaultMain $
     testGroup
       "jitml-sl-canonicals"

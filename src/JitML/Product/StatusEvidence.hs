@@ -129,8 +129,15 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Text.Read (readMaybe)
 
-import JitML.Product.SourceDigest (SourceStamp (..))
-import JitML.Product.ValidationRecord (ValidationGate, renderValidationGate)
+import JitML.Product.SourceDigest (SourceStamp (..), sourceDigestAlgorithm)
+import JitML.Product.ValidationRecord
+  ( BootstrapScope
+  , NumericalScope
+  , ValidationGate
+  , bootstrapScopes
+  , numericalScopes
+  , renderValidationGate
+  )
 import JitML.Substrate (Substrate, renderSubstrate)
 
 -- ---------------------------------------------------------------------------
@@ -213,6 +220,52 @@ data Obligation
     -- a gate that proves live-only code (the end-to-end stanza) the pass must also
     -- have been a @--live@ run.
     GateTranscript !ValidationGate !Substrate
+  | -- | A specific Phase 290.1 selection; it never proves a whole stanza.
+    BootstrapTranscript !BootstrapScope
+  | -- | The registered bootstrap selections must describe one source epoch.
+    BootstrapSourceEpoch
+  | -- | A 290.2 selected transcript, distinct from earlier sprint evidence.
+    NumericalTranscript !NumericalScope
+  | -- | All numerical selections belong to one source epoch.
+    NumericalSourceEpoch
+  | -- | Independent whole-inventory coverage for the 290.3 catalogue.
+    AssertionInventoryCoverage
+  | -- | The exact selected 290.3 inventory controls and their source binding.
+    AssertionInventoryControls
+  | -- | Every independently inventoried assertion has production admission machinery.
+    AssertionRouteCoverage
+  | -- | Exact selected owner controls; this is not complete 291.1 acceptance.
+    OwnerControlSelection
+  | -- | Review-input binding to the selected owner controls; still a partial scope.
+    OwnerReviewBinding
+  | -- | The exact selected controls and receipt of one sprint-scoped selection.
+    ScopedControlSelection !Text
+  | -- | All registered source-local tuning assertions at the owning boundary.
+    HyperparameterLocalAssertions
+  | -- | The separately bound tuning-Dhall assertion at its owning boundary.
+    HyperparameterConfigAssertion
+  | -- | The real CPU tuning device observation bound to the full record.
+    HyperparameterDeviceAssertion
+  | -- | Source-local reconcile fixtures at their owning unit-test boundary.
+    ResourceFixtureAssertions
+  | -- | Source-local simulated trainer fixtures, without hardware proof.
+    SimulatedTrainerAssertions
+  | -- | Reviewed source-local unit fixtures with no external runtime input.
+    ReviewedPureUnitAssertions
+  | -- | Registered plan-reading unit assertions and their runtime inputs.
+    StatusDocumentAssertions
+  | -- | The project Dhall schema parity assertion and its bound inputs.
+    ProjectDhallAssertion
+  | -- | The five convergence source-scan assertions and their bound inputs.
+    RepositoryScanAssertions
+  | -- | Source-local integration rendering fixtures, not a live-cluster proof.
+    IntegrationRenderingAssertions
+  | -- | The registered source-local and tracked-configuration assertion subset.
+    TrackedConfigAssertions !ValidationGate
+  | -- | Source-local tracked fixtures, without external input evidence.
+    TrackedSourceLocalAssertions !ValidationGate
+  | -- | Reviewed local and temporary-filesystem assertion subset.
+    ObservedLocalAssertions !ValidationGate
   | -- | The same, but the transcript's source stamp must equal the stamp of the
     -- tree being evaluated. Standing gates are evaluated only for the closure
     -- verdict, because a per-sprint Done must not evaporate when a later sprint
@@ -232,6 +285,10 @@ data Obligation
     -- clear one is to delete it from the catalogue in a change that replaces it
     -- with machine-observable obligations.
     ExternalContext !Text
+  | -- | A current sprint whose exact evidence inventory has not landed yet.
+    -- It cannot be proven, but it is not an external blocker: after its
+    -- predecessor closes, an unstarted sprint is Planned.
+    UnregisteredScope !Text
   | -- | A closed Phase 278 prerequisite resolved from the selected original
     -- lane generation, independent criterion selection and actual gate records.
     Phase278Prerequisite !Phase278Context
@@ -283,6 +340,29 @@ renderObligation obligation =
   case obligation of
     GateTranscript gate substrate ->
       "gate-transcript " <> renderValidationGate gate <> " " <> renderSubstrate substrate
+    BootstrapTranscript scope -> "bootstrap-transcript " <> Text.pack (show scope)
+    BootstrapSourceEpoch -> "bootstrap-source-epoch"
+    NumericalTranscript scope -> "numerical-transcript " <> Text.pack (show scope)
+    NumericalSourceEpoch -> "numerical-source-epoch"
+    AssertionInventoryCoverage -> "assertion-inventory-coverage"
+    AssertionInventoryControls -> "assertion-inventory-controls"
+    AssertionRouteCoverage -> "assertion-route-coverage"
+    OwnerControlSelection -> "owner-control-selection"
+    OwnerReviewBinding -> "owner-review-binding"
+    ScopedControlSelection sprint -> "scoped-control-selection " <> sprint
+    HyperparameterLocalAssertions -> "hyperparameter-local-assertions"
+    HyperparameterConfigAssertion -> "hyperparameter-config-assertion"
+    HyperparameterDeviceAssertion -> "hyperparameter-device-assertion"
+    ResourceFixtureAssertions -> "resource-fixture-assertions"
+    SimulatedTrainerAssertions -> "simulated-trainer-assertions"
+    ReviewedPureUnitAssertions -> "reviewed-pure-unit-assertions"
+    StatusDocumentAssertions -> "status-document-assertions"
+    ProjectDhallAssertion -> "project-dhall-assertion"
+    RepositoryScanAssertions -> "repository-scan-assertions"
+    IntegrationRenderingAssertions -> "integration-rendering-assertions"
+    TrackedConfigAssertions gate -> "tracked-config-assertions " <> renderValidationGate gate
+    TrackedSourceLocalAssertions gate -> "tracked-source-local-assertions " <> renderValidationGate gate
+    ObservedLocalAssertions gate -> "observed-local-assertions " <> renderValidationGate gate
     StandingGate gate substrate ->
       "standing-gate " <> renderValidationGate gate <> " " <> renderSubstrate substrate
     LaneJournal substrate -> "lane-journal " <> renderSubstrate substrate
@@ -290,6 +370,7 @@ renderObligation obligation =
     NoPendingControls phase -> "no-pending-controls phase " <> tshow phase
     LedgerClear -> "pending-removal-ledger-clear"
     ExternalContext _ -> "external-context"
+    UnregisteredScope _ -> "unregistered-scope"
     Phase278Prerequisite context -> "phase278-context " <> phase278ContextDescription context
     UpstreamSprint sprint -> "upstream-sprint " <> sprint
 
@@ -323,6 +404,27 @@ data EvidenceIndex = EvidenceIndex
   { indexLanes :: !(Map Substrate Derived)
   , indexAggregate :: !(Maybe Derived)
   , indexTranscripts :: !(Map (ValidationGate, Substrate) TranscriptEvidence)
+  , indexBootstrapTranscripts :: !(Map BootstrapScope TranscriptEvidence)
+  , indexNumericalTranscripts :: !(Map NumericalScope TranscriptEvidence)
+  , indexAssertionInventoryCoverage :: !(Maybe Derived)
+  , indexAssertionInventoryControls :: !(Maybe Derived)
+  , indexAssertionRouteCoverage :: !(Maybe Derived)
+  , indexOwnerControlSelection :: !(Maybe Derived)
+  , indexOwnerReviewBinding :: !(Maybe Derived)
+  , indexScopedControlSelections :: !(Map Text Derived)
+  , indexHyperparameterLocalAssertions :: !(Maybe Derived)
+  , indexHyperparameterConfigAssertion :: !(Maybe Derived)
+  , indexHyperparameterDeviceAssertion :: !(Maybe Derived)
+  , indexResourceFixtureAssertions :: !(Maybe Derived)
+  , indexSimulatedTrainerAssertions :: !(Maybe Derived)
+  , indexReviewedPureUnitAssertions :: !(Maybe Derived)
+  , indexStatusDocumentAssertions :: !(Maybe Derived)
+  , indexProjectDhallAssertion :: !(Maybe Derived)
+  , indexRepositoryScanAssertions :: !(Maybe Derived)
+  , indexIntegrationRenderingAssertions :: !(Maybe Derived)
+  , indexTrackedConfigAssertions :: !(Map ValidationGate Derived)
+  , indexTrackedSourceLocalAssertions :: !(Map ValidationGate Derived)
+  , indexObservedLocalAssertions :: !(Map ValidationGate Derived)
   , indexCurrentSource :: !(Either Text SourceStamp)
   , indexPendingControls :: !(Maybe [Text])
   , indexLedger :: !(Maybe Derived)
@@ -337,6 +439,27 @@ emptyEvidenceIndex =
     { indexLanes = Map.empty
     , indexAggregate = Nothing
     , indexTranscripts = Map.empty
+    , indexBootstrapTranscripts = Map.empty
+    , indexNumericalTranscripts = Map.empty
+    , indexAssertionInventoryCoverage = Nothing
+    , indexAssertionInventoryControls = Nothing
+    , indexAssertionRouteCoverage = Nothing
+    , indexOwnerControlSelection = Nothing
+    , indexOwnerReviewBinding = Nothing
+    , indexScopedControlSelections = Map.empty
+    , indexHyperparameterLocalAssertions = Nothing
+    , indexHyperparameterConfigAssertion = Nothing
+    , indexHyperparameterDeviceAssertion = Nothing
+    , indexResourceFixtureAssertions = Nothing
+    , indexSimulatedTrainerAssertions = Nothing
+    , indexReviewedPureUnitAssertions = Nothing
+    , indexStatusDocumentAssertions = Nothing
+    , indexProjectDhallAssertion = Nothing
+    , indexRepositoryScanAssertions = Nothing
+    , indexIntegrationRenderingAssertions = Nothing
+    , indexTrackedConfigAssertions = Map.empty
+    , indexTrackedSourceLocalAssertions = Map.empty
+    , indexObservedLocalAssertions = Map.empty
     , indexCurrentSource = Left "current source digest was not computed"
     , indexPendingControls = Nothing
     , indexLedger = Nothing
@@ -353,6 +476,53 @@ observeObligation index obligation =
         (missing (transcriptSubject gate substrate))
         transcriptJudgement
         (Map.lookup (gate, substrate) (indexTranscripts index))
+    BootstrapTranscript scope ->
+      maybe
+        (missing ("bootstrap transcript for " <> Text.pack (show scope)))
+        transcriptJudgement
+        (Map.lookup scope (indexBootstrapTranscripts index))
+    BootstrapSourceEpoch -> bootstrapEpoch index
+    NumericalTranscript scope ->
+      maybe
+        (missing ("numerical transcript for " <> Text.pack (show scope)))
+        transcriptJudgement
+        (Map.lookup scope (indexNumericalTranscripts index))
+    NumericalSourceEpoch -> numericalEpoch index
+    AssertionInventoryCoverage -> fromMaybe (missing "assertion inventory coverage") (indexAssertionInventoryCoverage index)
+    AssertionInventoryControls -> fromMaybe (missing "assertion inventory controls") (indexAssertionInventoryControls index)
+    AssertionRouteCoverage -> fromMaybe (missing "assertion route coverage") (indexAssertionRouteCoverage index)
+    OwnerControlSelection -> fromMaybe (missing "owner control selection") (indexOwnerControlSelection index)
+    OwnerReviewBinding -> fromMaybe (missing "owner review binding") (indexOwnerReviewBinding index)
+    ScopedControlSelection sprint ->
+      fromMaybe
+        (missing ("scoped control selection for " <> sprint))
+        (Map.lookup sprint (indexScopedControlSelections index))
+    HyperparameterLocalAssertions -> fromMaybe (missing "hyperparameter local assertions") (indexHyperparameterLocalAssertions index)
+    HyperparameterConfigAssertion ->
+      fromMaybe
+        (missing "hyperparameter configuration assertion")
+        (indexHyperparameterConfigAssertion index)
+    HyperparameterDeviceAssertion -> fromMaybe (missing "hyperparameter device assertion") (indexHyperparameterDeviceAssertion index)
+    ResourceFixtureAssertions -> fromMaybe (missing "resource fixture assertions") (indexResourceFixtureAssertions index)
+    SimulatedTrainerAssertions -> fromMaybe (missing "simulated trainer assertions") (indexSimulatedTrainerAssertions index)
+    ReviewedPureUnitAssertions -> fromMaybe (missing "reviewed pure unit assertions") (indexReviewedPureUnitAssertions index)
+    StatusDocumentAssertions -> fromMaybe (missing "status document assertions") (indexStatusDocumentAssertions index)
+    ProjectDhallAssertion -> fromMaybe (missing "project Dhall assertion") (indexProjectDhallAssertion index)
+    RepositoryScanAssertions -> fromMaybe (missing "repository scan assertions") (indexRepositoryScanAssertions index)
+    IntegrationRenderingAssertions ->
+      fromMaybe (missing "integration rendering assertions") (indexIntegrationRenderingAssertions index)
+    TrackedConfigAssertions gate ->
+      fromMaybe
+        (missing "tracked configuration assertions")
+        (Map.lookup gate (indexTrackedConfigAssertions index))
+    TrackedSourceLocalAssertions gate ->
+      fromMaybe
+        (missing "tracked source-local assertions")
+        (Map.lookup gate (indexTrackedSourceLocalAssertions index))
+    ObservedLocalAssertions gate ->
+      fromMaybe
+        (missing "observed local assertions")
+        (Map.lookup gate (indexObservedLocalAssertions index))
     StandingGate gate substrate ->
       case Map.lookup (gate, substrate) (indexTranscripts index) of
         Nothing -> missing (transcriptSubject gate substrate)
@@ -383,6 +553,8 @@ observeObligation index obligation =
       fromMaybe (missing "the legacy ledger") (indexLedger index)
     ExternalContext description ->
       Unproven (External description :| [])
+    UnregisteredScope description ->
+      missing description
     Phase278Prerequisite context ->
       fromMaybe
         (missing (phase278ContextDescription context))
@@ -400,6 +572,38 @@ observeObligation index obligation =
   missing what = Unproven (Missing what :| [])
   transcriptSubject gate substrate =
     "validation record for " <> renderValidationGate gate <> " on " <> renderSubstrate substrate
+
+-- | Cross-scope evidence cannot splice passing runs from different trees. This
+-- compares the retained records to one another, so later phases can change code
+-- without invalidating a historical sprint transcript.
+bootstrapEpoch :: EvidenceIndex -> Derived
+bootstrapEpoch index = scopedEpoch "bootstrap" bootstrapScopes (indexBootstrapTranscripts index)
+
+numericalEpoch :: EvidenceIndex -> Derived
+numericalEpoch index = scopedEpoch "numerical" numericalScopes (indexNumericalTranscripts index)
+
+scopedEpoch :: (Ord key) => Text -> [key] -> Map key TranscriptEvidence -> Derived
+scopedEpoch label scopes evidence =
+  case traverse (`Map.lookup` evidence) scopes of
+    Nothing -> Unproven (Missing ("one or more " <> label <> " source records") :| [])
+    Just observations
+      | any isUnproven observations ->
+          Unproven (Incomplete ("one or more " <> label <> " records are unproven") :| [])
+      | otherwise -> case traverse transcriptSource observations of
+          Nothing -> Unproven (Mismatched ("a " <> label <> " record has no source stamp") :| [])
+          Just [] -> Unproven (Incomplete (label <> " scope inventory is empty") :| [])
+          Just (firstStamp : remaining)
+            | any ((/= sourceDigestAlgorithm) . stampAlgorithm) (firstStamp : remaining) ->
+                Unproven (Mismatched ("a " <> label <> " source uses an unsupported digest algorithm") :| [])
+            | any (/= firstStamp) remaining ->
+                Unproven (Mismatched (label <> " records describe different source epochs") :| [])
+            | otherwise ->
+                Proven
+                  (EvidenceRef ("consistent " <> label <> " source epoch") (Just (stampSha256 firstStamp)) :| [])
+ where
+  isUnproven observation = case transcriptJudgement observation of
+    Unproven _ -> True
+    Proven _ -> False
 
 -- | A judged transcript is fresh only when the record's source stamp is the
 -- stamp of the tree being evaluated.

@@ -14,7 +14,7 @@ no software, hardware, scientific or qualification pass.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Frozen-candidate acceptance.
-**Inherited obligations**: [288.1](phase-288-journal-derived-status-registry.md), [288.2](phase-288-journal-derived-status-registry.md).
+**Inherited obligations**: [288.1](phase-288-journal-derived-status-registry.md), [288.2](phase-288-journal-derived-status-registry.md), [286.2](phase-286-evidence-derived-closure-guard.md).
 
 The [execution contract](ordered-execution-plan.md#validation-contract) and
 [transfer register](ordered-plan-transfers.md) define this phase's complete scope.
@@ -70,6 +70,10 @@ Execute and admit real evidence-derived current catalogue/status reconciliation,
 - Own the `real evidence-derived current catalogue/status reconciliation` work package from the transferred contracts; preserve the exact requirements and failure history linked above.
 - Consume the Phase 320 frozen candidate through existing production APIs; preserve source, schema, recipes, criteria, seed order, served index and execution policy.
 - Retain actual observations, terminal outcomes, source/device bindings and preservation seals. Any discovered implementation defect reopens its earliest engineering owner and invalidates affected downstream evidence.
+- Check the full registered assertion-route catalogue with the existing
+  all-catalogue coverage judge and the independently admitted inventory.
+  Missing routes remain open at their actual engineering owners; this final
+  aggregate check does not make later routes prerequisites of sprint 290.3.
 
 ### Validation
 
@@ -85,5 +89,4 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.

@@ -9,8 +9,47 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
-no software, hardware, scientific or qualification pass.
+**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 295.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Retained `be5d2eac…` validation**: On `be5d2eac…`, Both terminal-outcome and receipt selections passed with their exact source-bound records. The actual inventory contains 7,433 cases across ten stanzas. The typed report derives this phase Done and the frontier at 295.1. Full quality passed on this unchanged source. Final documentation validation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Historical validation**: On `bac99960…`, seventeen primary/cleanup outcome controls and thirteen terminal-receipt controls passed in sprint order. The actual inventory contains 7,418 cases across ten stanzas. Literal generated files remain in the validation home with exact source/selection bindings. The typed report derives this phase Done; the next frontier is 295.1. The full quality gate passed on this unchanged source. Final phase documentation alignment passed. Earlier results retain their exact original scope.
+
+**Historical validation: owned controls passed on the previous source.** On source `bbff9692…`,
+seventeen primary and cleanup outcome controls and thirteen terminal-receipt controls passed in sprint order; the actual inventory contains 7,416 cases
+across 10 stanzas. Generated records are retained in the
+validation home. The typed projection derives this phase Done. The full container
+quality gate passed on the same source; documentation alignment is checked before
+execution proceeds to 295.
+
+**Previous validation: owned controls passed.** On source `f7ef8b89…`,
+the seventeen primary/cleanup outcome controls and thirteen terminal-receipt controls passed in sprint order and their generated records are retained.
+The typed projection derives every sprint in this phase Done. The full container
+quality gate passed on the same unchanged executable source; documentation alignment passed before execution proceeded to 295.
+
+**Historical implementation and validation (original Linux CPU source only).** `JitML.Sub.TerminalOutcome` gives
+every way a run can end its own constructor: completed success, scientific refusal,
+resource refusal, operational timeout, incomplete measurement, capture failure,
+cancellation, unobserved termination, signal exit, child failure and renderer
+failure. Only completed success is a success. A negative exit status is the
+terminating signal; an exit that was never observed is not a success; a truncated,
+disk-exhausted or failed capture cannot turn a clean exit into complete success; a
+failing child behind a successful renderer stays a child failure. `observeWithDeadline`
+keeps a late-but-in-time result as the child's own outcome and reports only a missed
+deadline as a timeout, with its bounded stop result. A terminal report keeps the
+primary body failure beside every diagnostic, capture, preservation, cleanup and stop
+failure, and a successful body with any secondary failure is not a success. A failed
+observation has no field for a last passing sample, so one cannot stand in for it.
+A terminal receipt carries a digest over its body, is written then renamed, and is
+refused on reopening when missing, partial, unreadable, a directory, or for another
+invocation.
+
+The thirty planned controls are implemented under their reserved group and case
+names (real children for signals, delayed results, timeout and stop results, exact
+stream bytes and identity retention; fixtures and temporary files for the rest). The
+two scoped selections (`/Phase 294.1/`, seventeen cases; `/Phase 294.2/`, thirteen
+cases) wrote their records and receipts on the current source after a fresh inventory
+capture. This does not claim cluster-overlay or native-host behavior.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
@@ -22,8 +61,8 @@ It closes before Phase 295 begins. Historical source receipts do not close it.
 
 ## Documentation Requirements
 
-These are planned acceptance obligations; this planning edit does not mark any
-documentation or implementation requirement complete.
+These requirements define the phase's documentation acceptance. Current
+validation and evidence are recorded in Phase State above.
 
 **Engineering docs to create/update:**
 
@@ -50,8 +89,8 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 294.1: Typed primary/cleanup outcomes
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Sub/Outcome.hs`, `src/JitML/Sub/Stream.hs`, `src/JitML/Sub/Render.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Sub/TerminalOutcome.hs`, `test/unit/TerminalOutcomeControls.hs`.
 **Docs to update**: `phase-294-terminal-outcomes.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `293.2`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -84,13 +123,12 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
 
 ## Sprint 294.2: Reader failure and terminal receipt controls
 
-**Status**: Blocked
-**Implementation**: Planned targets: `src/JitML/Sub/Outcome.hs`, `src/JitML/Sub/Stream.hs`, `src/JitML/Sub/Render.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
+**Status**: Done
+**Implementation**: `src/JitML/Sub/TerminalOutcome.hs`, `test/unit/TerminalOutcomeControls.hs`.
 **Docs to update**: `phase-294-terminal-outcomes.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `294.1`.
 **Effort**: 2–4 engineer-days; one bounded acceptance unit.
@@ -123,8 +161,75 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+
+## Planned independently listed controls
+
+These are registered acceptance contracts. Their implemented cases, actual
+executable inventory and current source-bound selected results are recorded in
+Phase State above. The exact group and case names remain in the Phase 290
+transfer catalogue. Changing a registered case requires reconciling that
+register and preserving every assertion below. Scoped cases do not replace the
+owning sprint's full acceptance or quality gates.
+
+Signal, rendering, terminal observation and failure retention controls require finite real POSIX children, scheduling and timeouts, and bounded disk-backed temporary storage. Receipt publication requires actual filesystem effects. Capture, partial-receipt and failure-precedence fixtures are independent pure controls.
+
+**Phase 294.1 signal outcomes**
+
+- `signal exit retains the actual signal outcome`
+- `delayed child result remains distinct from timeout`
+
+**Phase 294.2 capture states**
+
+- `failed reader remains distinct from missing stream`
+- `truncated stream cannot become complete success`
+- `complete streams retain their exact bytes`
+
+**Phase 294.2 partial receipt fixtures**
+
+- `interrupted receipt fixture refuses reopening`
+- `complete receipt fixture reopens with exact identity`
+
+**Phase 294.1 failure precedence**
+
+- `body failure remains primary with every secondary failure and stop result`
+- `successful body cannot hide diagnostic or cleanup failure`
+
+**Phase 294.1 child rendering**
+
+- `failing child behind successful renderer retains child failure`
+
+**Phase 294.1 typed terminal outcomes**
+
+- `completed success remains distinct`
+- `scientific refusal remains distinct`
+- `resource refusal remains distinct`
+- `operational timeout remains distinct`
+- `incomplete measurement remains distinct`
+- `capture failure remains distinct`
+- `cancellation remains distinct`
+- `unobserved termination cannot become success`
+- `real signal and delayed child outcomes retain exact identity`
+
+**Phase 294.2 failed observation**
+
+- `actual failed observation and stop result are retained`
+- `missing failed observation is not replaced by last passing sample`
+- `incomplete reader remains distinct from reserve failure`
+- `invocation identity and timing survive observation failure`
+
+**Phase 294.1 primary failure retention**
+
+- `body failure retains diagnostic capture preservation cleanup and stop failures`
+- `successful renderer cannot replace failing child exit`
+- `preservation failure remains secondary to body failure`
+
+**Phase 294.2 atomic receipt publication**
+
+- `complete terminal receipt is atomically published and reopened`
+- `interrupted partial receipt refuses reopening`
+- `unreadable receipt cannot mint completion`
+- `stale or foreign invocation receipt is refused`
 
 ## Platform acceptance partition
 

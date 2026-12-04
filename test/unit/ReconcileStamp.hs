@@ -66,6 +66,20 @@ reconcileStampTests =
           mapM_ (writeExcludedNoise root) workspaceFingerprintExcludedDirectories
           after <- fingerprintWorkspace root
           after @?= before
+    , testCase "workspace fingerprint excludes the root lifecycle claim but not nested namesakes" $
+        withSystemTempDirectory "jitml-reconcile-lifecycle-claim" $ \root -> do
+          let claim = root </> ".jitml-pv-lifecycle.claim.lock"
+              nested = root </> "src" </> ".jitml-pv-lifecycle.claim.lock"
+          createDirectoryIfMissing True claim
+          writeFile (claim </> "owner") "lease-1-100\n"
+          first <- fingerprintWorkspace root
+          writeFile (claim </> "owner") "lease-2-200\n"
+          second <- fingerprintWorkspace root
+          second @?= first
+          createDirectoryIfMissing True nested
+          writeFile (nested </> "owner") "source input\n"
+          withNested <- fingerprintWorkspace root
+          assertBool "nested namesake did not affect the fingerprint" (withNested /= second)
     , testCase "workspace fingerprint hashes symlink target without following it" $
         withSystemTempDirectory "jitml-reconcile-symlink" $ \root -> do
           let workspace = root </> "workspace"

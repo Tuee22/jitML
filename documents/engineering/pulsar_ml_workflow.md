@@ -1,6 +1,7 @@
 # Pulsar ML-Workflow Contract
 
 **Status**: Authoritative source
+**Canonical contracts**: pulsar-ml-workflow
 **Supersedes**: N/A
 **Referenced by**: README.md, ../../README.md, ../../DEVELOPMENT_PLAN/README.md, ../../DEVELOPMENT_PLAN/development_plan_standards.md, ../../DEVELOPMENT_PLAN/phase-262-contract-driven-live-execution-browser-and-playwright.md, ../../DEVELOPMENT_PLAN/phase-272-apple-integration-e2e-and-attestation.md, run_contract.md, daemon_architecture.md
 **Generated sections**: none
@@ -258,7 +259,7 @@ admission separately serializes heavy work on each host.
 
 [Validation execution](validation_execution.md) owns the target campaign and
 [execution resources](execution_resources.md) owns its resource boundary,
-including jitML's dedicated WSL2 Linux CPU venue. [Phase 290](../../DEVELOPMENT_PLAN/phase-290-ordered-plan-and-validation-foundation.md)
+including jitML's dedicated VirtualBox Linux CPU venue. [Phase 290](../../DEVELOPMENT_PLAN/phase-290-ordered-plan-and-validation-foundation.md)
 owns the revised local catalogue and scoped validation foundation; this doctrine
 change does not claim that source implementation or protocol conformance passes.
 

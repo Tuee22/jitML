@@ -1,6 +1,7 @@
 # Cluster Topology
 
 **Status**: Authoritative source
+**Canonical contracts**: cluster-topology
 **Supersedes**: N/A
 **Referenced by**: README.md, ../documentation_standards.md, [legacy-to-new phase map](../../DEVELOPMENT_PLAN/README.md#legacy-to-new-phase-map), [Phase 37](../../DEVELOPMENT_PLAN/phase-37-per-substrate-kind-configs-and-extramounts.md), [Phase 41](../../DEVELOPMENT_PLAN/phase-41-cluster-lifecycle-reconciler-and-phased-deploy.md), [Phase 42](../../DEVELOPMENT_PLAN/phase-42-ha-kind-node-and-manual-pv-topology.md), [Phase 53](../../DEVELOPMENT_PLAN/phase-53-ha-platform-service-topology.md), [Phase 69](../../DEVELOPMENT_PLAN/phase-69-one-numerical-worker-per-kubernetes-node.md), code_quality.md, daemon_architecture.md, durable_state_dsl.md, run_contract.md
 **Generated sections**: cluster.routes
@@ -84,6 +85,19 @@ not a healthy reserve. Actual host/native and VM/guest limits are separate facts
 Original-data readback and retained-node identity proofs accompany lifecycle
 seals; later healthy observations cannot replace missing original closing roles.
 
+
+### Explicit lifecycle observation
+
+[Phase 296](../../DEVELOPMENT_PLAN/phase-296-lifecycle-preservation.md) owns the
+bounded helper and throwaway-VM observation. The operator refuses a pre-existing
+probe profile, verifies the profile-specific Docker socket and preserves the
+protected `jitml` profile and global Docker context. Its publication names the
+actual observed probe endpoint, original data digest and selected generation;
+invalidation removes that publication and checks its absence before retirement.
+The read-back publication bytes and command/cleanup observations are retained.
+This probe publication describes its dedicated VM observation. Application-cluster
+publication and full-stack restored-data acceptance keep their own contracts and
+evidence; the probe cannot substitute for them.
 
 ## Substrates and Cluster Shapes
 
@@ -323,6 +337,46 @@ generated dependency archives installable when the live rollout installs a
 subchart `.tgz` directly instead of installing the umbrella chart.
 
 ## Resource Budgets and the Kind-Node Cap
+
+[Phase 297](../../DEVELOPMENT_PLAN/phase-297-node-pod-fit.md) owns node/pod fit.
+Sprint 297.1 verifies the typed arithmetic with independent fixtures: node-system
+reserves reduce application capacity, replica cardinality follows the selected
+worker count, and service/startup/helper/client requests count together. These
+hermetic checks establish arithmetic; Sprint 297.2 separately observes actual
+runtime limits and overlap on an admitted Linux cluster.
+
+The explicit `bootstrap/vm-cluster-probe.sh` operator produces the v2 observation
+in a fresh, dedicated `jitml-kind-probe` Colima profile. It rechecks host admission
+and absence of retained probe storage immediately before provisioning. Its Kind
+node is created with 3-GiB memory, zero swap, 2-CPU and 2,048-PID limits, inspected
+before first start, then checked against actual kernel cgroups. Scheduler
+allocatable must fit the 2-GiB / 1.5-CPU application budget. Client and helper pods
+each have effective 64-MiB, zero-swap, 100-m CPU and 64-PID bounds through their
+actual cgroup ancestry, observed together across a finite 60-second window.
+A separate 32-MiB pod must terminate `OOMKilled` with exit 137 and an increased
+node OOM-kill counter. CPU utilization is diagnostic only.
+
+The producer reads actual taints before changing scheduling, imports the observed
+Linux image platform inside the bounded node, and verifies the archive config
+digest against CRI. It retains failed reserve-reader streams, distinguishes an
+incomplete reader from a failed reserve, and appends every cleanup observation.
+Disposable probe pods use a one-second deletion grace period with waited deletion;
+Kind, the VM and its data disk must retire with the profile absent. A separate
+injected failure after node startup must also retire completely while preserving
+the normal receipt. The four `/Phase 297.2/` controls judge these actual receipts
+and their producer identity. The phase record retains the current results and
+earlier failed attempts; full-stack bootstrap and scientific qualification retain
+their separate acceptance owners.
+
+Portable placement and owned host dispatch belong to
+[Phase 298](../../DEVELOPMENT_PLAN/phase-298-portable-workload-placement.md).
+Linux device work can select a cluster Job; Apple Metal work requires a host
+command. Host commands require their own admitted resource policy because the
+Kubernetes client slot does not bound native processes. The generic dispatch
+guard binds request scope, source, policy and exact process generation, and
+retires that owned family on a quota breach or missing/malformed resource reader.
+Actual platform adapters retain their separate Linux/NVIDIA and macOS/Metal
+validation owners.
 
 The local topology is bounded by a typed Dhall resource profile (`dhall/cluster/`,
 decoded by `JitML.Cluster.Resources`) rather than running unbounded. The profile

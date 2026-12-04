@@ -116,6 +116,7 @@ import JitML.Tune.Catalog
   , Sampler (..)
   , Scheduler (..)
   , TuningExecutionSpec (..)
+  , hyperbandBrackets
   , legacyTuningExecutionSpec
   , parseTuningExecutionSpec
   , prunerCatalog
@@ -501,7 +502,9 @@ guaranteedReachedCeilingTrials spec
   | schedulerRungs == 0 = trials
   | schedulerKind == SuccessiveHalving = reduceAcrossRungs trials
   | schedulerKind == ASHA = 1
-  | schedulerKind == Hyperband = 0
+  | schedulerKind == Hyperband =
+      fromIntegral
+        (length (hyperbandBrackets (fromIntegral trials) (fromIntegral eta) (fromIntegral maxBudget)))
   | otherwise =
       let (fullCohorts, remainder) = trials `divMod` cohortWidth
           fullSurvivors = fullCohorts * reduceAcrossRungs cohortWidth

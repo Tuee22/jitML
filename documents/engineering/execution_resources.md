@@ -24,6 +24,28 @@ do not constrain native Haskell/Metal processes, a separate image builder or an
 interactive terminal client. Personal host guards are external emergency tools,
 not repository qualification evidence.
 
+The generic dispatch API in `JitML.Plan.NativeDispatch`, owned by
+[Phase 298](../../DEVELOPMENT_PLAN/phase-298-portable-workload-placement.md), binds
+the workload/device, source identity, admitted token, policy, exact owned family
+and issued generation. Binding refuses blank required fields and revalidates the resource policy. Neither an older nor a future generation resolves. Its
+native budget rejects negative allocation, capacity and retirement values while
+counting heap, footprint, output, VM, observer and retirement bytes together.
+`guardDispatch` verifies the actual family and kernel ownership before applying
+the bound memory policy. It retires that family on an exceeded quota or a
+missing/malformed resource observation, with a distinct reader-refusal result;
+an unrelated family cannot be signalled. CPU idleness remains diagnostic. This
+generic Linux boundary does not certify the native Metal/NVIDIA adapter or a
+complete daemon delivery path; their real acceptance remains with the ordered
+platform owners.
+
+The Phase 299 diagnostic watchdog keeps its launch deadline and manifest fixed
+while observers reconnect. Actual owner/reader loss closes only its bound
+worker family; its receipt retains the failed kernel reading and actual stop,
+independently of the worker exit and capture state. The polling interval must
+be positive and no greater than the admitted row deadline; a shorter outer
+watch is refused. This runtime boundary is described in
+[validation execution](validation_execution.md#diagnostic-supervision-boundary).
+
 **Target.** The unified admission, whole-family supervision and failure controls
 below are obligations of reopened [Phase 29](../../DEVELOPMENT_PLAN/phase-29-dhall-cluster-resource-profile-kind-node-cap-and-host-ram-pr.md),
 [Phase 43](../../DEVELOPMENT_PLAN/phase-43-live-cluster-lifecycle-and-publication-truth.md),
@@ -76,8 +98,8 @@ measurement rather than replacing it. Unbounded diagnostics are refused.
 ## Measurement Semantics
 
 Measurements name the API/counter, units, timestamp, scope and uncertainty.
-RSS, live Haskell heap, physical footprint, compressed accounting and Windows
-commit are distinct values. Do not sum shared RSS as unique physical memory.
+RSS, live Haskell heap, physical footprint and compressed accounting are
+distinct values. Do not sum shared RSS as unique physical memory.
 On macOS `top`'s `MEM` is physical footprint; adding compressed memory to it
 again is not valid footprint accounting. A fallback that cannot observe the
 required quantity reports an incomplete observation, not a passing reserve.
@@ -92,11 +114,10 @@ retirement latency, and a reserve sufficient for the resulting overshoot.
 Unknown growth or insufficient observation means scaling is not admitted.
 A small warmup is not proof of a long SAC run's steady-state memory use.
 
-Windows host commit and commit limit are observed separately from physical RAM.
 A durable workload launched outside a multiplexer still shares the host with
 its client. Heavy work unrelated to psmux acceptance uses headless bounded logs
 without an attached psmux client. This is an observer-isolation policy, not a
-claim to repair psmux or a new Windows lane for jitML. Native psmux acceptance
+claim to repair psmux. Native psmux acceptance
 remains owned by the relevant sibling project.
 
 ## Enforcement and Retirement
@@ -122,6 +143,15 @@ kills unrelated programs by name nor continues because a terminal is protected.
 Observer loss is handled by the execution contract; safety-owner loss must not
 leave uncontrolled numerical children.
 
+The Linux owned-family verifier requires the exact launch PID and private token
+read from the live process environment. Kernel start time is diagnostic only.
+An `exec` transition can temporarily expose an empty `/proc/<pid>/environ` while
+the same owned process remains alive. Verification retries only an empty read,
+up to ten reads separated by at most nine one-millisecond waits; success still
+requires a nonempty read containing the exact token. A nonempty wrong token,
+unreadable process or persistently empty environment refuses ownership. The
+bounded observation does not authorize signalling an unrelated process.
+
 ## Explicit VM and Storage Lifecycle
 
 VM start and stop are separate explicit operator actions. They are not side
@@ -136,29 +166,107 @@ and restoration have been verified; a documentation refactor authorizes no purge
 After terminal queries, preservation and owned helper retirement, the VM is
 explicitly stopped. Analysis does not keep it idle.
 
-## Windows Hosts through WSL2: Linux CPU Only
+### Explicit lifecycle probe budgets
 
-Windows may host Linux CPU validation through an explicitly created, dedicated
-jitML WSL2 distribution/instance. Declare and verify its CPU, RAM and storage
-allocation against the complete workload: Linux services, Docker containers,
-Kind nodes, helpers, compiler scratch, output and retained data. Include the
-Windows host's own reserve and the instance's actual memory/commit and disk
-behavior in admission. A distro name alone is not proof of exclusive resource
-ownership or effective quotas.
+Each explicit operator mode first runs its own hermetic controls in one bounded
+Linux project-image helper, with the current bootstrap sources mounted read-only
+and networking disabled. Helper admission runs nine controls; preservation runs
+eight. A failure prevents that mode's live actions, and the command streams and
+actual immutable control-image ID are retained. Earlier helper admission does
+not execute the later preservation controls.
 
-Install and verify all needed Linux dependencies inside the instance, including
-Docker/Compose, Kind and the required toolchain. Start and stop the instance and
-owned workloads explicitly. Bind-mount the repository from the Windows host
-into WSL2 and use that mounted worktree, because agents cannot publish a detached
-clone through Git push. Preserve human-only staging, commit and push authority.
+[Phase 296](../../DEVELOPMENT_PLAN/phase-296-lifecycle-preservation.md) owns the
+explicit operator probe and its current validation. Its helpers receive 0.5 CPU,
+512 MiB memory with no swap, 64 PIDs and a 64 MiB `/tmp` tmpfs. Docker inspection
+precedes start; the helper reads its effective cgroup limits before doing work.
+The helper-only observation uses an immutable ID of the cached `jitml:local`
+image and refuses an absent image without a build or pull. The snapshot probe
+prepares its pinned small helper image explicitly, bounds its packed host archive
+to 128 MiB and unpacked image to 64 MiB, then imports that exact ID into the
+throwaway VM. These are separate allocations from the recovery archive's 1 MiB.
+
+The throwaway profile `jitml-probe` has 2 CPU, 4 GiB RAM and separate 20 GiB root
+and data disks, with Kubernetes, mount inotify and context activation disabled.
+Actual guest CPU, memory, disks and context socket are checked. Admission retains
+20% host memory plus the new VM allocation, at most 1 GiB swap use and 100 GiB
+host disk free plus both new disks. An incomplete reader and a failed reserve are
+distinct retained failures. CPU idleness is diagnostic. Body and cleanup have
+finite windows, and a successful complete lifecycle must finish within 600 seconds.
+Raw attempts, original recovery data and failed cleanup observations remain under
+ignored `.build/runtime/vm-lifecycle/`. A failed preservation proof stops the VM
+and retains its data instead of deleting the only original.
+
+## VirtualBox VM: Linux CPU Only
+
+A host may supply Linux CPU validation through an explicitly created, dedicated
+jitML VirtualBox VM. Declare and verify its CPU, RAM and storage allocation
+against the complete workload: Linux services, Docker containers, Kind nodes,
+helpers, compiler scratch, output and retained data. Include the host's own
+reserve and the VM's actual memory and disk behavior in admission. A VM name
+alone is not proof of exclusive resource ownership or effective quotas.
+
+Install and verify all needed Linux dependencies inside the VM, including
+Docker/Compose, Kind and the required toolchain. Start and stop the VM and
+owned workloads explicitly. Share the repository from the host into the VM and
+use that shared worktree, because agents cannot publish a detached clone through
+Git push. Preserve human-only staging, commit and push authority.
 
 Use `--linux-cpu` only. jitML performs no NVIDIA/CUDA work or GPU pass-through in
-WSL2. Keep the existing Mac and native Linux NVIDIA venues for their declared
-hardware phases. A WSL2 result proves Linux CPU behavior on that recorded venue;
-Windows-exposed checkout/output paths still need their portability checks, and
-native Windows filesystem or application acceptance needs its own declared
-Windows validation. A missing current hardware set stops its phase in numerical
-order rather than turning another venue's pass into equivalent evidence.
+the VM. Keep the existing Mac and native Linux NVIDIA venues for their declared
+hardware phases. A VirtualBox result proves Linux CPU behavior on that recorded
+venue; no host-filesystem portability proof is required, and native Windows
+behavior is not claimed. A missing current hardware set stops its phase in
+numerical order rather than turning another venue's pass into equivalent
+evidence.
+
+## Generated Output Roots
+
+`JitML.Generated.Producers` registers default checkout namespaces and explicit
+selectors for configured, caller-selected, system-temporary and tool-controlled
+roots. Dollar-prefixed labels below are selectors, not paths to create. They do
+not cover arbitrary paths in the literal `.build` source scan. External ROMs and
+user-supplied datasets are inputs, not generated names.
+
+The producer control invokes real local writers and reads their actual outputs.
+Synchronous `...Observed` variants report a staging path after its bytes are
+written and a published path after rename/link; existing entry points use the
+same implementation with a no-op observer. The control reads the live files,
+records byte counts, digests and modes, verifies final readback, and measures the
+longest observed full path (UTF-16 units including NUL) and component. These are
+sampled lengths on the selected Linux filesystem, not universal maxima or a
+Windows host-filesystem proof. The existing guard's path findings remain advisory.
+
+| Root or selector | Kind/exposure | Temporary ownership and observation boundary |
+|---|---|---|
+| `.build/runtime` | runtime, ignored local | validation records and sidecars; actual random same-directory `.tmp` names and final readback |
+| `.build/jit` | cache, ignored local | manifest `.tmp` and final manifest readback; rendered source variants do not prove GPU compilation |
+| `.build/jit-scratch` | compiler scratch, ignored local | unsupported tool-controlled intermediates; selected native toolchains own their layout |
+| `.build/jit-src` | rendered source, ignored local | actual `<file>.<pid>.<unique>.tmp` names for CPU, CUDA and Metal renderings, both kinds; GPU execution is not claimed |
+| `.build/conf` | build, ignored local | bounded bootstrap materialization, including nested generated chart/configuration files |
+| `.build/host` | native bridge, ignored local | unsupported here; actual native bridge output belongs to the Apple hardware owner, 319 |
+| `.build/checkpoints` | checkpoint objects, ignored local | actual `.jitml-object.tmp` files, hard-link publication, exact redelivery and conflicting-byte refusal |
+| `.build/native-parent-attempts` | native attempt slots, ignored local | declared protocol namespace; the path inventory claims no acquisition or qualification output |
+| `.build/jitml.kubeconfig` | credentials, ignored local | unsupported Kind-controlled creation; no cluster is launched by the inventory |
+| `.build/reference` | downloads, ignored local | unsupported external reference/archive content; each pinned input has its own contract |
+| `.data` | dataset/snapshot home | bounded filesystem MinIO object and pointer writers, actual random temporary names, readback and stale-CAS refusal; this is not live MinIO or snapshot restoration |
+| `dist-newstyle` | third-party build, ignored local | unsupported Cabal-controlled layout and arbitrary user roots |
+| `$TMPDIR` | environment-selected temporary home | actual subprocess stdout/stderr while an owned child holds them open; real MinIOSubprocess payload/response files observed by a fixture curl transport, then verified removed |
+| `$OUTPUT_ROOT` | caller-selected output | checkpoint, validation and sidecar writers at an explicit root outside the fixture checkout; real failed publication preserves the blocker and cleans its staging file |
+| `$CACHE_DIR` | configured cache home | actual rendered sources and cache manifest under a nondefault Unicode-containing root |
+| `$DATA_DIR` | configured data home | bounded controlled-key filesystem writes are observed above; arbitrary external dataset contents/root lengths remain unsupported |
+| `$GENERATED_PATHS` | registered generated source | actual registered renderer, staging/final bytes and second-pass no-op; Paths/Registry retain ownership of the targets |
+| `web/.spago` | tool-controlled dependencies | unsupported arbitrary Spago dependency names/root lengths |
+| `web/output` | tool-controlled modules | unsupported PureScript module layout on arbitrary host roots |
+| `web/dist` | tool-controlled bundle | unsupported Spago/esbuild intermediates on arbitrary host roots |
+| `node_modules` | tool-controlled dependencies | Node tools can choose their own prefix and dependency names |
+| `test-results` | tool-controlled diagnostics | Playwright can choose an external output root; its tool-controlled names are not a host-portability claim |
+
+The independently enumerated producer families and their live observations are
+retained locally in `.build/runtime/generated-producers/observations.json` by the
+owned control. Empty coverage, missing live staging/final observations and
+mismatched readback fail the control. This local diagnostic is not an admitted
+scientific artifact. Phase 292 retains its source-bound selected-control record
+and exact-case receipt through the existing validation machinery.
 
 ## Validation
 

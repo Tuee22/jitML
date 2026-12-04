@@ -67,7 +67,8 @@ Implement and verify actual NVIDIA toolchain, device and aggregate admission, pr
 
 - Implement the NVIDIA-host prerequisite and admission path: identify the actual GPU/driver, CUDA toolkit, cuBLAS/cuDNN and attached GPU-container runtime, and bind their identities to the owned invocation.
 - Compare requested and effective host/container/node/helper CPU, memory, swap, PID and scratch/output budgets before releasing numerical work; account for overlap and retain failed or incomplete observations.
-- Exercise a finite admitted device allocation/launch and bounded retirement. Missing GPU/runtime, wrong device identity, effective-limit mismatch and stale/missing reserve readers must refuse admission without exhausting the host. WSL2 and CPU-only execution cannot satisfy this device probe.
+- For the admitted native cluster, observe effective node/pod limits, readiness and limit/OOM counters through a finite window, including client/helper coexistence and owned helper retirement.
+- Exercise a finite admitted device allocation/launch and bounded retirement. Missing GPU/runtime, wrong device identity, effective-limit mismatch and stale/missing reserve readers must refuse admission without exhausting the host. A VirtualBox VM and CPU-only execution cannot satisfy this device probe.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
 
@@ -87,8 +88,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 318.2: CUDA producer, numerical and process controls
 
@@ -108,6 +108,9 @@ Implement and verify CUDA producer, numerical and process controls, preserving a
 - Implement and exercise actual CUDA cache-miss compilation, cuBLAS/cuDNN execution and weight-dependent inference/training controls; retain source, temporary/final artifact paths, device identity and exact invocation observations.
 - Verify snapshot/object publication and exact-byte readback through the existing storage contract, including stale identity, changed weights and substituted artifacts as independent negatives; rendered CUDA source alone supplies no execution proof.
 - Integrate owned process-family capture, observer disconnect/reconnect, cancellation and supervisor/safety-reader failure with the real GPU workload. Bound retirement and preserve primary/cleanup failures and original application-state readback.
+- Exercise the admitted lifecycle with known original data, verify restore and publication invalidation, and retain command/helper cleanup outcomes and original before/after readback for controlled failures.
+- Exercise finite native-host subprocess controls for exact zero/nonzero and signal outcomes, bounded dual-stream capture, descendant escalation, observer reconnect and stale ownership. Preserve incomplete/partial receipts and the primary child failure across reader, renderer, diagnostic and cleanup failures without exhausting the host or signalling unrelated work.
+- Measure actual CUDA producer roots and nested, temporary and final paths, recording longest paths/components and units; classify image-local and host-exposed paths separately and preserve generated-output guard boundaries.
 - Implement this package and its independently enumerated selectable controls, including a real positive path and rejection of missing, malformed or misleading inputs.
 - Update the maintained source, generated references and documentation together. Use independent fixture credentials and bounded runtime probes where applicable; preserve all original cases in the gate inventory.
 
@@ -127,8 +130,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Sprint 318.3: Affected scientific readiness and frozen-schema measurement producers
 
@@ -167,9 +169,8 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-- Complete this work package and retain its declared acceptance evidence.
-- Compare changed behavior with earlier contracts; reopen the earliest violated owner before continuing.
+Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
 
 ## Required inherited detail
 
-Use a real NVIDIA Linux host, CUDA/cuBLAS/cuDNN/toolchain and resource admission. WSL2 cannot run this phase. Complete all CUDA source/runner/schema fixes and genuine readiness before shared freeze; CPU support alone cannot pass the device controls.
+Use a real NVIDIA Linux host, CUDA/cuBLAS/cuDNN/toolchain and resource admission. A VirtualBox CPU VM cannot run this phase. Complete all CUDA source/runner/schema fixes and genuine readiness before shared freeze; CPU support alone cannot pass the device controls.

@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-module SupervisedQualification (supervisedQualificationTests) where
+module SupervisedQualification (supervisedQualificationTests, supervisedMemoryTests) where
 
 import Codec.Serialise (serialise)
 import Control.Concurrent (threadDelay)
@@ -26,6 +26,8 @@ import Foreign.Marshal.Alloc (free, mallocBytes)
 import Foreign.Marshal.Utils (copyBytes, fillBytes)
 import Foreign.Ptr (castPtr, plusPtr)
 import GHC.Float (castWord64ToDouble)
+import SupervisedMemoryControls qualified as Memory
+import System.Directory (createDirectoryIfMissing)
 import System.FilePath (takeDirectory, (</>))
 import System.Mem (performGC)
 import System.Mem.Weak (Weak, deRefWeak, mkWeakPtr)
@@ -427,6 +429,196 @@ supervisedQualificationTests =
                     raw {Qualification.rawQualificationProducer = invalid}
                 )
     ]
+
+-- Retention and portable encoding fixtures exercise the production compact
+-- qualification path. They neither authenticate dataset provenance nor claim
+-- a canonical learned model or live Store publication.
+supervisedMemoryTests :: TestTree
+supervisedMemoryTests =
+  testGroup
+    "Phase 303.1 cohort retention"
+    [ testCase "eleven retained cohorts preserve all outcomes through publication and joins" $
+        Memory.measureWithCeiling (1536 * 1024 * 1024) "cohort-accumulation" $ do
+          fmap (\(name, _, _) -> name) fullShapeFixtures
+            @?= fmap Canonicals.problemName Canonicals.canonicalProblems
+          retained <-
+            traverse
+              (\(name, width, outputs) -> fullShapeQualificationWorker name width outputs)
+              fullShapeFixtures
+          length retained @?= 11
+          fmap
+            ( Qualification.rawQualificationRowId
+                . Qualification.supervisedQualificationToRaw
+                . (\(_, value, _) -> value)
+            )
+            retained
+            @?= fmap (\(name, _, _) -> name) fullShapeFixtures
+          for_ retained $ \(plan, value, fingerprint) -> do
+            qualificationFingerprint value >>= (@?= fingerprint)
+            let bytes = Qualification.encodeSupervisedQualification value
+            decoded <- expectRight (Qualification.decodeSupervisedQualification plan bytes)
+            Qualification.encodeSupervisedQualification decoded @?= bytes
+            length (Qualification.supervisedQualificationOutcomes decoded) @?= 5
+            _ <- expectRight (Qualification.qualifySupervisedCohort decoded)
+            Policy.supervisedCohortJointSuccessCount (Qualification.supervisedQualificationAssessment decoded)
+              @?= 3
+          -- The entire accumulated collection is still demanded after all joins.
+          traverse (qualificationFingerprint . (\(_, value, _) -> value)) retained
+            >>= (@?= fmap (\(_, _, fingerprint) -> fingerprint) retained)
+    , testCase "full-size qualification survives physical encode decode with five exact outcomes" $
+        Memory.measureWithCeiling (1536 * 1024 * 1024) "full-qualification" $ do
+          (plan, value, fingerprint) <- fullImageQualificationWorker
+          performGC
+          createDirectoryIfMissing True ".build/runtime/supervised-memory"
+          let path = ".build/runtime/supervised-memory/full-qualification.cbor"
+              bytes = Qualification.encodeSupervisedQualification value
+          ByteString.writeFile path bytes
+          physical <- ByteString.readFile path
+          assertBool "physical qualification bytes changed" (physical == bytes)
+          decoded <- expectRight (Qualification.decodeSupervisedQualification plan physical)
+          qualificationFingerprint decoded >>= (@?= fingerprint)
+          qualificationFingerprint value >>= (@?= fingerprint)
+          _ <- expectRight (Qualification.qualifySupervisedCohort decoded)
+          length (Qualification.supervisedQualificationOutcomes decoded) @?= 5
+          Policy.supervisedCohortJointSuccessCount (Qualification.supervisedQualificationAssessment decoded)
+            @?= 3
+    , testCase "scalar outcomes release original features and oversized backing allocations" $
+        Memory.measure "scalar-release" $ do
+          for_ [False, True] $ \regression -> do
+            (value, weakFeatures, fingerprint) <- retainedFeaturesWorker regression
+            performGC
+            collected <- traverse deRefWeak weakFeatures
+            qualificationFingerprint value >>= (@?= fingerprint)
+            assertBool "original feature lists retained" (all isNothing collected)
+            (detached, released, expected) <- retainedBackingWorker regression
+            collectedBacking <- awaitBackingRelease 20 released
+            qualificationFingerprint detached >>= (@?= expected)
+            assertBool "oversized backing allocation retained" collectedBacking
+    ]
+
+-- Independent canonical input-size inventory, not a declaration of learning.
+-- The five digit/fashion rows, four CIFAR rows, Tiny ImageNet and regression
+-- all retain their actual held-out dimensions and their own prescribed plans.
+fullShapeFixtures :: [(Text, Int, Int)]
+fullShapeFixtures =
+  [ ("mnist-shallow-mlp", 784, 10)
+  , ("mnist-deep-mlp", 784, 10)
+  , ("mnist-lenet", 784, 10)
+  , ("fashion-mnist-mlp", 784, 10)
+  , ("fashion-mnist-resnet", 784, 10)
+  , ("cifar10-resnet20", 3072, 10)
+  , ("cifar10-resnet56", 3072, 10)
+  , ("cifar100-wide-resnet", 3072, 100)
+  , ("cifar10-vit", 3072, 10)
+  , ("tiny-imagenet-resnet50", 12288, 200)
+  , ("california-housing-mlp", 8, 1)
+  ]
+
+fullImageQualificationWorker
+  :: IO (Cohort.SupervisedCohortPlan, Qualification.SupervisedQualification, Text)
+fullImageQualificationWorker = fullShapeQualificationWorker "tiny-imagenet-resnet50" 12288 200
+
+-- Full input shapes with a deliberately small synthetic pooling graph measure
+-- actual qualification refinement/codec transients, never literal training or
+-- dataset provenance. IO-derived values prevent global CAF retention.
+{-# NOINLINE fullShapeQualificationWorker #-}
+fullShapeQualificationWorker
+  :: Text -> Int -> Int -> IO (Cohort.SupervisedCohortPlan, Qualification.SupervisedQualification, Text)
+fullShapeQualificationWorker rowName width outputs = do
+  salt <- newIORef (1 :: Int) >>= readIORef
+  let regression = outputs == 1
+      runtimeFor inputs =
+        Runtime.RawSupervisedRuntime
+          ( if regression
+              then Runtime.RawRegressionRuntimeTask 1
+              else Runtime.RawClassificationRuntimeTask outputs
+          )
+          (Runtime.RawIdentityInput inputs)
+          ( if regression
+              then Runtime.RawDestandardizeOutput [0] [1]
+              else Runtime.RawSemanticPrefixOutput outputs
+          )
+      rows inputs =
+        [ (replicate inputs (fromIntegral (if even index then negate salt else salt)), index `mod` 2)
+        | index <- [0 .. 999 :: Int]
+        ]
+      evaluationFor inputs =
+        if regression
+          then
+            Qualification.RawRegressionEvaluation
+              1
+              [ (features, if label == 0 then negate (fromIntegral salt) else fromIntegral salt)
+              | (features, label) <- rows inputs
+              ]
+          else Qualification.RawClassificationEvaluation (rows inputs)
+      initialWeights = replicate (2 * outputs) 0
+      finalWeights = if regression then [1, 0] else [-1, 1] <> replicate (2 * outputs - 2) 0
+  (plan, base) <-
+    expectRight
+      ( fixture
+          LinuxCPU
+          (if regression then "onednn" else "linux-cpu-onednn")
+          rowName
+          outputs
+          (runtimeFor 1)
+          (evaluationFor 1)
+          initialWeights
+          [if success then finalWeights else initialWeights | success <- [True, True, True, False, False]]
+      )
+  pool <-
+    expectRight
+      ( Graph.mkPoolLayer
+          "full-shape-fixture-pool"
+          (Graph.SpatialShape 1 1 width)
+          Graph.PoolGlobal
+          Graph.InferenceMode
+      )
+  headNode <-
+    expectRight
+      ( Graph.mkAffineLayer
+          "full-shape-fixture-head"
+          1
+          outputs
+          Graph.LinearActivation
+          Graph.InferenceMode
+          (Graph.LayerParameters (VU.replicate outputs 0) (VU.replicate outputs 0))
+      )
+  let graph =
+        Graph.LayerGraph
+          "full-shape-fixture"
+          (Graph.TensorShape [1, 1, width])
+          (Graph.TensorShape [outputs])
+          [pool, headNode]
+      metadata = Metadata.layerGraphMetadataFromGraph graph
+      runtime = runtimeFor width
+  initial <-
+    expectRight
+      ( Initial.refineInitialComparisonSnapshot
+          ( Initial.RawInitialComparisonSnapshot
+              1
+              runtime
+              metadata
+              (LazyByteString.toStrict (WeightCodec.encodeJmw1 initialWeights))
+          )
+      )
+  let replaceSeed seed =
+        seed
+          { Qualification.rawSeedInitialSnapshotBytes = Initial.encodeInitialComparisonSnapshot initial
+          , Qualification.rawSeedFinalRuntimeSha256 = Qualification.qualificationRuntimeSha256 runtime
+          , Qualification.rawSeedFinalGraphSha256 = Qualification.qualificationGraphSha256 metadata
+          }
+      raw =
+        replaceEvaluation
+          (evaluationFor width)
+          ( base
+              { Qualification.rawQualificationRuntime = runtime
+              , Qualification.rawQualificationGraphMetadata = metadata
+              , Qualification.rawQualificationSeeds = fmap replaceSeed (Qualification.rawQualificationSeeds base)
+              }
+          )
+  value <- expectRight (Qualification.refineSupervisedQualification plan raw)
+  fingerprint <- qualificationFingerprint value
+  pure (plan, value, fingerprint)
 
 assertExactPublicProjection
   :: Cohort.SupervisedCohortPlan

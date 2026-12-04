@@ -27,6 +27,15 @@ module JitML.Product.PhaseStatus
   , ProductSprintStatus (..)
   , SprintStatus (..)
   , firstProductPhase
+  , firstHistoricalPhase
+  , historicalPhaseNumbers
+  , historicalPhaseRange
+  , historicalPhaseStatuses
+  , historicalStatusCatalogue
+  , currentPhaseOwners
+  , currentPhaseStatuses
+  , currentPhaseRange
+  , currentStatusCatalogue
   , frozenLegacyAttested
   , parseSprintStatus
   , productPhaseNumbers
@@ -36,10 +45,15 @@ module JitML.Product.PhaseStatus
   , productStandingObligations
   , productStatusCatalogue
   , projectProductStatus
+  , projectCurrentStatus
+  , projectHistoricalStatus
   , renderSprintStatus
   , unfrozenLegacyProblems
   , validateProductPhaseStatuses
   , validateProductStatusCatalogue
+  , validateCurrentStatusCatalogue
+  , validateHistoricalPhaseStatuses
+  , validateHistoricalStatusCatalogue
   )
 where
 
@@ -71,7 +85,11 @@ import JitML.Product.StatusEvidence
   , reportProjections
   , validateCatalogue
   )
-import JitML.Product.ValidationRecord (ValidationGate (..))
+import JitML.Product.ValidationRecord
+  ( BootstrapScope (..)
+  , NumericalScope (..)
+  , ValidationGate (..)
+  )
 import JitML.Substrate (Substrate (..))
 
 data ProductSprintStatus = ProductSprintStatus
@@ -103,8 +121,8 @@ productStandingObligations =
   ]
 
 -- | The catalogue: every product phase, one sprint each.
-productStatusCatalogue :: [PhaseEntry]
-productStatusCatalogue =
+historicalStatusCatalogue :: [PhaseEntry]
+historicalStatusCatalogue =
   [ legacyPhase
       220
       "Product Matrix Authority"
@@ -632,15 +650,238 @@ singleSprintPhase number title document closure =
         ]
     }
 
+-- | Current ownership inventory, independent of the Markdown index. The final
+-- number is the declared count of contiguous sprint identities. Historical
+-- catalogue entries remain available to their original evidence consumers.
+currentPhaseOwners :: [(Int, FilePath, Int)]
+currentPhaseOwners =
+  [ (290, "phase-290-ordered-plan-and-validation-foundation.md", 3)
+  , (291, "phase-291-governed-authority.md", 3)
+  , (292, "phase-292-generated-output-portability.md", 3)
+  , (293, "phase-293-owned-process-families.md", 2)
+  , (294, "phase-294-terminal-outcomes.md", 2)
+  , (295, "phase-295-host-resource-admission.md", 3)
+  , (296, "phase-296-lifecycle-preservation.md", 2)
+  , (297, "phase-297-node-pod-fit.md", 2)
+  , (298, "phase-298-portable-workload-placement.md", 2)
+  , (299, "phase-299-durable-diagnostic-supervisor.md", 3)
+  , (300, "phase-300-behavioral-realness.md", 2)
+  , (301, "phase-301-prospective-criteria.md", 3)
+  , (302, "phase-302-tuning-readiness.md", 4)
+  , (303, "phase-303-supervised-readiness.md", 2)
+  , (304, "phase-304-rl-readiness.md", 3)
+  , (305, "phase-305-arena-readiness.md", 2)
+  , (306, "phase-306-campaign-protocol.md", 4)
+  , (307, "phase-307-campaign-report-machinery.md", 2)
+  , (308, "phase-308-browser-consumer-machinery.md", 2)
+  , (309, "phase-309-fragment-issuer-machinery.md", 2)
+  , (310, "phase-310-campaign-negative-controls.md", 2)
+  , (311, "phase-311-journal-reducer-controls.md", 2)
+  , (312, "phase-312-lifecycle-registration-controls.md", 2)
+  , (313, "phase-313-aggregate-reader-machinery.md", 2)
+  , (314, "phase-314-provenance-audit-machinery.md", 2)
+  , (315, "phase-315-evidence-projection-machinery.md", 3)
+  , (316, "phase-316-closure-machinery.md", 2)
+  , (317, "phase-317-status-audit-report-machinery.md", 3)
+  , (318, "phase-318-cuda-runtime-engineering.md", 3)
+  , (319, "phase-319-apple-runtime-engineering.md", 3)
+  , (320, "phase-320-qualification-epoch-freeze.md", 2)
+  , (321, "phase-321-cpu-qualification.md", 15)
+  , (322, "phase-322-cpu-browser-and-fragment.md", 2)
+  , (323, "phase-323-cuda-qualification.md", 15)
+  , (324, "phase-324-apple-qualification.md", 15)
+  , (325, "phase-325-real-lane-join.md", 1)
+  , (326, "phase-326-real-provenance-audit.md", 2)
+  , (327, "phase-327-real-product-aggregation.md", 1)
+  , (328, "phase-328-complete-standing-engineering.md", 3)
+  , (329, "phase-329-real-convergence-projections.md", 1)
+  , (330, "phase-330-real-performance-determinism.md", 1)
+  , (331, "phase-331-complete-per-model-evidence.md", 1)
+  , (332, "phase-332-real-closure-admission.md", 1)
+  , (333, "phase-333-standing-final-audit.md", 1)
+  , (334, "phase-334-final-derived-status.md", 1)
+  , (335, "phase-335-final-report-handoff.md", 1)
+  , (336, "phase-336-cuda-full-bootstrap.md", 1)
+  , (337, "phase-337-apple-full-bootstrap.md", 1)
+  , (338, "phase-338-final-closure-handoff.md", 1)
+  ]
+
+-- | Current identities are separate from the historical product catalogue.
+-- Until sprint-specific evidence obligations are registered, every current
+-- sprint has an explicit open obligation; historical attestations cannot close
+-- it. The immediate predecessor keeps the unimplemented suffix blocked.
+currentStatusCatalogue :: [PhaseEntry]
+currentStatusCatalogue =
+  [ PhaseEntry
+      { entryPhaseNumber = number
+      , entryPhaseTitle = "Current phase " <> Text.pack (show number)
+      , entryPhaseDocument = "DEVELOPMENT_PLAN/" <> path
+      , entrySprints = [sprint | (owner, sprint) <- entries, owner == number]
+      }
+  | (number, path, _) <- currentPhaseOwners
+  ]
+ where
+  identities =
+    [ (number, Text.pack (show number <> "." <> show ordinal))
+    | (number, _, count) <- currentPhaseOwners
+    , ordinal <- [1 .. count]
+    ]
+  predecessors = Nothing : fmap (Just . snd) identities
+  entries =
+    [ ( number
+      , SprintEntry
+          { entrySprintId = sid
+          , entrySprintTitle = "Sprint " <> sid
+          , entryClosure =
+              evidencedSprint
+                ( if sid `elem` ["290.1", "290.2", "290.3", "291.1", "303.1", "303.2", "304.1", "304.2", "304.3"]
+                    then Started
+                    else NotStarted
+                )
+                (maybe [] pure predecessor)
+                ( if sid == "290.1"
+                    then
+                      BootstrapTranscript BootstrapFixtures
+                        :| [ BootstrapTranscript BootstrapMissingIndex
+                           , BootstrapTranscript BootstrapWriter
+                           , BootstrapTranscript BootstrapLoader
+                           , BootstrapTranscript BootstrapBackend
+                           , BootstrapSourceEpoch
+                           ]
+                    else
+                      if sid == "290.2"
+                        then
+                          NumericalTranscript NumericalFixtures
+                            :| [ NumericalTranscript NumericalEvidence
+                               , NumericalTranscript NumericalBackend
+                               , NumericalSourceEpoch
+                               ]
+                        else
+                          if sid == "290.3"
+                            then
+                              AssertionInventoryCoverage
+                                :| [ AssertionInventoryControls
+                                   , AssertionRouteCoverage
+                                   ]
+                            else
+                              if sid == "291.1"
+                                then
+                                  OwnerControlSelection
+                                    :| [OwnerReviewBinding]
+                                else
+                                  if sid
+                                    `elem` [ "291.2"
+                                           , "291.3"
+                                           , "292.1"
+                                           , "292.2"
+                                           , "292.3"
+                                           , "293.1"
+                                           , "293.2"
+                                           , "294.1"
+                                           , "294.2"
+                                           , "295.1"
+                                           , "295.2"
+                                           , "295.3"
+                                           , "296.1"
+                                           , "296.2"
+                                           , "297.1"
+                                           , "297.2"
+                                           , "298.1"
+                                           , "298.2"
+                                           , "299.1"
+                                           , "299.2"
+                                           , "299.3"
+                                           , "300.1"
+                                           , "300.2"
+                                           , "301.1"
+                                           , "301.2"
+                                           , "301.3"
+                                           , "302.1"
+                                           , "302.3"
+                                           , "302.4"
+                                           , "303.1"
+                                           , "303.2"
+                                           , "304.1"
+                                           , "304.2"
+                                           , "304.3"
+                                           ]
+                                    then ScopedControlSelection sid :| []
+                                    else
+                                      if sid == "302.2"
+                                        then
+                                          ScopedControlSelection sid
+                                            :| [ HyperparameterLocalAssertions
+                                               , HyperparameterConfigAssertion
+                                               , HyperparameterDeviceAssertion
+                                               ]
+                                        else
+                                          if sid == "328.1"
+                                            then
+                                              ResourceFixtureAssertions
+                                                :| [ SimulatedTrainerAssertions
+                                                   , ReviewedPureUnitAssertions
+                                                   , StatusDocumentAssertions
+                                                   , ProjectDhallAssertion
+                                                   , IntegrationRenderingAssertions
+                                                   , TrackedConfigAssertions JitmlUnit
+                                                   , TrackedSourceLocalAssertions JitmlUnit
+                                                   , ObservedLocalAssertions JitmlUnit
+                                                   , UnregisteredScope "remaining 328.1 unit and runtime acceptance"
+                                                   ]
+                                            else
+                                              if sid == "328.2"
+                                                then
+                                                  TrackedConfigAssertions JitmlNegativeControls
+                                                    :| [ TrackedSourceLocalAssertions JitmlNegativeControls
+                                                       , ObservedLocalAssertions JitmlNegativeControls
+                                                       , UnregisteredScope "remaining 328.2 negative-control acceptance"
+                                                       ]
+                                                else
+                                                  if sid == "329.1"
+                                                    then RepositoryScanAssertions :| [UnregisteredScope "remaining 329.1 convergence acceptance"]
+                                                    else UnregisteredScope ("sprint-scoped evidence is not yet registered for " <> sid) :| []
+                )
+          }
+      )
+    | ((number, sid), predecessor) <- zip identities predecessors
+    ]
+
+-- | The product API projects the current sequence; historical identities are
+-- retained separately and cannot contribute to current closure.
+productStatusCatalogue :: [PhaseEntry]
+productStatusCatalogue = currentStatusCatalogue
+
+-- | The current plan is a separate evidence boundary from the historical
+-- product catalogue. Unregistered scopes remain unproven for any index.
+projectCurrentStatus :: EvidenceIndex -> StatusReport
+projectCurrentStatus = projectStatusReport currentStatusCatalogue productStandingObligations
+
+currentPhaseRange :: (Int, Int)
+currentPhaseRange = case currentPhaseOwners of
+  [] -> (290, 290)
+  (first, _, _) : rest -> (first, maximum (first : [number | (number, _, _) <- rest]))
+
+validateCurrentStatusCatalogue :: [Text]
+validateCurrentStatusCatalogue =
+  validateCatalogue currentStatusCatalogue
+    <> phaseRangeProblemsFrom firstProductPhase (fmap entryPhaseNumber currentStatusCatalogue)
+    <> unfrozenLegacyProblems [] currentStatusCatalogue
+
 productPhaseNumbers :: [Int]
 productPhaseNumbers = fmap entryPhaseNumber productStatusCatalogue
 
--- | The first product phase: Phase 220, Product Matrix Authority. The registry
--- has always started here, and the completeness checks measure the catalogue
--- against this floor rather than against its own smallest entry, so deleting the
--- first phase is a reported problem and not a smaller registry.
 firstProductPhase :: Int
-firstProductPhase = 220
+firstProductPhase = 290
+
+firstHistoricalPhase :: Int
+firstHistoricalPhase = 220
+
+historicalPhaseNumbers :: [Int]
+historicalPhaseNumbers = fmap entryPhaseNumber historicalStatusCatalogue
+
+historicalPhaseRange :: (Int, Int)
+historicalPhaseRange =
+  (firstHistoricalPhase, Foldable1.maximum (firstHistoricalPhase :| historicalPhaseNumbers))
 
 -- | The first product phase and the last one the catalogue lists, read from the
 -- catalogue rather than written into a message. The end moves when a phase is
@@ -659,10 +900,23 @@ projectProductStatus :: EvidenceIndex -> StatusReport
 projectProductStatus =
   projectStatusReport productStatusCatalogue productStandingObligations
 
+projectHistoricalStatus :: EvidenceIndex -> StatusReport
+projectHistoricalStatus =
+  projectStatusReport historicalStatusCatalogue productStandingObligations
+
 -- | The registry view of a projection: phases in catalogue order, each with its
 -- derived sprint statuses.
 productPhaseStatuses :: StatusReport -> [ProductPhaseStatus]
-productPhaseStatuses report =
+productPhaseStatuses = phaseStatusesFor productStatusCatalogue
+
+currentPhaseStatuses :: StatusReport -> [ProductPhaseStatus]
+currentPhaseStatuses = phaseStatusesFor currentStatusCatalogue
+
+historicalPhaseStatuses :: StatusReport -> [ProductPhaseStatus]
+historicalPhaseStatuses = phaseStatusesFor historicalStatusCatalogue
+
+phaseStatusesFor :: [PhaseEntry] -> StatusReport -> [ProductPhaseStatus]
+phaseStatusesFor catalogue report =
   [ ProductPhaseStatus
       { phaseNumber = entryPhaseNumber phase
       , phaseTitle = entryPhaseTitle phase
@@ -676,7 +930,7 @@ productPhaseStatuses report =
           | entry <- entrySprints phase
           ]
       }
-  | phase <- productStatusCatalogue
+  | phase <- catalogue
   ]
  where
   lookupProjection sprint =
@@ -689,9 +943,15 @@ productPhasesDone =
 -- | Problems in the projected registry shape: phases duplicated, missing from the
 -- contiguous catalogue range, or unexpected, sprints missing or duplicated.
 validateProductPhaseStatuses :: [ProductPhaseStatus] -> [Text]
-validateProductPhaseStatuses phases =
+validateProductPhaseStatuses = validatePhaseStatusesFrom firstProductPhase
+
+validateHistoricalPhaseStatuses :: [ProductPhaseStatus] -> [Text]
+validateHistoricalPhaseStatuses = validatePhaseStatusesFrom firstHistoricalPhase
+
+validatePhaseStatusesFrom :: Int -> [ProductPhaseStatus] -> [Text]
+validatePhaseStatusesFrom first phases =
   duplicatePhaseErrors
-    <> phaseRangeProblems phaseNumbers
+    <> phaseRangeProblemsFrom first phaseNumbers
     <> concatMap validatePhase phases
  where
   phaseNumbers = fmap phaseNumber phases
@@ -702,8 +962,8 @@ validateProductPhaseStatuses phases =
 
 -- | Phases missing from the contiguous run that starts at 'firstProductPhase' and
 -- ends at the last phase listed, and phases below the first.
-phaseRangeProblems :: [Int] -> [Text]
-phaseRangeProblems phaseNumbers =
+phaseRangeProblemsFrom :: Int -> [Int] -> [Text]
+phaseRangeProblemsFrom first phaseNumbers =
   [ "missing product phase: " <> Text.pack (show number)
   | number <- expectedNumbers
   , number `notElem` phaseNumbers
@@ -713,7 +973,7 @@ phaseRangeProblems phaseNumbers =
        , number `notElem` expectedNumbers
        ]
  where
-  expectedNumbers = [firstProductPhase .. Foldable1.maximum (firstProductPhase :| phaseNumbers)]
+  expectedNumbers = [first .. Foldable1.maximum (first :| phaseNumbers)]
 
 validatePhase :: ProductPhaseStatus -> [Text]
 validatePhase phase =
@@ -735,9 +995,13 @@ validatePhase phase =
 -- set.
 validateProductStatusCatalogue :: [Text]
 validateProductStatusCatalogue =
-  validateCatalogue productStatusCatalogue
-    <> phaseRangeProblems productPhaseNumbers
-    <> unfrozenLegacyProblems frozenLegacyAttested productStatusCatalogue
+  validateCurrentStatusCatalogue
+
+validateHistoricalStatusCatalogue :: [Text]
+validateHistoricalStatusCatalogue =
+  validateCatalogue historicalStatusCatalogue
+    <> phaseRangeProblemsFrom firstHistoricalPhase historicalPhaseNumbers
+    <> unfrozenLegacyProblems frozenLegacyAttested historicalStatusCatalogue
 
 -- | Every legacy-attested sprint of the catalogue that the frozen set does not
 -- list. The class may shrink and can never grow, so any entry here is a problem.
