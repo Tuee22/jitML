@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 303.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained `be5d2eac…` validation**: On `be5d2eac…`, All tuning-readiness selections passed with exact source-bound records, including the 132-combination live grid, three restart equalities, 135 verified outcome checksums, eight-component restoration and cleanup. The actual inventory contains 7,433 cases across ten stanzas. The typed report derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged source. Final documentation validation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -226,7 +228,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Sprint 302.2: Bounded complete single-row tuning readiness
 
@@ -262,7 +264,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Sprint 302.3: Canonical tuning event replay
 
@@ -295,8 +297,9 @@ weakening the earlier single-row readiness gate.
 
 ### Validation
 
-1. Run the owned selectable positive and negative controls on linux-cpu and
-   retain their exact inventories, source bindings and outcomes.
+1. Run `jitml test jitml-unit --linux-cpu --test-options='-p "/Phase 302.3/"'`
+   in the Linux CPU container. Retain the exact inventory, source binding
+   and outcome of the owned replay ordering and equality controls.
 2. Exercise the real local persistence and replay paths with bounded inputs,
    and pass phase-scoped documentation, generated-source, lint and build checks.
 3. Complete this sprint using its own deliverables and predecessors; later live
@@ -304,7 +307,7 @@ weakening the earlier single-row readiness gate.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Sprint 302.4: Live full-grid tuning restart
 
@@ -332,9 +335,9 @@ Linux CPU cluster, without substituting fixture round-trips or lowering the grid
 
 ### Validation
 
-1. Run the independently enumerated live positive and negative controls on the
-   real linux-cpu cluster; absent publication, partial grid, stale or corrupt
-   transcripts and mismatched ranking must fail rather than silently skip.
+1. Run `jitml test jitml-integration --linux-cpu --test-options='-p "/Phase 302.4/"'`
+   against the real Linux CPU cluster. Require refusals for absent publication,
+   a partial grid, stale or corrupt transcripts, and mismatched ranking.
 2. Retain the complete unfiltered relevant transcript and verified cleanup; a
    local MinIO interpreter or a transcript round-trip alone does not satisfy it.
 3. Pass scoped documentation, generated-source, lint/build and gate-inventory
@@ -342,7 +345,7 @@ Linux CPU cluster, without substituting fixture round-trips or lowering the grid
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Required inherited detail
 

@@ -269,6 +269,12 @@ nativeReturnReferencesTests =
           spec <- expectRight (Ref.canonicalNativeReturnSpec "PPO" "key-door-grid")
           actual <- expectRight (Ref.evaluateCanonicalNativeReturnReferences spec)
           expected <- expectRight (Ref.discreteReferenceControllers Sim.keyDoorGridEnvironment)
+          Ref.nativeReturnSpecHorizon spec @?= 200
+          let horizon = Sim.envMaxEpisodeSteps Sim.keyDoorGridEnvironment
+          Ref.nativeReturnSpecEvaluationHorizon spec @?= horizon
+          Ref.nativeReturnEpisodeComplete spec horizon False @?= True
+          Ref.nativeReturnEpisodeComplete spec (horizon - 1) False @?= False
+          Ref.nativeReturnEpisodeComplete spec (horizon + 1) True @?= False
           Ref.nativeReturnObservedSpec actual @?= spec
           fmap Ref.nativeReturnObservedController (Ref.nativeReturnObservedReferences actual) @?= expected
           forM_ (Ref.nativeReturnObservedReferences actual) $ \observed -> do
@@ -276,6 +282,12 @@ nativeReturnReferencesTests =
             length (Ref.nativeReturnObservedEpisodes observed) @?= 20
             Ref.nativeReturnObservedEvaluationTransitions observed
               @?= sum (fmap (toInteger . Ref.nativeReturnEpisodeSteps) (Ref.nativeReturnObservedEpisodes observed))
+          let northFirst = Ref.FixedMaskedPreference [0, 1, 2, 3, 4, 5]
+              stalled =
+                filter
+                  ((== northFirst) . Ref.nativeReturnObservedController)
+                  (Ref.nativeReturnObservedReferences actual)
+          fmap triples stalled @?= [replicate 20 (sum (replicate horizon (-0.01)), horizon, False)]
           Ref.nativeReturnTotalEvaluationTransitions actual
             @?= sum (fmap Ref.nativeReturnObservedEvaluationTransitions (Ref.nativeReturnObservedReferences actual))
     , testCase "canonical continuous cohort retains all three native controllers and twenty complete keys" $ do
@@ -435,7 +447,7 @@ directDiscrete env controller horizon = go (Sim.envInitial env) 0 0
             result = Sim.envStep env state action
             total = reward + Sim.simStepReward result
          in if Sim.simStepDone result
-              then (total, steps + 1, True)
+              then (total, steps + 1, Sim.simStepTerminated result)
               else go (Sim.simStepState result) (steps + 1) total
 
 directContinuous :: Sim.ContinuousEnvironment state -> Double -> Int -> (Double, Int, Bool)

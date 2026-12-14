@@ -16,7 +16,7 @@ nodes:
           taints: []
           kubeletExtraArgs:
             node-labels: jitml.substrate/linux-cpu=true
-            system-reserved: "cpu=2750m,memory=16633999360"
+            system-reserved: "cpu=2750m,memory=16634007552"
             enforce-node-allocatable: pods
     extraMounts:
       - hostPath: ./.build
@@ -33,7 +33,7 @@ nodes:
         nodeRegistration:
           kubeletExtraArgs:
             node-labels: jitml.substrate/linux-cpu=true,jitml.node-role/compute=true
-            system-reserved: "cpu=2750m,memory=16633999360"
+            system-reserved: "cpu=2750m,memory=16634007552"
             enforce-node-allocatable: pods
     extraMounts:
       - hostPath: ./.build

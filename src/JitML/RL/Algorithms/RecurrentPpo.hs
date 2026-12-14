@@ -6,6 +6,8 @@ module JitML.RL.Algorithms.RecurrentPpo
   )
 where
 
+import Data.Text qualified as Text
+
 import JitML.RL.Algorithms (AlgorithmFamily (..), RLAlgorithm (..))
 import JitML.RL.Algorithms.Common
   ( AlgorithmHyperparameter
@@ -13,6 +15,7 @@ import JitML.RL.Algorithms.Common
   , hyperparameterRow
   , updateContract
   )
+import JitML.RL.Algorithms.PpoTrainer (defaultPpoTrainConfig, ppoRecurrentStateSize)
 
 recurrentPpoModule :: AlgorithmModule
 recurrentPpoModule =
@@ -32,7 +35,10 @@ recurrentPpoHyperparameters :: [AlgorithmHyperparameter]
 recurrentPpoHyperparameters =
   [ hyperparameterRow "clip-ratio" "0.2" True
   , hyperparameterRow "gae-lambda" "0.95" True
-  , hyperparameterRow "lstm-hidden" "128" True
+  , hyperparameterRow
+      "lstm-hidden"
+      (Text.pack (show (ppoRecurrentStateSize defaultPpoTrainConfig)))
+      True
   , hyperparameterRow "sequence-length" "16" True
   , hyperparameterRow "discount-gamma" "0.99" True
   , hyperparameterRow "rollout-length" "2048" True

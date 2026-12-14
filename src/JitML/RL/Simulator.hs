@@ -31,7 +31,7 @@ module JitML.RL.Simulator
   , MountainCarState (..)
   , PendulumState (..)
   , RenderFrame (..)
-  , SimStep (..)
+  , SimStep (SimStep, simStepState, simStepReward, simStepDone)
   , SomeContinuousEnvironment (..)
   , SomeSimulatedEnvironment (..)
   , SimulatedEnvironment (..)
@@ -50,6 +50,7 @@ module JitML.RL.Simulator
   , gridWorldStep
   , keyDoorGridEnvironment
   , keyDoorGridInitial
+  , keyDoorGridMoveCost
   , keyDoorGridLegalActionMask
   , keyDoorGridObservation
   , keyDoorGridRenderFrame
@@ -71,6 +72,7 @@ module JitML.RL.Simulator
   , pendulumObservation
   , pendulumRenderFrame
   , pendulumStep
+  , simStepTerminated
   , stepEnvironmentIO
   )
 where
@@ -78,13 +80,25 @@ where
 import Data.Text (Text)
 import Data.Text qualified as Text
 
--- | Result of advancing one simulator state by one action.
-data SimStep state = SimStep
-  { simStepState :: state
-  , simStepReward :: Double
-  , simStepDone :: Bool
-  }
+-- | Result of advancing one simulator state by one action. The public
+-- 'simStepDone' field includes a simulator-imposed time limit.
+data SimStep state
+  = SimStep
+      { simStepState :: state
+      , simStepReward :: Double
+      , simStepDone :: Bool
+      }
+  | SimTimeLimit
+      { simStepState :: state
+      , simStepReward :: Double
+      , simStepDone :: Bool
+      }
   deriving stock (Eq, Show)
+
+-- | True only when the simulator reached an environment terminal state.
+simStepTerminated :: SimStep state -> Bool
+simStepTerminated SimTimeLimit {} = False
+simStepTerminated SimStep {simStepDone = terminated} = terminated
 
 -- | Canonical observation projection used by render-frame access. The
 -- @Double@ list is the per-environment observation vector (cart position
@@ -1073,32 +1087,26 @@ keyDoorGridStep state rawAction =
  where
   nextStepCount = keyDoorGridStepCount state + 1
   withTick next = next {keyDoorGridStepCount = nextStepCount}
-  doneFor next =
-    nextStepCount >= keyDoorGridMaxSteps
-      || ( keyDoorGridAgent next == keyDoorGridGoal next
-             && keyDoorGridHasKey next
-             && keyDoorGridDoorOpen next
-         )
-  invalidStep =
-    let next = withTick state
-     in SimStep next (-0.05) (doneFor next)
+  reachedGoal next =
+    keyDoorGridAgent next == keyDoorGridGoal next
+      && keyDoorGridHasKey next
+      && keyDoorGridDoorOpen next
+  result next reward
+    | reachedGoal next = SimStep next reward True
+    | nextStepCount >= keyDoorGridMaxSteps = SimTimeLimit next reward True
+    | otherwise = SimStep next reward False
+  invalidStep = result (withTick state) (-0.05)
   applyAction KeyDoorGridPickUpKey =
-    let next = withTick state {keyDoorGridHasKey = True}
-     in SimStep next 0.20 (doneFor next)
+    result (withTick state {keyDoorGridHasKey = True}) 0.20
   applyAction KeyDoorGridOpenDoor =
-    let next = withTick state {keyDoorGridDoorOpen = True}
-     in SimStep next 0.30 (doneFor next)
+    result (withTick state {keyDoorGridDoorOpen = True}) 0.30
   applyAction action =
     case moveTarget action (keyDoorGridAgent state) of
       Nothing -> invalidStep
       Just pos ->
         let next = withTick state {keyDoorGridAgent = pos}
-            reachedGoal =
-              pos == keyDoorGridGoal state
-                && keyDoorGridHasKey state
-                && keyDoorGridDoorOpen state
-            reward = if reachedGoal then 1.0 else -0.01
-         in SimStep next reward (doneFor next)
+            reward = if reachedGoal next then 1.0 else negate keyDoorGridMoveCost
+         in result next reward
 
 keyDoorGridObservation :: KeyDoorGridState -> [Double]
 keyDoorGridObservation state =
@@ -1207,6 +1215,9 @@ keyDoorGridWidth = 5
 keyDoorGridHeight = 5
 keyDoorGridActionCount = 6
 keyDoorGridMaxSteps = 64
+
+keyDoorGridMoveCost :: Double
+keyDoorGridMoveCost = 0.01
 
 keyDoorGridObservationSize :: Int
 keyDoorGridObservationSize = keyDoorGridWidth * keyDoorGridHeight * 5 + 2

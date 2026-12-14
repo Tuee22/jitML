@@ -11,6 +11,9 @@ module JitML.Product.NativeArenaLearningPolicy
   , nativeArenaCountsLosses
   , nativeArenaCountsExactScore
   , nativeArenaCountsBeatReference
+  , renderNativeArenaScoreCounts
+  , nativeArenaSaturatedInitialFinding
+  , renderNativeArenaCohortObservations
   , NativeArenaSeedObservation (..)
   , NativeArenaReferenceCalibration
   , NativeArenaSeedComparison
@@ -39,7 +42,6 @@ module JitML.Product.NativeArenaLearningPolicy
   , nativeArenaSeedComparisonLegacyCriteria
   , nativeArenaSeedComparisonJointLearning
   , nativeArenaSeedComparisonFindings
-  , renderNativeArenaCohortObservations
   ) where
 
 import Control.Exception (evaluate)
@@ -486,6 +488,15 @@ compareCohortRecords spec tape references observations = do
                  , not (Budget.convergencePassed criterion)
                  ]
               <> map ("native arena served index0 fails: " <>) (nativeArenaSeedComparisonFindings served)
+              <> [ finding
+                 | jointCount < 3
+                 , Just finding <-
+                     [ nativeArenaSaturatedInitialFinding
+                         [ (nativeArenaSeedComparisonIndex seed, nativeArenaSeedComparisonInitialCounts seed)
+                         | seed <- comparisons
+                         ]
+                     ]
+                 ]
       pure (comparisons, jointCount, medians, findings)
     [] -> Left "native arena cohort has no original served observation"
 
@@ -604,6 +615,31 @@ medianFive values = do
     [_, _, value, _, _] -> Right value
     _ -> Left "native arena median requires all five values"
 
+-- | Exact wins/draws/losses of the nine addressed cases, for diagnosis only.
+renderNativeArenaScoreCounts :: NativeArenaScoreCounts -> Text
+renderNativeArenaScoreCounts counts =
+  Text.intercalate
+    "/"
+    [ Text.pack (show (nativeArenaCountsWins counts))
+    , Text.pack (show (nativeArenaCountsDraws counts))
+    , Text.pack (show (nativeArenaCountsLosses counts))
+    ]
+
+-- | A seed whose untrained initial observation already attains the structural
+-- maximum score can never strictly improve on it. Name that measurement
+-- saturation explicitly, distinct from insufficient learning. This adds a label
+-- only to a cohort that is already refused; it never creates or alters a
+-- decision, opponent, seed, budget or bar.
+nativeArenaSaturatedInitialFinding :: [(Int, NativeArenaScoreCounts)] -> Maybe Text
+nativeArenaSaturatedInitialFinding initials = case [index | (index, counts) <- initials, nativeArenaCountsExactScore counts == 1] of
+  [] -> Nothing
+  saturated ->
+    Just
+      ( "native arena initial observation already at the structural maximum for seeds "
+          <> Text.intercalate "," (map (Text.pack . show) saturated)
+          <> ": strict initial gain is unattainable (measurement saturation, not insufficient learning)"
+      )
+
 -- | Bounded one-line rendering of the exact win/draw/loss counts of the nine
 -- addressed cases: both reference calibrations and every seed's initial and
 -- final observation. Diagnosis only; it never creates or changes a decision.
@@ -612,20 +648,18 @@ renderNativeArenaCohortObservations comparison =
   "arena counts (W/D/L of nine): "
     <> Text.intercalate
       "; "
-      ( [ referenceName reference <> "=" <> renderCounts counts
+      ( [ referenceName reference <> "=" <> renderNativeArenaScoreCounts counts
         | (reference, counts) <- nativeArenaCalibrationCounts (nativeArenaComparisonCalibration comparison)
         ]
-          <> [ "seed" <> Text.pack (show (nativeArenaSeedComparisonIndex seed))
-                 <> " initial=" <> renderCounts (nativeArenaSeedComparisonInitialCounts seed)
-                 <> " final=" <> renderCounts (nativeArenaSeedComparisonFinalCounts seed)
+          <> [ "seed"
+                 <> Text.pack (show (nativeArenaSeedComparisonIndex seed))
+                 <> " initial="
+                 <> renderNativeArenaScoreCounts (nativeArenaSeedComparisonInitialCounts seed)
+                 <> " final="
+                 <> renderNativeArenaScoreCounts (nativeArenaSeedComparisonFinalCounts seed)
              | seed <- nativeArenaComparisonSeeds comparison
              ]
       )
- where
-  renderCounts counts =
-    Text.pack (show (nativeArenaCountsWins counts))
-      <> "/" <> Text.pack (show (nativeArenaCountsDraws counts))
-      <> "/" <> Text.pack (show (nativeArenaCountsLosses counts))
 
 referenceName :: Ref.NativeArenaReference -> Text
 referenceName reference = case reference of

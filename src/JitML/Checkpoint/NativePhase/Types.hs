@@ -136,6 +136,7 @@ data NodeKind
   | NGameState
   | NTapeEntry
   | NCommonEpisode
+  | NRmsProp
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 allNodeKinds :: [NodeKind]
@@ -216,6 +217,7 @@ nodeTag kind = case kind of
   NGameState -> 98
   NTapeEntry -> 99
   NCommonEpisode -> 100
+  NRmsProp -> 101
 
 nodeKindFromTag :: Word64 -> Either CodecError NodeKind
 nodeKindFromTag tag = case tag of
@@ -292,6 +294,7 @@ nodeKindFromTag tag = case tag of
   98 -> Right NGameState
   99 -> Right NTapeEntry
   100 -> Right NCommonEpisode
+  101 -> Right NRmsProp
   _ -> Left (Malformed "unknown native phase node tag")
 
 data NodeAlias

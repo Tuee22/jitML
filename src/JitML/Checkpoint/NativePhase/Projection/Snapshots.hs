@@ -32,7 +32,7 @@ ppoSnapshot :: Ppo.PpoPreparedSnapshot state -> Build Digest
 ppoSnapshot actual = do
   field0 <- VRef <$> ppoConfig (Ppo.ppoPreparedConfig actual)
   field1 <- VRef <$> parameters (Ppo.ppoPreparedInitialParams actual)
-  field2 <- VRef <$> adam (Ppo.ppoPreparedAdam actual)
+  field2 <- VRef <$> Ppo.foldPpoPreparedOptimizer adam rmsProp actual
   field3 <- VRef <$> generator (Ppo.ppoPreparedGenerator actual)
   let field4 = VList [VWord (case Ppo.ppoPreparedSingleState actual of Nothing -> 0; Just _ -> 1)]
   field5 <-

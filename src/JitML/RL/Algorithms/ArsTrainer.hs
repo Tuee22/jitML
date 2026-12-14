@@ -62,11 +62,14 @@ import JitML.Execution.SingleUse qualified as SingleUse
 import JitML.RL.Algorithms.ArsLoss (arsTopDirections, arsUpdateDirection)
 import JitML.RL.Algorithms.Common qualified as Common
 import JitML.RL.Simulator
-  ( SimStep (..)
-  , SimulatedEnvironment (..)
+  ( SimulatedEnvironment (..)
   , SomeSimulatedEnvironment (..)
   , cartPoleEnvironment
   , renderObservation
+  , simStepDone
+  , simStepReward
+  , simStepState
+  , simStepTerminated
   )
 
 data ArsTrainConfig = ArsTrainConfig
@@ -443,7 +446,7 @@ evaluatePolicyEpisode environment config theta = loop (envInitial environment) 0
             ret' = ret + simStepReward stepResult
             len' = len + 1
          in if simStepDone stepResult
-              then Common.EvaluationEpisodeResult ret' len' True
+              then Common.EvaluationEpisodeResult ret' len' (simStepTerminated stepResult)
               else loop (simStepState stepResult) len' ret'
 
 linearAction

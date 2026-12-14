@@ -784,11 +784,42 @@ remains a separate training reward; episode-return reporting and evaluation use
 the raw environment reward.
 
 Canonical on-policy ProductRows bind `on-policy-greedy-selected-device-v1` as
-`evaluation-recipe` and `on-policy-gae-time-limit-bootstrap-v1` as `rollout-recipe`
-in their semantic subject. The same 22 rows per lane carry both fields; the TRPO
-Fisher version remains an additional independent field. Generic historical
-manifest decoding remains possible, while canonical completed-checkpoint
-refinement rejects the former projected PlanIds before idempotent publication.
+`evaluation-recipe` and the applicable `rollout-recipe` in their semantic
+subject. KeyDoorGrid uses `on-policy-gae-key-door-grid-time-limit-bootstrap-v2`.
+Its 64-step cap resets the on-policy rollout with a bootstrap from the actual
+successor. Reaching the goal on that step gives zero terminal bootstrap.
+The eight KeyDoorGrid RETURN rows bind
+`key-door-grid-physical-return-termination-v1` as `return-termination-recipe`.
+Learned policies and fixed references end at the first goal or simulator cap.
+They report the actual raw return, physical step count and termination flag.
+PPO KeyDoorGrid binds `ppo-key-door-grid-first-visit-fade-v2` in its training
+recipe. Run-wide successor counts include repeated visits. Each simulator
+slot earns novelty only on the first visit to each position/key/door state
+in its episode. The bonus fades from halfway to three quarters of the
+training schedule. Evaluation scores the raw simulator return.
+MaskablePPO KeyDoorGrid uses the same novelty schedule with the legal action
+mask. Its `maskable-ppo-key-door-grid-revisit-cost-v2` recipe also charges
+the simulator's `0.01` movement cost on repeated state visits during training.
+The repeat charge continues after the bonus fades. Fixed evaluation and
+reference controllers score the raw simulator return.
+A2C and RecurrentPPO KeyDoorGrid also use per-episode first-visit novelty and
+the same half-to-three-quarter fade, under
+`a2c-key-door-grid-first-visit-fade-v1` and
+`recurrent-ppo-key-door-grid-first-visit-fade-v1`. They do not add the
+MaskablePPO repeat charge. Their final quarter retains the full original
+training work and uses task rewards plus the unchanged potential shaping.
+PPO and MaskablePPO Mountain Car bind
+`ppo-unmasked-mountain-car-entropy-fade-v1`: retain the original entropy
+coefficient through half the schedule, fade it linearly to zero at three
+quarters, and finish the original schedule with zero entropy bonus. Their
+count bonus, initial models, reset distribution, learning rates and update
+counts are unchanged. These are current engineering recipes awaiting their
+complete production readiness results under Sprint 304.1.
+Other on-policy rows retain `on-policy-gae-time-limit-bootstrap-v1`. All 22 rows per
+lane carry both fields. The TRPO Fisher version is an independent field.
+Generic historical manifest decoding remains possible, while canonical
+completed-checkpoint refinement rejects the former projected PlanIds before
+idempotent publication.
 This identity scope is separate from report-only contract digests.
 
 The same host-residency rule applies to supervised training, tuning trial
@@ -840,14 +871,49 @@ CrossQ target-net removal, and the TQC pooled-quantile critic. The Sprint `25.2`
 collapse guard proves the named update paths do not collapse to identical final
 parameters. Per-model convergence is graded separately, from completed-run
 evidence (see the next paragraphs). The
-product A2C contract likewise consumes each sampled rollout exactly once. A2C's
-unclipped actor-critic surrogate has no PPO ratio bound that would make ten
-passes over samples from the old policy safe; `productPpoEpochsPerUpdateFor`
-therefore selects one pass for A2C and TRPO while preserving the configured PPO
-epoch count for PPO, MaskablePPO, and RecurrentPPO. This selection is
-algorithm-specific and substrate-independent. Measured optimizer counters still
-record the minibatch applications that actually ran; the canonical A2C product
-schedule produces 19,200 applications from its 1,228,800 observed transitions.
+product A2C contract consumes each sampled rollout once in sequential
+minibatches. A2C/mountain-car and A2C/key-door-grid weight the policy gradient
+by the unclipped likelihood ratio against the stored rollout probabilities and
+bind `a2c-likelihood-ratio-policy-gradient-v1`. The other two A2C rows
+differentiate the advantage-weighted log policy and bind
+`a2c-advantage-weighted-log-policy-v1` in their numerical recipe. The A2C
+configuration carries the choice in `ppoClipEps`, the half-width of the ratio
+bound around one: zero for the log-policy rows and unbounded for the ratio rows.
+A2C/cartpole, mountain-car and lunar-lander bind
+`a2c-rmsprop-alpha0.99-eps1e-5-mean-gradient-norm0.5-v1`. A2C/key-door-grid
+binds `a2c-adam-beta0.9-0.999-eps1e-8-mean-gradient-unclipped-v1`: the same
+sequential minibatch means, stepped by Adam without a norm bound.
+The selected-device A2C trainer averages the minibatch parameter gradient,
+clips its joint norm to 0.5, and applies uncentered RMSProp with squared-average
+decay 0.99 and epsilon `1e-5` outside the square root. Its separately typed state
+retains the squared average and update count; it has no momentum or bias
+correction. The product learning rate remains `0.0005`. Catalogue defaults are
+resolved separately and do not override the ProductRow recipe. PPO variants
+continue to use Adam. The old A2C Adam update entry refuses device execution;
+prepared snapshots expose the actual optimizer through `foldPpoPreparedOptimizer`.
+The [current readiness owner](../../DEVELOPMENT_PLAN/phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort)
+validates this repair against complete production cohorts. Prototype return
+comparisons alone establish neither Store publication nor qualification.
+`productPpoEpochsPerUpdateFor` selects one pass for A2C and TRPO and preserves
+the configured passes for the other variants. Measured optimizer counters
+record each applied minibatch. An A2C schedule of 1,228,800 environment
+transitions and 64 samples per minibatch applies 19,200 updates.
+MaskablePPO retains an all-legal marker in its rollout and uses the original
+softmax probabilities when every action is legal. A restricted mask projects
+the probabilities onto legal actions and normalizes the remaining mass.
+Canonical MaskablePPO rows without an action constraint bind
+`maskable-ppo-unmasked-policy-identity-v1` as their action mask recipe.
+RecurrentPPO binds `recurrent-ppo-lstm-batched-bptt-v2` as its numerical recipe.
+Its selected-device policy reads the current observation and the carried LSTM
+hidden state. Learned gates advance the hidden and cell values for the next
+step. Training propagates both derivatives backward through 16-step windows
+within each simulator slot and detaches at episode resets. The device batches
+independent windows at each time index and applies one optimizer update to the
+combined minibatch. The evaluator uses the same state transition and
+initializes both vectors to zero for each case.
+Linux CPU readiness for these on-policy recipes is tracked in
+[Sprint 304.1](../../DEVELOPMENT_PLAN/phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort).
+
 The `jitml-model-convergence` suite ([Phase 285](../../DEVELOPMENT_PLAN/phase-285-contract-driven-per-model-evidence.md))
 grades each algorithm/environment case's own completed trained-policy run from
 the selected lane's retained journal: its median final reward against a criterion

@@ -149,6 +149,10 @@ resolveNeuralTrainerRecipe plan =
                       PpoTrainer.ppoEntropyCoef = onPolicyEntropyCoefFor variant envName
                     , PpoTrainer.ppoCountBeta = PpoTrainer.productPpoCountBetaFor variant envName
                     , PpoTrainer.ppoKlTarget = onPolicyKlTargetFor variant envName
+                    , PpoTrainer.ppoClipEps =
+                        if variant == PpoTrainer.VariantA2C
+                          then PpoTrainer.productA2cRatioWidthFor envName
+                          else PpoTrainer.ppoClipEps PpoTrainer.defaultPpoTrainConfig
                     }
              in Right (NeuralTrainerRecipe plan (OnPolicyRecipe variant simEnv config))
           _ -> Left ("internal RL schedule kind mismatch for " <> trainerKind)

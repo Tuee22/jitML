@@ -21,13 +21,18 @@ module JitML.RL.CountExploration
   ( CountTable
   , newCountTable
   , countExplorationBonus
+  , keyDoorExplorationReward
   , countTableEntries
   )
 where
 
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IntMap.Strict (IntMap)
+import Data.IntMap.Strict qualified as IntMap
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Vector.Unboxed (Vector)
 import Data.Vector.Unboxed qualified as VU
@@ -36,14 +41,18 @@ import Data.Vector.Unboxed qualified as VU
 -- mutated in place across that call's rollouts, so counts accumulate over the
 -- run but never leak between product rows. Deterministic given the seed (the
 -- visitation sequence is a pure function of the rollouts).
-newtype CountTable = CountTable (IORef (Map (Int, Int) Int))
+newtype CountTable = CountTable (IORef CountState)
+
+data CountState = CountState !(Map (Int, Int) Int) !(IntMap (Set (Int, Int)))
 
 newCountTable :: IO CountTable
-newCountTable = CountTable <$> newIORef Map.empty
+newCountTable = CountTable <$> newIORef (CountState Map.empty IntMap.empty)
 
 -- | Read-only initial/current visitation data; cannot construct or mutate a table.
 countTableEntries :: CountTable -> IO [((Int, Int), Int)]
-countTableEntries (CountTable ref) = Map.toAscList <$> readIORef ref
+countTableEntries (CountTable ref) = do
+  CountState counts _ <- readIORef ref
+  pure (Map.toAscList counts)
 
 -- | Novelty bonus @beta / sqrt(count + 1)@ for the observation's grid cell, and
 -- increment that cell's count. @beta@ is supplied by the caller because the
@@ -56,11 +65,38 @@ countExplorationBonus (CountTable ref) beta env obs
   | otherwise =
       case binFor env obs of
         Nothing -> pure 0.0
-        Just cell -> do
-          counts <- readIORef ref
-          let n = Map.findWithDefault 0 cell counts
-          writeIORef ref $! Map.insert cell (n + 1) counts
-          pure (beta / sqrt (fromIntegral (n + 1)))
+        Just cell -> atomicModifyIORef' ref $ \(CountState counts episodes) ->
+          let (nextCounts, bonus) = countSuccessor beta cell counts
+           in (CountState nextCounts episodes, bonus)
+
+-- Record every real successor in the run-wide table. Each simulator slot
+-- earns the bonus once per position and key/door state in its own episode.
+-- A positive revisit cost is charged only on repeated visits.
+-- An episode's starting state is already visited. Rollout boundaries retain
+-- the visit set, and a physical episode boundary releases it.
+keyDoorExplorationReward
+  :: CountTable -> Double -> Double -> Int -> Bool -> Vector Double -> Vector Double -> IO Double
+keyDoorExplorationReward (CountTable ref) beta revisitCost slot episodeEnded before after
+  | beta <= 0.0 && revisitCost <= 0.0 = pure 0.0
+  | otherwise = case (binFor "key-door-grid" before, binFor "key-door-grid" after) of
+      (Just previous, Just current) -> atomicModifyIORef' ref $ \(CountState counts episodes) ->
+        let visited = IntMap.findWithDefault (Set.singleton previous) slot episodes
+            (nextCounts, bonus) = countSuccessor (max 0.0 beta) current counts
+            nextEpisodes
+              | episodeEnded = IntMap.delete slot episodes
+              | otherwise = IntMap.insert slot (Set.insert current visited) episodes
+            reward = if Set.member current visited then repeatReward else bonus
+         in (CountState nextCounts nextEpisodes, reward)
+      _ -> pure 0.0
+ where
+  repeatReward
+    | revisitCost > 0.0 = negate revisitCost
+    | otherwise = 0.0
+
+countSuccessor :: Double -> (Int, Int) -> Map (Int, Int) Int -> (Map (Int, Int) Int, Double)
+countSuccessor beta cell counts =
+  let visits = Map.findWithDefault 0 cell counts + 1
+   in (Map.insert cell visits counts, beta / sqrt (fromIntegral visits))
 
 -- | Discrete grid cell for an observation, per environment. Mountain-car:
 -- position in @[-1.2, 0.6]@ and the observation-scaled velocity in ~@[-1.05,

@@ -134,8 +134,8 @@ preparedTrainerTests =
         Ppo.ppoPreparedFrames snapshot @?= Vec.vecEnvObservations expected
         Ppo.ppoPreparedGenerator snapshot @?= gen
         Ppo.ppoPreparedCountEntries snapshot @?= []
-        Ppo.ppoPreparedAdam snapshot
-          @?= Mlp.adamInit (Mlp.paramShape (Ppo.ppoPreparedInitialParams snapshot))
+        Ppo.foldPpoPreparedOptimizer Just (const Nothing) snapshot
+          @?= Just (Mlp.adamInit (Mlp.paramShape (Ppo.ppoPreparedInitialParams snapshot)))
     , testCase "PPO first real callback uses the captured prepared parameters and cannot execute twice" $ do
         calls <- newIORef []
         prepared <-

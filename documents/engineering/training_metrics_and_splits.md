@@ -608,14 +608,23 @@ closure evidence subsequently closed through Phases `240`–`246`.
   own loop finished. Final reward medians consume the full `EvaluationSet`; a
   partial set, tail subset, or broker arrival order is neither a final metric nor
   a learning curve.
+  The current Sprint 304.1 exploration repairs change only the explicitly
+  versioned training recipes. First-visit novelty for A2C/RecurrentPPO KeyDoorGrid
+  and entropy fading for the unmasked mountain-car PPO pair use the existing
+  schedule; evaluation still consumes the same raw simulator rewards, twenty
+  prescribed episodes, fixed references and original complete five-seed policy.
+  Their production readiness is still open; the A2C/LunarLander optimizer
+  publication does not establish these different rows.
+
 - **Row evidence** — neural and learned-policy RL rows record deterministic
   initial/final policy-or-Q hashes, the trainer-owned positive measured counters,
   and `linux-cpu` device evidence before a `CompletedTraining` witness can enter
   the checkpoint manifest. The update count is measured by the trainer against
   the exact flattened tensor whose
   initial/final hashes are recorded: DQN, QR-DQN, and HER report online-Q Adam
-  applications; PPO-family rows report combined policy/value minibatch Adam
-  applications; TRPO also reports every accepted actor natural-gradient
+  applications; PPO variants report combined policy/value minibatch Adam
+  applications, while A2C reports combined policy/value minibatch RMSProp
+  applications after averaging and joint norm clipping; TRPO also reports every accepted actor natural-gradient
   application; and continuous-control rows report actor Adam applications only,
   excluding auxiliary critic and temperature state that is not in the hashed
   checkpoint tensor. HER rows use goal success rate and achieved-goal distance
@@ -692,7 +701,10 @@ silently added to the old counters.
 
 RETURN uses the same 20 fresh canonical starts and actual row horizon for both
 policies and references. Fresh resets need not be distinct or independent
-tasks. HER uses one 20-goal sampler-only schedule owned by the row
+tasks. KeyDoorGrid fixes the evaluation bound at the lesser of the configured
+horizon and the simulator's 64-step cap. A goal reached at that boundary is a
+termination. Exhaustion of the cap is a truncation. Both retain the actual
+episode return and step count. HER uses one 20-goal sampler-only schedule owned by the row
 with base `42` plus `104729`, shared by all five initial/final comparisons; duplicate
 goals remain. AlphaZero uses the row's fixed nine addressed cases at base `7961`,
 current player `1` role, uniform legal opponent, declared search/horizon/pass rules
@@ -750,6 +762,17 @@ supplies mathematical certificates, and `NativeRlCohortPlan` describes checked
 plans. The concrete acquisition/publication path and owned parent additionally
 bind the five actual training outcomes, whole allocation, policy-specific
 physical data and eleven exact replays before source-journal qualification.
+
+**Arena measurement saturation (Phase 305).** The fixed nine-case arena score is
+`(2·wins + draws) / 18`, so an untrained initial observation of `9/0/0` already
+attains the structural maximum and a strict initial gain is unattainable by any
+trained result. A refused cohort in which such seeds exist now carries an explicit
+*measurement saturation* finding, distinct from insufficient learning, and every
+arena refusal diagnostic reports the exact win/draw/loss counts of both reference
+calibrations and each seed's initial and final observation. The label is data only:
+it never creates or changes a decision, opponent, seed, budget or bar, and the
+`native-arena-learning-v1` contract is unchanged. Connect4's real row remains a
+retained refusal that needs a protocol decision; Hex remains a learning refusal.
 The portable lane bundle retains the checked recorded closure for separate CPU
 file audit without selecting a device or recomputing the original policy.
 Implementation, compilation and focused controls alone establish no qualifying

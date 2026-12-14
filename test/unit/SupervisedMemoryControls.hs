@@ -219,6 +219,12 @@ tests =
         Status.advanceProjectionBoundary "303.2" [completed "303.2"] @?= Just "304.1"
         Status.advanceProjectionBoundary "304.1" [completed "304.1"] @?= Just "304.2"
         Status.advanceProjectionBoundary "304.2" [completed "304.2"] @?= Just "304.3"
+        Status.advanceProjectionBoundary "304.3" [completed "304.3"] @?= Just "305.1"
+        Status.advanceProjectionBoundary "305.1" [completed "305.1"] @?= Just "305.2"
+        Status.advanceProjectionBoundary "305.2" [completed "305.2"] @?= Just "306.1"
+        Status.advanceProjectionBoundary "306.1" [completed "306.1"] @?= Just "306.2"
+        Status.advanceProjectionBoundary "306.2" [completed "306.2"] @?= Just "306.3"
+        Status.advanceProjectionBoundary "306.3" [completed "306.3"] @?= Just "306.4"
         Status.advanceProjectionBoundary "999.1" [completed "999.1"] @?= Nothing
         forM_
           [ "registered status projection reaches supervised readers after completed predecessors"

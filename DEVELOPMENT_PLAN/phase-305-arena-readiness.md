@@ -9,8 +9,26 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
-no software, hardware, scientific or qualification pass.
+**Blocked by Phase 304.** The scoped Linux CPU controls passed in the
+retained `c8853c51…` records (five Connect4 and four Hex cases). Real learned/served evidence,
+identical-seed replay and the unfiltered RL canonical CPU transcript still
+belong to this phase.
+
+**Retained production probe observations.**
+
+- *Connect4*: the bounded production row refuses (`fewer than three joint learning
+  successes`; served index 0 does not strictly exceed its initial observation) after
+  about 167 s. Exact win/draw/loss counts of the nine addressed cases show every seed's
+  untrained initial network already scoring 9/0/0 against the fixed uniform opponent
+  (the neutral search reference also scores 9/0/0, the uniform reference 5/0/4), so the
+  strict-initial-gain criterion cannot be met by any trained result under this
+  measurement.
+- *Hex*: the row refuses with the same joint-learning finding; initial/final counts are
+  not saturated but noisy (for example 6/0/3 to 7/0/2, 8/0/1 to 6/0/3) and only one seed
+  improves to the required 9/0/0, so learning is insufficient at the fixed budget.
+- *Delivered in 305.1/305.2 (hermetic, no pinned contract changed)*: refusal diagnostics now carry the exact win/draw/loss counts of the nine addressed cases (`renderNativeArenaCohortObservations`), and a refused cohort whose seeds' untrained initial observation already attains the structural maximum is labelled *measurement saturation* (distinct from insufficient learning) by `nativeArenaSaturatedInitialFinding`. The label never creates or changes a decision, opponent, seed, budget or bar. The selectable hermetic receipts retain their original scope.
+- *Othello* publishes on the same measurement, which shows the criterion is attainable
+  when the initial observation is not saturated.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.
@@ -50,7 +68,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 305.1: Connect4 authentic learning controls
 
-**Status**: Planned
+**Status**: Blocked
 **Implementation**: Planned targets: `src/JitML/RL/AlphaZero.hs`, `src/JitML/Product/NativeArenaLearningPolicy.hs`, `src/JitML/RL/AlphaZero/NativeArenaEvaluation.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-305-arena-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `304.3`.
@@ -81,7 +99,10 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
+Resolve the structurally saturated Connect4 measurement through a
+prospectively reviewed protocol. Run the prescribed Linux CPU whole cohort,
+verify the learned result against the served artifact, obtain identical-seed
+replay evidence, and revalidate affected arena paths and scoped controls.
 
 ## Sprint 305.2: Hex authentic learning controls
 
@@ -116,7 +137,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-Reissue this sprint's owned source-bound controls and records on `66e6032c…` in numerical order. Earlier records retain their exact source scope. Complete the required quality and documentation checks before closure.
+Repair the Hex learning refusal and verify the prescribed Linux CPU whole
+cohort, served artifact and identical-seed replay. Then run and retain the
+unfiltered `jitml test jitml-rl-canonicals --linux-cpu` result with the actual
+CPU device, local inputs and admitted ALE/ROM policy. Complete the scoped
+quality and documentation gates.
 
 ## Required inherited detail
 

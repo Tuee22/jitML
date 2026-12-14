@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 296.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 296.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+
+**Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 296.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained `be5d2eac…` validation**: On `be5d2eac…`, All three admission, reader and retirement selections passed with their exact source-bound records. The actual inventory contains 7,433 cases across ten stanzas. The typed report derives this phase Done and the frontier at 296.1. Full quality passed on this unchanged source. Final documentation validation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -125,7 +127,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Sprint 295.2: Effective quota and reserve observation
 
@@ -163,7 +165,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Sprint 295.3: Bounded failure/retirement controls
 
@@ -201,7 +203,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
 
 ## Planned independently listed controls
 

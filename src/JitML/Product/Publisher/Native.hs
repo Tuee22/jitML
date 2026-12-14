@@ -85,7 +85,16 @@ trainAndPublishNativeProductRow invocation source row projection = do
             reason <- liftIO (Native.renderNativeChildPipelineRefusal (Native.nativeRlExecutionReport result))
             let observed = Native.nativeRlExecutionReport result
             pure
-              (productPublishError projection (reason <> " [" <> Native.renderNativeStageDurations observed <> "] [" <> Native.renderNativeArenaObservations observed <> "]"))
+              ( productPublishError
+                  projection
+                  ( reason
+                      <> " ["
+                      <> Native.renderNativeStageDurations observed
+                      <> "] ["
+                      <> Native.renderNativeArenaObservations observed
+                      <> "]"
+                  )
+              )
           Just publication -> case Published.nativeChildPublishedArtifact publication of
             Left reason -> pure (productPublishError projection reason)
             Right actual -> case validateNativePublishedProjection projection actual of

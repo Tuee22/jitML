@@ -107,7 +107,7 @@ policyFor spec = case R.nativeReturnSpecDomain spec of
               , P.ppoHiddenUnits = 1
               , P.ppoMaxEpisodeSteps = horizon
               }
-      Right (E.NativeOnPolicy config (mlpInit (MlpShape width 1 (actions + 1)) 42))
+      Right (E.NativeOnPolicy config (P.initialPpoParams config))
  where
   algorithm = R.nativeReturnSpecAlgorithm spec
   width = R.nativeReturnSpecObservationSize spec
@@ -256,6 +256,33 @@ nativeReturnEvaluationTests =
     , testCase "QR actual twenty quantile cases equal the public selected evaluator" $ do
         compareDelegate "QR-DQN" "cartpole"
         compareDelegate "QR-DQN" "key-door-grid"
+    , testCase "native KeyDoorGrid accepts every completed simulator truncation with exact work" $ do
+        let horizon = Sim.envMaxEpisodeSteps Sim.keyDoorGridEnvironment
+            work = 20 * toInteger horizon
+            zeroParams p =
+              p
+                { paramW1 = VU.map (const 0) (paramW1 p)
+                , paramB1 = VU.map (const 0) (paramB1 p)
+                , paramW2 = VU.map (const 0) (paramW2 p)
+                , paramB2 = VU.map (const 0) (paramB2 p)
+                }
+            assertTruncated actual = do
+              complete actual
+              fmap R.nativeReturnEpisodeSteps (E.nativeEvaluationEpisodes actual) @?= replicate 20 horizon
+              fmap R.nativeReturnEpisodeTerminated (E.nativeEvaluationEpisodes actual) @?= replicate 20 False
+        forM_ ["PPO", "A2C", "TRPO", "MaskablePPO", "RecurrentPPO", "DQN", "QR-DQN"] $ \algorithm -> do
+          spec <- specFor algorithm "key-door-grid"
+          policy <- right (policyFor spec)
+          actual <-
+            E.evaluateNativeNeuralReturnPolicy pureReferenceMlpDevice spec (mapParams zeroParams policy)
+          assertTruncated actual
+          E.nativeEvaluationObservedForwardCalls actual @?= work
+        spec <- specFor "ARS" "key-door-grid"
+        let config = arsConfig spec
+            theta = VU.replicate (Ars.arsObsSize config * Ars.arsActionCount config) 0
+            actual = E.evaluateNativeArsReturnPolicy spec config theta
+        assertTruncated actual
+        E.nativeEvaluationObservedForwardCalls actual @?= 0
     , testCase "continuous actual twenty tanh cases equal the public selected evaluator" $
         compareDelegate "SAC" "pendulum"
     , testCase "ARS zero theta actual twenty cases equal the fixed native constant reference" $ do

@@ -129,6 +129,7 @@ import JitML.RL.Algorithms.PpoTrainer qualified as PpoTrainer
 import JitML.RL.Algorithms.QrDqnTrainer qualified as QrDqnTrainer
 import JitML.RL.AlphaZero qualified as AlphaZero
 import JitML.RL.ConvergenceThresholds qualified as RLConvergence
+import JitML.RL.NativeReturnReferences qualified as NativeReturn
 import JitML.RL.ProductBudget qualified as ProductBudget
 import JitML.SL.Architecture (ArchitectureFeature)
 import JitML.SL.Architecture qualified as SLArchitecture
@@ -1895,17 +1896,47 @@ productSemanticSubject row descriptor subject =
                      else []
                  )
               <> ( case rowClass row of
+                     RlAlgorithmEnvironment "A2C" "key-door-grid" ->
+                       ["exploration-recipe", PpoTrainer.a2cKeyDoorFirstVisitContract]
+                     RlAlgorithmEnvironment "RecurrentPPO" "key-door-grid" ->
+                       ["exploration-recipe", PpoTrainer.recurrentKeyDoorFirstVisitContract]
+                     RlAlgorithmEnvironment "PPO" "key-door-grid" ->
+                       ["exploration-recipe", PpoTrainer.ppoKeyDoorFirstVisitContract]
+                     RlAlgorithmEnvironment "MaskablePPO" "key-door-grid" ->
+                       ["exploration-recipe", PpoTrainer.maskableKeyDoorFirstVisitContract]
+                     RlAlgorithmEnvironment "MaskablePPO" environment ->
+                       maybe
+                         []
+                         (\recipe -> ["action-mask-recipe", recipe])
+                         (PpoTrainer.maskableUnmaskedPolicyContractFor environment)
+                     _ -> []
+                 )
+              <> ( case rowClass row of
+                     RlAlgorithmEnvironment algorithm "mountain-car"
+                       | algorithm `elem` ["PPO", "MaskablePPO"] ->
+                           ["entropy-recipe", PpoTrainer.mountainCarEntropyFadeContract]
+                     _ -> []
+                 )
+              <> ( case rowClass row of
+                     RlAlgorithmEnvironment "A2C" environment ->
+                       [ "numerical-recipe"
+                       , PpoTrainer.policyGradientContractFor environment
+                       , "optimizer-recipe"
+                       , PpoTrainer.a2cOptimizerContractFor environment
+                       ]
+                     RlAlgorithmEnvironment "RecurrentPPO" _ ->
+                       ["numerical-recipe", PpoTrainer.recurrentPpoContract]
                      RlAlgorithmEnvironment "TRPO" _ ->
                        ["numerical-recipe", PpoTrainer.trpoFisherNumericalContract]
                      _ -> []
                  )
               <> ( case rowClass row of
-                     RlAlgorithmEnvironment algorithm _
+                     RlAlgorithmEnvironment algorithm environment
                        | algorithm `elem` ["PPO", "A2C", "TRPO", "MaskablePPO", "RecurrentPPO"] ->
                            [ "evaluation-recipe"
                            , PpoTrainer.onPolicyEvaluationContract
                            , "rollout-recipe"
-                           , PpoTrainer.onPolicyRolloutContract
+                           , PpoTrainer.onPolicyRolloutContractFor environment
                            ]
                      RlAlgorithmEnvironment "DQN" _ ->
                        ["evaluation-recipe", DqnTrainer.dqnEvaluationContract]
@@ -1918,6 +1949,11 @@ productSemanticSubject row descriptor subject =
                        ["evaluation-recipe", HerTrainer.herEvaluationContract]
                      AlphaZeroGame _ ->
                        ["evaluation-recipe", AlphaZero.alphaZeroEvaluationContract]
+                     _ -> []
+                 )
+              <> ( case rowClass row of
+                     RlAlgorithmEnvironment _ "key-door-grid" ->
+                       ["return-termination-recipe", NativeReturn.keyDoorGridReturnTerminationContract]
                      _ -> []
                  )
               <> ["subject", subject]

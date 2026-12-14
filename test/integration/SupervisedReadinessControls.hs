@@ -5,7 +5,7 @@
 -- | Real affected-row readiness, deliberately separate from a sealed campaign.
 -- The production CLI runs every prescribed child. Original artifacts, bounded
 -- capture and terminal observations remain on disk even when admission fails.
-module SupervisedReadinessControls (groups) where
+module SupervisedReadinessControls (groups, physicalContainerIdentity, runCaptured, successfulCapture) where
 
 import Control.Exception (finally)
 import Control.Monad (void)

@@ -21,8 +21,11 @@ import System.Random qualified as Random
 
 import JitML.RL.Simulator
   ( RenderFrame (..)
-  , SimStep (..)
   , SimulatedEnvironment (..)
+  , simStepDone
+  , simStepReward
+  , simStepState
+  , simStepTerminated
   )
 
 data VecEnv state = VecEnv
@@ -102,8 +105,8 @@ stepSlots environment maxEpisodeSteps gen ((index, slot, action) : rest) =
       nextObs = observationFor environment nextState
       nextReturn = vecSlotEpisodeReturn slot + simStepReward stepped
       nextLength = vecSlotEpisodeLength slot + 1
-      terminated = simStepDone stepped
-      truncated = not terminated && nextLength >= max 1 maxEpisodeSteps
+      terminated = simStepTerminated stepped
+      truncated = not terminated && (simStepDone stepped || nextLength >= max 1 maxEpisodeSteps)
       done = terminated || truncated
       (slot', completedReturn, completedLength, gen') =
         if done

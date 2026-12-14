@@ -7,7 +7,7 @@ module CheckpointV1Admission
   )
 where
 
-import Control.Monad (forM_, void)
+import Control.Monad (forM_, void, when)
 import Control.Monad.Reader (runReaderT)
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.List (find)
@@ -44,6 +44,7 @@ import JitML.Product.DeviceWitness qualified as DeviceWitness
 import JitML.Product.Matrix qualified as ProductMatrix
 import JitML.Product.Publisher qualified as ProductPublisher
 import JitML.RL.Algorithms.PpoTrainer qualified as PpoTrainer
+import JitML.RL.NativeReturnReferences qualified as NativeReturn
 import JitML.Sub.Outcome (ProcessOutcome (..), ProcessTranscript (..), renderProcessFailure)
 import JitML.Sub.Stream (runStreaming, subprocessEnvOverrideAndRemove)
 import JitML.Sub.Subprocess (Subprocess (..), subprocess)
@@ -173,6 +174,86 @@ checkpointV1AdmissionTests =
                 "on-policy rollout recipe escaped to an unrelated row"
                 (not (PpoTrainer.onPolicyRolloutContract `Text.isInfixOf` subject))
             Plan.Failure errors -> assertFailure (show errors)
+    , testCase "KeyDoorGrid return termination versions exactly its eight product rows" $ do
+        let isKeyDoor row = case ProductMatrix.rowClass row of
+              ProductMatrix.RlAlgorithmEnvironment _ "key-door-grid" -> True
+              _ -> False
+            rows = ProductMatrix.allProductRows
+            recipe = NativeReturn.keyDoorGridReturnTerminationContract
+        length (filter isKeyDoor rows) @?= 8
+        forM_ [LinuxCPU, LinuxCUDA, AppleSilicon] $ \lane ->
+          forM_ rows $ \row ->
+            if isKeyDoor row
+              then do
+                projection <- expectRight (rlProjectionForRowIdIn lane (ProductMatrix.rowId row))
+                previous <- expectRight (withoutRlRecipeFields [("return-termination-recipe", recipe)] projection)
+                assertBool
+                  "KeyDoorGrid retained the previous PlanId"
+                  (previous /= ProductMatrix.productProjectionPlanId projection)
+              else case ProductMatrix.projectProductRow lane row of
+                Plan.Success (ProductMatrix.SomeProductProjection _ projection) ->
+                  assertBool
+                    "KeyDoorGrid return termination recipe escaped to another row"
+                    ( not
+                        (recipe `Text.isInfixOf` Plan.runPlanSubjectId (ProductMatrix.productProjectionRunPlan projection))
+                    )
+                Plan.Failure errors -> assertFailure (show errors)
+    , testCase "A2C optimizer recipe versions exactly its four canonical product rows" $ do
+        let isA2c row = case ProductMatrix.rowClass row of
+              ProductMatrix.RlAlgorithmEnvironment "A2C" _ -> True
+              _ -> False
+            rows = ProductMatrix.allProductRows
+            recipes = [PpoTrainer.a2cOptimizerContract, PpoTrainer.a2cAdamOptimizerContract]
+        length (filter isA2c rows) @?= 4
+        forM_ [LinuxCPU, LinuxCUDA, AppleSilicon] $ \lane ->
+          forM_ rows $ \row ->
+            if isA2c row
+              then do
+                projection <- expectRight (rlProjectionForRowIdIn lane (ProductMatrix.rowId row))
+                let recipe =
+                      PpoTrainer.a2cOptimizerContractFor
+                        (if ProductMatrix.rowId row == "A2C/key-door-grid" then "key-door-grid" else "")
+                previous <- expectRight (withoutRlRecipeFields [("optimizer-recipe", recipe)] projection)
+                assertBool
+                  "the old A2C optimizer retained its PlanId"
+                  (previous /= ProductMatrix.productProjectionPlanId projection)
+              else case ProductMatrix.projectProductRow lane row of
+                Plan.Success (ProductMatrix.SomeProductProjection _ projection) ->
+                  assertBool
+                    "A2C optimizer recipe escaped its four rows"
+                    ( not
+                        ( any
+                            (`Text.isInfixOf` Plan.runPlanSubjectId (ProductMatrix.productProjectionRunPlan projection))
+                            recipes
+                        )
+                    )
+                Plan.Failure errors -> assertFailure (show errors)
+    , testCase "On-policy exploration recipes version exactly the four repaired product rows" $ do
+        let recipes =
+              [ ("A2C/key-door-grid", "exploration-recipe", PpoTrainer.a2cKeyDoorFirstVisitContract)
+              , ("RecurrentPPO/key-door-grid", "exploration-recipe", PpoTrainer.recurrentKeyDoorFirstVisitContract)
+              , ("PPO/mountain-car", "entropy-recipe", PpoTrainer.mountainCarEntropyFadeContract)
+              , ("MaskablePPO/mountain-car", "entropy-recipe", PpoTrainer.mountainCarEntropyFadeContract)
+              ]
+        forM_ [LinuxCPU, LinuxCUDA, AppleSilicon] $ \lane ->
+          forM_ ProductMatrix.allProductRows $ \row ->
+            case ProductMatrix.projectProductRow lane row of
+              Plan.Failure errors -> assertFailure (show errors)
+              Plan.Success (ProductMatrix.SomeProductProjection _ projection) ->
+                forM_ recipes $ \(expectedRow, key, recipe) -> do
+                  let subject = Plan.runPlanSubjectId (ProductMatrix.productProjectionRunPlan projection)
+                      ownsRecipe =
+                        ProductMatrix.rowId row == expectedRow
+                          || ( recipe == PpoTrainer.mountainCarEntropyFadeContract
+                                 && ProductMatrix.rowId row `elem` ["PPO/mountain-car", "MaskablePPO/mountain-car"]
+                             )
+                  (recipe `Text.isInfixOf` subject) @?= ownsRecipe
+                  when (ProductMatrix.rowId row == expectedRow) $ do
+                    rl <- expectRight (rlProjectionForRowIdIn lane expectedRow)
+                    previous <- expectRight (withoutRlRecipeFields [(key, recipe)] rl)
+                    assertBool
+                      "the previous exploration recipe retained its PlanId"
+                      (previous /= ProductMatrix.productProjectionPlanId projection)
     , testCase "pre-device-evaluation on-policy completion cannot bypass current checkpoint admission" $ do
         let onPolicyRows =
               [ row
@@ -185,25 +266,101 @@ checkpointV1AdmissionTests =
           fixture <- expectRight =<< makeV1Fixture (ProductMatrix.rowId row) Nothing
           projection <- expectRight (rlProjectionForRowId (ProductMatrix.rowId row))
           previous <- expectRight (preDeviceOnPolicyPlanId projection)
-          legacyCompleted <-
-            expectRight $
-              TrainingBudget.refineCompletedTraining
-                ( (TrainingBudget.completedTrainingToRaw (v1Completed fixture))
-                    { TrainingBudget.rawCompletedTrainingPlanId = Plan.planIdText previous
-                    }
+          priorNumerics <- case ProductMatrix.productProjectionRowClass projection of
+            ProductMatrix.RlAlgorithmEnvironment "A2C" environment ->
+              traverse
+                expectRight
+                [ withoutRlRecipeFields
+                    [("numerical-recipe", PpoTrainer.policyGradientContractFor environment)]
+                    projection
+                , withoutRlRecipeFields
+                    [("optimizer-recipe", PpoTrainer.a2cOptimizerContractFor environment)]
+                    projection
+                ]
+            ProductMatrix.RlAlgorithmEnvironment "RecurrentPPO" _ ->
+              traverse
+                expectRight
+                [ withoutRlRecipeFields [("numerical-recipe", PpoTrainer.recurrentPpoContract)] projection
+                , replaceRlRecipeFields
+                    [("numerical-recipe", PpoTrainer.recurrentPpoContract)]
+                    [("numerical-recipe", "recurrent-ppo-lstm-bptt-v1")]
+                    projection
+                ]
+            ProductMatrix.RlAlgorithmEnvironment "MaskablePPO" environment
+              | environment `elem` ["cartpole", "mountain-car", "lunar-lander"] ->
+                  pure
+                    <$> expectRight
+                      ( withoutRlRecipeFields
+                          [("action-mask-recipe", "maskable-ppo-unmasked-policy-identity-v1")]
+                          projection
+                      )
+            _ -> pure []
+          priorRollouts <- case ProductMatrix.productProjectionRowClass projection of
+            ProductMatrix.RlAlgorithmEnvironment algorithm "key-door-grid" ->
+              traverse
+                expectRight
+                ( [ replaceRlRecipeFields
+                      [("rollout-recipe", PpoTrainer.onPolicyRolloutContractFor "key-door-grid")]
+                      [("rollout-recipe", PpoTrainer.onPolicyRolloutContract)]
+                      projection
+                  , withoutRlRecipeFields
+                      [("return-termination-recipe", NativeReturn.keyDoorGridReturnTerminationContract)]
+                      projection
+                  ]
+                    <> case algorithm of
+                      "A2C" ->
+                        [withoutRlRecipeFields [("exploration-recipe", PpoTrainer.a2cKeyDoorFirstVisitContract)] projection]
+                      "RecurrentPPO" ->
+                        [ withoutRlRecipeFields
+                            [("exploration-recipe", PpoTrainer.recurrentKeyDoorFirstVisitContract)]
+                            projection
+                        ]
+                      "PPO" ->
+                        [ withoutRlRecipeFields [("exploration-recipe", PpoTrainer.ppoKeyDoorFirstVisitContract)] projection
+                        , replaceRlRecipeFields
+                            [("exploration-recipe", PpoTrainer.ppoKeyDoorFirstVisitContract)]
+                            [("exploration-recipe", "ppo-key-door-grid-first-visit-novelty-v1")]
+                            projection
+                        ]
+                      "MaskablePPO" ->
+                        [ withoutRlRecipeFields
+                            [("exploration-recipe", PpoTrainer.maskableKeyDoorFirstVisitContract)]
+                            projection
+                        , replaceRlRecipeFields
+                            [("exploration-recipe", PpoTrainer.maskableKeyDoorFirstVisitContract)]
+                            [("exploration-recipe", "maskable-ppo-key-door-grid-first-visit-fade-v1")]
+                            projection
+                        ]
+                      _ -> []
                 )
-          let legacyManifest = Checkpoint.attachCompletedTraining legacyCompleted (v1Manifest fixture)
-          addressed <-
-            expectRight (Checkpoint.decodeAddressedManifestCbor (Checkpoint.encodeManifestCbor legacyManifest))
-          case Checkpoint.validateCheckpointCompletion (Checkpoint.addressedManifest addressed) of
-            Left err@(Checkpoint.CompletedTrainingExternalBarMismatch _) ->
-              assertBool
-                ("unexpected old evaluator completion rejection: " <> show err)
-                ( "canonical RL completion PlanId differs from its row's device-substrate projection"
-                    `Text.isInfixOf` Checkpoint.renderCheckpointCompletionValidationError err
-                )
-            Left err -> assertFailure ("unexpected admission boundary: " <> show err)
-            Right _ -> assertFailure "old on-policy evaluator/truncation completion entered current admission"
+            _ -> pure []
+          priorEntropy <- case ProductMatrix.productProjectionRowClass projection of
+            ProductMatrix.RlAlgorithmEnvironment algorithm "mountain-car"
+              | algorithm `elem` ["PPO", "MaskablePPO"] ->
+                  pure
+                    <$> expectRight
+                      (withoutRlRecipeFields [("entropy-recipe", PpoTrainer.mountainCarEntropyFadeContract)] projection)
+            _ -> pure []
+          forM_ (previous : priorNumerics <> priorRollouts <> priorEntropy) $ \prior -> do
+            legacyCompleted <-
+              expectRight $
+                TrainingBudget.refineCompletedTraining
+                  ( (TrainingBudget.completedTrainingToRaw (v1Completed fixture))
+                      { TrainingBudget.rawCompletedTrainingPlanId = Plan.planIdText prior
+                      }
+                  )
+            let legacyManifest = Checkpoint.attachCompletedTraining legacyCompleted (v1Manifest fixture)
+            addressed <-
+              expectRight (Checkpoint.decodeAddressedManifestCbor (Checkpoint.encodeManifestCbor legacyManifest))
+            case Checkpoint.validateCheckpointCompletion (Checkpoint.addressedManifest addressed) of
+              Left err@(Checkpoint.CompletedTrainingExternalBarMismatch _) ->
+                assertBool
+                  ("unexpected old evaluator completion rejection: " <> show err)
+                  ( "canonical RL completion PlanId differs from its row's device-substrate projection"
+                      `Text.isInfixOf` Checkpoint.renderCheckpointCompletionValidationError err
+                  )
+              Left err -> assertFailure ("unexpected admission boundary: " <> show err)
+              Right _ -> assertFailure "old on-policy evaluator/truncation completion entered current admission"
           _ <- expectRight (Checkpoint.validateCheckpointCompletion (v1Manifest fixture))
           pure ()
     , isolatedCheckpointWriterCase
@@ -993,21 +1150,32 @@ preNormalizationTrpoPlanId = withoutRlRecipeFields [("numerical-recipe", PpoTrai
 preDeviceOnPolicyPlanId
   :: ProductMatrix.ProductProjection 'Plan.ReinforcementLearning
   -> Either Text Plan.PlanId
-preDeviceOnPolicyPlanId =
-  withoutRlRecipeFields
-    [ ("evaluation-recipe", PpoTrainer.onPolicyEvaluationContract)
-    , ("rollout-recipe", PpoTrainer.onPolicyRolloutContract)
-    ]
+preDeviceOnPolicyPlanId projection = case ProductMatrix.productProjectionRowClass projection of
+  ProductMatrix.RlAlgorithmEnvironment _ environment ->
+    withoutRlRecipeFields
+      [ ("evaluation-recipe", PpoTrainer.onPolicyEvaluationContract)
+      , ("rollout-recipe", PpoTrainer.onPolicyRolloutContractFor environment)
+      ]
+      projection
+  _ -> Left "expected an on-policy algorithm/environment row"
 
 withoutRlRecipeFields
   :: [(Text, Text)]
   -> ProductMatrix.ProductProjection 'Plan.ReinforcementLearning
   -> Either Text Plan.PlanId
-withoutRlRecipeFields recipes projection = do
+withoutRlRecipeFields recipes = replaceRlRecipeFields recipes []
+
+replaceRlRecipeFields
+  :: [(Text, Text)]
+  -> [(Text, Text)]
+  -> ProductMatrix.ProductProjection 'Plan.ReinforcementLearning
+  -> Either Text Plan.PlanId
+replaceRlRecipeFields recipes replacements projection = do
   let plan = ProductMatrix.productProjectionRunPlan projection
       field value = Text.pack (show (Text.length value)) <> ":" <> value <> "|"
       fields = [field key <> field value | (key, value) <- recipes]
       recipeFields = Text.concat fields
+      replacementFields = Text.concat [field key <> field value | (key, value) <- replacements]
       subject = Plan.runPlanSubjectId plan
       (transitions, rollout, environments, horizon, episodes) = Plan.runPlanRlBudget plan
       units = toInteger . Plan.quantityValue
@@ -1020,7 +1188,7 @@ withoutRlRecipeFields recipes projection = do
         { Plan.rawRunVersion = Plan.runPlanVersion plan
         , Plan.rawRunKind = Plan.ReinforcementLearningWitness
         , Plan.rawRunExperimentId = Plan.runPlanExperimentId plan
-        , Plan.rawRunSubjectId = Text.replace recipeFields "" subject
+        , Plan.rawRunSubjectId = Text.replace recipeFields replacementFields subject
         , Plan.rawRunArtifactId = Plan.runPlanArtifactId plan
         , Plan.rawRunTopicId = Plan.runPlanTopicId plan
         , Plan.rawRunSubstrate = Plan.runPlanSubstrate plan

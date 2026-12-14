@@ -93,11 +93,14 @@ import JitML.RL.Algorithms.QrDqnLoss (quantileMidpoints)
 import JitML.RL.RewardShaping qualified as RewardShaping
 import JitML.RL.Simulator
   ( CartPoleState
-  , SimStep (..)
   , SimulatedEnvironment (..)
   , SomeSimulatedEnvironment (..)
   , cartPoleEnvironment
   , renderObservation
+  , simStepDone
+  , simStepReward
+  , simStepState
+  , simStepTerminated
   )
 
 data QrDqnTrainConfig = QrDqnTrainConfig
@@ -762,7 +765,7 @@ evaluateEpisode environment config params = go (envInitial environment) 0 0.0
             nextReturn = episodeReturn + simStepReward stepResult
             nextLen = episodeLen + 1
          in if simStepDone stepResult
-              then Common.EvaluationEpisodeResult nextReturn nextLen True
+              then Common.EvaluationEpisodeResult nextReturn nextLen (simStepTerminated stepResult)
               else go (simStepState stepResult) nextLen nextReturn
 
 -- | Minibatch QR-DQN gradient update through the batched device primitives:
@@ -873,7 +876,7 @@ evaluateQrDqnPolicyOnDeviceWithEnvironment device (SomeSimulatedEnvironment envi
                       then pure (Left "QR-DQN device evaluation produced a non-finite reward")
                       else
                         if simStepDone stepResult
-                          then pure (Right (Common.EvaluationEpisodeResult nextReturn nextLen True))
+                          then pure (Right (Common.EvaluationEpisodeResult nextReturn nextLen (simStepTerminated stepResult)))
                           else go (simStepState stepResult) nextLen nextReturn
    where
     observation = obsVector environment state

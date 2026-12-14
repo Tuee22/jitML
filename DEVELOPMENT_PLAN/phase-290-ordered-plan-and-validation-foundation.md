@@ -9,7 +9,24 @@
 
 ## Phase State
 
-**Current validation**: On `3d37d504…`, All eight existing foundation invocations passed, and all twelve literal foundation/inventory artifacts are retained with current-source bindings. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 291.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current validation**: On `2d24fcd3…`, the full warning-as-error build,
+targeted formatting/lint, actual 7,500-case inventory across ten stanzas, and all
+eight owned invocations (25 cases) passed. Twelve foundation/inventory artifacts
+are retained. Typed status derives 290.1–290.3 Done and the frontier at 291.1,
+including proven assertion ownership and admission routes. Full current quality,
+including its documentation gate, passed. Phase 290 is closed on this source;
+standalone documentation validation checks the final alignment before 291.1.
+
+The exact compound-selector defect found on `3a714e35…` is repaired. The first
+capture refused Cabal's dependency-resolution text preceding an otherwise equal
+source digest; quiet Cabal execution fixed the launcher. The successful capture
+preserves every retained case and adds thirteen. Both attempts and the reviewed
+launcher/helper hashes remain local. Earlier records keep their source scopes.
+
+**Retained validation on `01056c9e…`**: All eight foundation invocations,
+twelve foundation and inventory records, the actual 7,463-case listing
+across ten stanzas, full quality and final documentation passed. The typed
+projection derived this phase Done on that source.
 
 **Retained `be5d2eac…` validation**: All eight owned foundation selections passed on `be5d2eac…`. The full warning-as-error build and actual 7,433-case inventory across ten stanzas passed. The typed report derives all three Phase 290 sprints Done and the frontier at 291.1. The full current-source quality gate and final documentation validation passed. Phase 290 is closed on this source; numerical execution proceeds at 291.1.
 
@@ -1143,7 +1160,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status and full current-source quality, including documentation validation, passed on `2d24fcd3…`.
 
 ## Sprint 290.2: Numeric forward-edge and hardware checks
 
@@ -1199,7 +1216,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status and full current-source quality, including documentation validation, passed on `2d24fcd3…`.
 
 ## Sprint 290.3: Scoped transcript obligations and baseline fixture classification
 
@@ -2462,7 +2479,7 @@ sidecars. Phase 290.3 remains Active.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. Owned controls, typed status and full current-source quality, including documentation validation, passed on `2d24fcd3…`.
 
 ### Retained scope and later owners
 

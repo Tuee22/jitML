@@ -66,6 +66,10 @@ fieldTypes kind = case kind of
     , ("m", TReference (NodeTargets [NGradient]))
     , ("v", TReference (NodeTargets [NGradient]))
     ]
+  NRmsProp ->
+    [ ("step", TInt)
+    , ("squareAverage", TReference (NodeTargets [NGradient]))
+    ]
   NPVN ->
     [("params", TReference (NodeTargets [NParams])), ("actionCount", TInt), ("observationSize", TInt)]
   NTensorManifest ->
@@ -335,7 +339,7 @@ fieldTypes kind = case kind of
   NPpoSnapshot ->
     [ ("config", TReference (NodeTargets [NPpoConfig]))
     , ("initialParams", TReference (NodeTargets [NParams]))
-    , ("adam", TReference (NodeTargets [NAdam]))
+    , ("optimizer", TReference (NodeTargets [NAdam, NRmsProp]))
     , ("generator", TReference (NodeTargets [NGeneratorState]))
     , ("singleState", TNamed "StatePresenceOnly")
     , ("vectorSlots", TReference (SequenceTarget (ScalarElement ScalarSlotSummary)))

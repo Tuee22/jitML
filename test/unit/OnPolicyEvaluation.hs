@@ -39,9 +39,15 @@ onPolicyEvaluationTests =
           [Ppo.VariantPPO, Ppo.VariantA2C, Ppo.VariantTRPO, Ppo.VariantMaskablePPO, Ppo.VariantRecurrentPPO]
         $ \variant -> do
           let current = config {Ppo.ppoVariant = variant}
-          actual <- evaluate pureReferenceMlpDevice environment current params 2 >>= expectRight
+              currentParams =
+                if variant == Ppo.VariantRecurrentPPO then Ppo.initialPpoParams current else params
+          actual <- evaluate pureReferenceMlpDevice environment current currentParams 2 >>= expectRight
           actual
-            @?= Ppo.evaluateOnPolicyWithEnvironment (Sim.SomeSimulatedEnvironment environment) current params 2
+            @?= Ppo.evaluateOnPolicyWithEnvironment
+              (Sim.SomeSimulatedEnvironment environment)
+              current
+              currentParams
+              2
     , testCase "greedy ties choose the first action and MaskablePPO preserves legal-action masking" $ do
         let terminal =
               environment
@@ -67,6 +73,52 @@ onPolicyEvaluationTests =
         let terminal = environment {Sim.envStep = \state _ -> Sim.SimStep (state + 1) 0.0 True}
         natural <- evaluate pureReferenceMlpDevice terminal config params 1 >>= expectRight
         natural @?= [Common.EvaluationEpisodeResult 0.0 1 True]
+    , testCase "actual KeyDoorGrid cap stays truncated through pure and selected evaluation" $ do
+        let actualEnvironment = Sim.keyDoorGridEnvironment
+            nativeHorizon = Sim.envMaxEpisodeSteps actualEnvironment
+            width = Sim.envObservationSize actualEnvironment
+            actualConfig =
+              config
+                { Ppo.ppoObsSize = width
+                , Ppo.ppoActionCount = Sim.envActionCount actualEnvironment
+                , Ppo.ppoMaxEpisodeSteps = 200
+                }
+            network biases =
+              Mlp.MlpParams
+                (Mlp.MlpShape width 1 7)
+                (VU.replicate width 0)
+                (VU.singleton 0)
+                (VU.replicate 7 0)
+                (VU.fromList biases)
+            nearGoal =
+              (Sim.envInitial actualEnvironment)
+                { Sim.keyDoorGridAgent = Sim.KeyDoorGridPosition 3 4
+                , Sim.keyDoorGridHasKey = True
+                , Sim.keyDoorGridDoorOpen = True
+                , Sim.keyDoorGridStepCount = nativeHorizon - 1
+                }
+        forM_
+          [
+            ( actualEnvironment
+            , network [1, 0, 0, 0, 0, 0, 0]
+            , Common.EvaluationEpisodeResult (sum (replicate nativeHorizon (-0.05))) nativeHorizon False
+            )
+          ,
+            ( actualEnvironment {Sim.envInitial = nearGoal}
+            , network [0, 1, 0, 0, 0, 0, 0]
+            , Common.EvaluationEpisodeResult 1 1 True
+            )
+          ]
+          $ \(current, actualParams, episode) -> do
+            let expected = replicate 2 episode
+            actual <- evaluate pureReferenceMlpDevice current actualConfig actualParams 2 >>= expectRight
+            actual @?= expected
+            Ppo.evaluateOnPolicyWithEnvironment
+              (Sim.SomeSimulatedEnvironment current)
+              actualConfig
+              actualParams
+              2
+              @?= expected
     , testCase "later device errors discard partial episodes and partial evaluation cohorts" $
         forM_ [2, 4] $ \failureAt -> do
           calls <- newIORef (0 :: Int)

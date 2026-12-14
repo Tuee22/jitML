@@ -104,11 +104,14 @@ import JitML.RL.Algorithms.DqnLoss qualified as DqnLoss
 import JitML.RL.RewardShaping qualified as RewardShaping
 import JitML.RL.Simulator
   ( CartPoleState
-  , SimStep (..)
   , SimulatedEnvironment (..)
   , SomeSimulatedEnvironment (..)
   , cartPoleEnvironment
   , renderObservation
+  , simStepDone
+  , simStepReward
+  , simStepState
+  , simStepTerminated
   )
 
 -- | DQN training configuration.
@@ -872,7 +875,7 @@ evaluateEpisode device environment config params = go (envInitial environment) 0
                       then pure (Left "DQN device evaluation produced a non-finite reward")
                       else
                         if simStepDone stepResult
-                          then pure (Right (Common.EvaluationEpisodeResult nextReturn nextLen True))
+                          then pure (Right (Common.EvaluationEpisodeResult nextReturn nextLen (simStepTerminated stepResult)))
                           else go (simStepState stepResult) nextLen nextReturn
    where
     observation = obsVector environment state

@@ -237,6 +237,7 @@ import JitML.Test.WorkflowMatrix qualified as WorkflowMatrix
 import JitML.Training.Budget qualified as TrainingBudget
 import JitML.Tune.Catalog qualified as Tune
 import JitML.Tune.Resume qualified as TuneResume
+import NativeReadinessControls qualified
 import Network.Socket qualified as Socket
 import SupervisedReadinessControls qualified
 import System.Directory
@@ -9109,6 +9110,7 @@ main = do
         ]
           <> TuningLiveControls.groups
           <> SupervisedReadinessControls.groups
+          <> NativeReadinessControls.groups
       )
 
 canonicalStagedDatasetArtifacts

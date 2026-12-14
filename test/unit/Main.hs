@@ -69,12 +69,14 @@ import Test.Tasty.QuickCheck qualified as QuickCheck
 
 import AdmissionControls qualified
 import AlphaZeroEvaluation qualified
+import ArenaMeasurementControls qualified
 import ArsAppliedStep qualified
 import ArsHostPhysicalAdmission qualified
 import ArsHostRecordedData qualified
 import ArsRecordedEvidence qualified
 import ArsSingletonProducer qualified
 import BootstrapLifecycle qualified
+import CampaignProtocolControls qualified
 import CancellationControls qualified
 import CheckpointPublication qualified
 import CheckpointV1Admission qualified
@@ -3286,6 +3288,7 @@ unitTestMain = do
       , SupervisedQualification.supervisedMemoryTests
       , SupervisedMemoryControls.tests
       , ScopedReadinessControls.tests
+      , ScopedReadinessControls.onPolicy
       , ScopedReadinessControls.barVerdicts
       , ScopedReadinessControls.catalogue
       , TuningMemoryControls.residency
@@ -3354,6 +3357,12 @@ unitTestMain = do
       , OnPolicyFailureCohort.onPolicyFailureCohortTests
       , SacPolicyGradient.sacPolicyGradientTests
       , TrpoStageObservation.trpoStageObservationTests
+      , ArenaMeasurementControls.connect4SaturationTests
+      , ArenaMeasurementControls.hexUnsaturatedTests
+      , CampaignProtocolControls.manifestAuthorityTests
+      , CampaignProtocolControls.atomicRowCommitTests
+      , CampaignProtocolControls.retentionRetryTests
+      , CampaignProtocolControls.crashRecoveryTests
       , NativeRlExecution.nativeStageDurationTests
       , NativeRlReplayRetention.nativeRlReplayRetentionTests
       , NativeQualificationPublication.nativeQualificationPublicationTests
@@ -11855,12 +11864,14 @@ unitTestMain = do
                         }
                     assertOtherSchedule algorithm environment =
                       Control.Monad.unless
-                        ((algorithm, environment) == ("PPO", "mountain-car"))
+                        ( (algorithm, environment) `elem` [("PPO", "mountain-car"), ("MaskablePPO", "mountain-car")]
+                        )
                         ( ProductBudget.canonicalProductRlSchedule algorithm environment
                             @?= ordinaryFor algorithm environment
                         )
                 ordinaryFor "PPO" "mountain-car" @?= Right ordinary
                 ProductBudget.canonicalProductRlSchedule "PPO" "mountain-car" @?= Right canonical
+                ProductBudget.canonicalProductRlSchedule "MaskablePPO" "mountain-car" @?= Right canonical
                 mapM_
                   ( \row -> case ProductMatrix.rowClass row of
                       ProductMatrix.RlAlgorithmEnvironment algorithm environment ->

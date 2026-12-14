@@ -9,8 +9,9 @@
 
 ## Phase State
 
-**Blocked; implementation and validation are open.** This planning refactor supplies
-no software, hardware, scientific or qualification pass.
+**Blocked by Sprint 305.2.** The campaign protocol draft has
+24 passing scoped controls on `c8853c51…`. Ordered acceptance of the authority,
+commit, retention and recovery packages remains open.
 
 **Validation hardware**: linux-cpu.
 **Change boundary**: Engineering implementation.

@@ -629,8 +629,15 @@ selectionScopes =
   , onPolicyFailureCohortSelectionScope
   , sacPolicyGradientSelectionScope
   , trpoStageObservationSelectionScope
+  , connect4SaturationSelectionScope
+  , hexUnsaturatedSelectionScope
+  , campaignManifestAuthoritySelectionScope
+  , atomicRowCommitSelectionScope
+  , retentionRetrySelectionScope
+  , crashRecoverySelectionScope
   ]
     <> supervisedReadinessSelectionScopes
+    <> onPolicyReadinessSelectionScopes
 
 -- | 291.2: metadata and execution-target boundary controls.
 metadataSelectionScope :: SelectionScope
@@ -2167,7 +2174,7 @@ onPolicyFailureCohortSelectionScope =
     "304.1"
     "scoped-304-1-cohort.json"
     "scoped-304-1-selection.json"
-    "Phase 304.1"
+    "/Phase 304.1/ || /actual KeyDoorGrid cap stays truncated/ || /native KeyDoorGrid accepts every completed simulator truncation/ || /canonical masked cohort retains all controllers/ || /KeyDoorGrid return termination versions exactly/ || /A2C optimizer recipe/ || /A2C RMSProp appends/ || /On-policy exploration recipes/ || /selected-device on-policy evaluation/ || /on-policy time-limit bootstrap/ || /TRPO Fisher is advantage-independent/ || /device TRPO Fisher/ || /native return five-member mathematical comparison/"
     [
       ( "Phase 304.1 on-policy failure cohort"
       ,
@@ -2178,9 +2185,229 @@ onPolicyFailureCohortSelectionScope =
         , "a fixed share of mountain-car training resets begin at the standard start"
         , "the remaining mountain-car training resets keep the valley exploring starts"
         , "environments without exploring starts always reset to their own start"
+        , "KeyDoorGrid PPO novelty only pays first visits in each physical episode"
+        , "KeyDoorGrid PPO fades first-visit novelty within the prescribed rollout schedule"
+        , "A2C device update differentiates log policy independently of rollout likelihood"
+        , "MaskablePPO preserves the device policy and update when every action is legal"
+        , "RecurrentPPO backpropagates a later value loss through the previous LSTM gates"
+        , "RecurrentPPO selected-device evaluation uses carried history and resets it between episodes"
+        , "RecurrentPPO time limits value the pre-reset successor with its carried state"
+        , "A2C RMSProp clips the joint mean gradient and matches an independent scalar update"
+        , "A2C RMSProp refuses malformed and nonfinite inputs before an update"
+        , "A2C device update averages before clipping and consumes a minibatch once"
+        , "A2C cannot execute through the obsolete Adam update route"
+        , "A2C prepared state is distinct RMSProp and raw counters retain exact minibatch work"
+        , "A2C and RecurrentPPO collectors suppress novelty on repeated KeyDoorGrid visits"
+        , "the unmasked mountain-car PPO pair fades entropy without changing work or other recipes"
+        ]
+      )
+    ,
+      ( "selected-device on-policy evaluation"
+      , ["actual KeyDoorGrid cap stays truncated through pure and selected evaluation"]
+      )
+    ,
+      ( "native learned-policy fixed return evaluation"
+      , ["native KeyDoorGrid accepts every completed simulator truncation with exact work"]
+      )
+    ,
+      ( "canonical native return task references"
+      , ["canonical masked cohort retains all controllers all twenty keys and exact represented work"]
+      )
+    ,
+      ( "canonical ProductRow V1 admission"
+      ,
+        [ "KeyDoorGrid return termination versions exactly its eight product rows"
+        , "A2C optimizer recipe versions exactly its four canonical product rows"
+        , "On-policy exploration recipes version exactly the four repaired product rows"
+        ]
+      )
+    ,
+      ( "bounded canonical native phase DATA codec"
+      , ["A2C RMSProp appends a distinct optimizer tag without changing the original inventory"]
+      )
+    ,
+      ( "selected-device on-policy evaluation"
+      ,
+        [ "every greedy decision uses the injected device and fixed evaluation start"
+        , "explicit pure device retains the reference evaluator across all five variants"
+        , "greedy ties choose the first action and MaskablePPO preserves legal-action masking"
+        , "horizon truncation stays false and natural termination retains its actual reward and step"
+        , "later device errors discard partial episodes and partial evaluation cohorts"
+        , "wrong-width and non-finite device outputs fail before greedy action selection"
+        , "invalid evaluation inputs fail before any device call"
+        , "non-finite environment rewards cannot become a completed evaluation"
+        ]
+      )
+    ,
+      ( "on-policy time-limit bootstrap"
+      ,
+        [ "GAE bootstraps truncation but stops lambda recurrence across the reset"
+        , "VecEnv separates terminal and time-limit flags without changing reset state or RNG"
+        , "pure collector values the pre-reset truncated successor with unchanged sampling RNG"
+        , "device collector values only actual truncated successors through the same frozen device"
+        , "terminal-at-horizon has no successor bootstrap device dispatch"
+        , "mixed vector slots retain their own terminal, pre-reset and continuing bootstrap values"
+        , "true-terminal shaping ignores successor potential in pure and device collectors"
+        , "discounted terminal shaping leaves only the initial-state offset"
+        , "continuation and actual VecEnv truncation preserve shaping cancellation in successor bootstrap"
+        , "environments without potentials retain raw rewards across every transition boundary"
+        , "failed or malformed truncation successor output rejects the entire device rollout"
+        , "completed iterations release previous parameter roots before the next rollout"
+        ]
+      )
+    ,
+      ( "PPO trainer end-to-end (Sprint 13.8)"
+      ,
+        [ "TRPO Fisher is advantage-independent, PSD, and matches finite-difference KL curvature"
+        , "device TRPO Fisher preserves tiny and negative Float32 directions with nonzero curvature"
+        , "device TRPO Fisher uses two device forwards and one gradient, and zero uses none"
+        , "device TRPO Fisher validates zero directions and rejects invalid or overflowing inputs before dispatch"
+        , "device TRPO Fisher propagates device failures and rejects non-finite results"
+        ]
+      )
+    ,
+      ( "native return five-member mathematical comparison"
+      ,
+        [ "three joint successes retain both finite failed members and the original serving observation"
+        , "two successes cannot replace the whole-five median with a selected successful subset"
+        , "four auxiliary successes cannot replace a failed original serving seed"
+        , "passing every unchanged quality floor cannot replace strict initialization improvement"
+        , "improvement over a weak initializer cannot replace beating every task reference"
+        , "equality with one named reference defeats strict learning despite all other references"
+        , "all five joint improvements retain a failing historical quality floor"
+        , "joint successes count conjunctions within the same seed"
+        , "all finite failed outcomes remain a complete assessable failed cohort"
+        , "missing extra duplicated and reordered seed indices are invalid inputs"
+        , "a replacement seed cannot occupy an original prescribed member"
+        , "missing duplicated foreign or reordered evaluation keys invalidate the complete input"
+        , "zero steps incomplete truncations and excess horizon reject before comparison"
+        , "nonfinite observations are invalid rather than dropped from five"
+        , "reference controllers cannot be omitted duplicated relabelled or reordered"
+        , "per-controller and total reference work are independently checked"
+        , "canonical native-zero controller identity preserves its actual signed-zero bits"
+        , "new exact comparisons cannot borrow rounded legacy Double medians"
+        , "legacy quality uses the actual existing Framework summary including finite large values"
+        ]
+      )
+    ,
+      ( "Phase 304.1 required scope admission"
+      ,
+        [ "the registered on-policy gate requires unit canonical device and all ten real rows"
+        , "on-policy fixtures cannot replace missing failed or duplicated runtime gates"
+        , "each on-policy gate retains its exact selector and cannot borrow a single row"
         ]
       )
     ]
+
+-- | All three runtime/affected-path scopes conjoin with the unit scope.
+-- Only the complete original cohorts and affected A2C controls can close 304.1.
+onPolicyReadinessSelectionScopes :: [SelectionScope]
+onPolicyReadinessSelectionScopes =
+  [ named
+      JitmlRlCanonicals
+      "canonical"
+      "/MaskablePPO KeyDoorGrid product config/ || /scaffolding: simulator loop/ || /scaffolding: KeyDoorGrid-v0 canonical coverage/ || /on-policy variants expose distinct update behavior/"
+      [
+        [ "jitml-rl-canonicals"
+        , "MaskablePPO KeyDoorGrid product config enables phase-aware count exploration (Sprint 25.3)"
+        ]
+      ,
+        [ "jitml-rl-canonicals"
+        , "scaffolding: simulator loop is run-to-run deterministic across the canonical env catalog (Sprint 13.6 + 13.5)"
+        ]
+      ,
+        [ "jitml-rl-canonicals"
+        , "scaffolding: KeyDoorGrid-v0 canonical coverage is deterministic and maskable (Sprint 8.9 + 9.8)"
+        ]
+      , ["jitml-rl-canonicals", "on-policy variants expose distinct update behavior (Sprint 25.2)"]
+      ]
+  , named
+      JitmlBackends
+      "device"
+      "/linux-cpu on-policy PPO trainer trains/ || /linux-cpu on-policy GAE bootstraps/ || /linux-cpu final on-policy evaluation uses/ || /linux-cpu TRPO Fisher preserves tiny-direction/"
+      [
+        [ "jitml-backends"
+        , "linux-cpu on-policy PPO trainer trains through the batched device path (Phase 4 rebalance)"
+        ]
+      ,
+        [ "jitml-backends"
+        , "linux-cpu on-policy GAE bootstraps time limits on the real device (Phase 278)"
+        ]
+      ,
+        [ "jitml-backends"
+        , "linux-cpu final on-policy evaluation uses the selected real device (Phase 278)"
+        ]
+      ,
+        [ "jitml-backends"
+        , "linux-cpu TRPO Fisher preserves tiny-direction homogeneity on the real device (Phase 278)"
+        ]
+      ]
+  , named
+      JitmlIntegration
+      "rows"
+      "/Phase 304.1 affected on-policy rows/"
+      [
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "PPO/mountain-car retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "PPO/key-door-grid retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "A2C/cartpole retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "A2C/mountain-car retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "A2C/lunar-lander retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "A2C/key-door-grid retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "MaskablePPO/mountain-car retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "MaskablePPO/key-door-grid retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "RecurrentPPO/mountain-car retains five real outcomes and physical served replay"
+        ]
+      ,
+        [ "jitml-integration"
+        , "Phase 304.1 affected on-policy rows"
+        , "RecurrentPPO/key-door-grid retains five real outcomes and physical served replay"
+        ]
+      ]
+  ]
+ where
+  named gate suffix patternText names =
+    SelectionScope
+      { selectionScopeGate = gate
+      , selectionScopeSprint = "304.1"
+      , selectionScopeRecordFile = "scoped-304-1-" <> suffix <> ".json"
+      , selectionScopeReceiptFile = "scoped-304-1-" <> suffix <> "-selection.json"
+      , selectionScopePattern = patternText
+      , selectionScopeCases = names
+      }
 
 -- | 304.2: hermetic controls for the entropy-regularised (SAC-family) actor.
 -- The real rows remain selected-lane acceptance and are not satisfied by these
@@ -2229,6 +2456,138 @@ trpoStageObservationSelectionScope =
         [ "stage durations span each entry to the next and the last to the result"
         , "missing or non-monotonic stage observations are refused not repaired"
         , "an actual preflight refusal records its stage entries and result time in order"
+        ]
+      )
+    ]
+
+-- | 305.1: hermetic controls for the fixed nine-case Connect4 arena
+-- measurement. A saturated initial observation is named as measurement
+-- saturation, never as insufficient learning. The real row remains a retained
+-- refusal that needs a protocol decision and is not satisfied by these controls.
+connect4SaturationSelectionScope :: SelectionScope
+connect4SaturationSelectionScope =
+  groupedSelectionScope
+    "305.1"
+    "scoped-305-1-connect4.json"
+    "scoped-305-1-selection.json"
+    "Phase 305.1"
+    [
+      ( "Phase 305.1 Connect4 saturated initial"
+      ,
+        [ "an untrained initial score at the structural maximum is named measurement saturation"
+        , "only the seeds whose initial score is maximal are named"
+        , "an initial score below the maximum is never labelled saturation"
+        , "a saturated initial score cannot be strictly exceeded by any nine-case result"
+        , "the saturation label is data only and leaves the exact score and counts unchanged"
+        ]
+      )
+    ]
+
+-- | 305.2: hermetic controls for the unsaturated Hex arena measurement. The
+-- real row remains a retained learning refusal and is not satisfied by these
+-- controls.
+hexUnsaturatedSelectionScope :: SelectionScope
+hexUnsaturatedSelectionScope =
+  groupedSelectionScope
+    "305.2"
+    "scoped-305-2-hex.json"
+    "scoped-305-2-selection.json"
+    "Phase 305.2"
+    [
+      ( "Phase 305.2 Hex unsaturated initial"
+      ,
+        [ "noisy unsaturated initial observations are never labelled saturation"
+        , "a final score below or equal to an unsaturated initial score is not a gain"
+        , "a strict gain from an unsaturated initial score remains attainable"
+        , "arena counts render exactly as wins draws losses of the nine cases"
+        ]
+      )
+    ]
+
+-- | 306.1: hermetic campaign-protocol controls. Independent fixture
+-- credentials, manifests and rows only; no real lane result is claimed.
+campaignManifestAuthoritySelectionScope :: SelectionScope
+campaignManifestAuthoritySelectionScope =
+  groupedSelectionScope
+    "306.1"
+    "scoped-306-1-authority.json"
+    "scoped-306-1-selection.json"
+    "Phase 306.1"
+    [
+      ( "Phase 306.1 manifest and credential authority"
+      ,
+        [ "the campaign identity is canonical and every manifest field changes it"
+        , "an owner retains a private regular nonlink credential and may issue row authority"
+        , "a credential root inside a row-child or diagnostic mount is refused"
+        , "a concurrent second owner of the same campaign is refused"
+        , "a foreign issuer holding a different credential cannot issue row authority"
+        , "source, device, criterion and policy mismatches cannot issue row authority"
+        , "lost, replaced or linked credentials refuse every further issuance"
+        ]
+      )
+    ]
+
+-- | 306.2: hermetic campaign-protocol controls. Independent fixture
+-- credentials, manifests and rows only; no real lane result is claimed.
+atomicRowCommitSelectionScope :: SelectionScope
+atomicRowCommitSelectionScope =
+  groupedSelectionScope
+    "306.2"
+    "scoped-306-2-commit.json"
+    "scoped-306-2-selection.json"
+    "Phase 306.2"
+    [
+      ( "Phase 306.2 atomic sealed row commits"
+      ,
+        [ "a complete commit verifies independently of the writer"
+        , "a crash at every write fsync and rename boundary yields a whole row or an incomplete attempt"
+        , "a temporary file is never a commit"
+        , "a row without all five prescribed outcomes is refused before any write"
+        , "lost authority prevents a successful commit"
+        , "an altered committed row fails authentication and is incomplete"
+        ]
+      )
+    ]
+
+-- | 306.3: hermetic campaign-protocol controls. Independent fixture
+-- credentials, manifests and rows only; no real lane result is claimed.
+retentionRetrySelectionScope :: SelectionScope
+retentionRetrySelectionScope =
+  groupedSelectionScope
+    "306.3"
+    "scoped-306-3-retention.json"
+    "scoped-306-3-selection.json"
+    "Phase 306.3"
+    [
+      ( "Phase 306.3 retention pins and finite retries"
+      ,
+        [ "garbage collection removes unpinned objects and never a pinned one"
+        , "aggregate disk reservations sum and an exhausted disk blocks admission"
+        , "an expired authority is refused by the absolute clock"
+        , "infrastructure retries are bounded and a durable counter survives reconnection"
+        , "a scientific refusal blocks admission and is never retried"
+        ]
+      )
+    ]
+
+-- | 306.4: hermetic campaign-protocol controls. Independent fixture
+-- credentials, manifests and rows only; no real lane result is claimed.
+crashRecoverySelectionScope :: SelectionScope
+crashRecoverySelectionScope =
+  groupedSelectionScope
+    "306.4"
+    "scoped-306-4-recovery.json"
+    "scoped-306-4-selection.json"
+    "Phase 306.4"
+    [
+      ( "Phase 306.4 crash recovery without seed splicing"
+      ,
+        [ "only whole verified rows are imported and unfinished rows rerun in full"
+        , "a missing or altered retained object sends the row to a full rerun"
+        , "a foreign manifest cannot be recovered under this authority"
+        , "a gapped duplicated or reordered attempt history is refused"
+        , "seeds from two attempts cannot be spliced into one sealed row"
+        , "an abandoned attempt followed by a full sealed rerun is imported"
         ]
       )
     ]
@@ -2376,7 +2735,7 @@ selectionScopeOption scope = "-p \"" <> selectionScopePattern scope <> "\""
 -- stays a period, while regex-style bracket escapes would match bracket text.
 selectionScopeLiteralPatterns :: SelectionScope -> Maybe [Text]
 selectionScopeLiteralPatterns scope = do
-  alternatives <- traverse literal (Text.splitOn "||" (selectionScopePattern scope))
+  alternatives <- traverse (literal . Text.strip) (Text.splitOn "||" (selectionScopePattern scope))
   if length alternatives == length (List.nub alternatives) then Just alternatives else Nothing
  where
   literal alternative = do

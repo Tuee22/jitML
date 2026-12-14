@@ -258,18 +258,16 @@ summarizeEpisodes
   -> Either Text (Rational, Double)
 summarizeEpisodes spec episodes = do
   let count = References.nativeReturnSpecEpisodeCount spec
-      horizon = References.nativeReturnSpecHorizon spec
   require
     (fmap References.nativeReturnEpisodeId episodes == [0 .. count - 1])
     "native return comparison requires every case exactly once in canonical order"
   require
     ( all
         ( \episode ->
-            References.nativeReturnEpisodeSteps episode > 0
-              && References.nativeReturnEpisodeSteps episode <= horizon
-              && ( References.nativeReturnEpisodeTerminated episode
-                     || References.nativeReturnEpisodeSteps episode == horizon
-                 )
+            References.nativeReturnEpisodeComplete
+              spec
+              (References.nativeReturnEpisodeSteps episode)
+              (References.nativeReturnEpisodeTerminated episode)
         )
         episodes
     )

@@ -28,6 +28,8 @@ import JitML.Product.Matrix qualified as Matrix
 import JitML.Product.SupervisedCohortPlan qualified as Cohort
 import JitML.Product.SupervisedQualificationPolicy qualified as Policy
 import JitML.Product.ValidationRecord (sha256Hex)
+import JitML.RL.Algorithms.PpoTrainer qualified as PpoTrainer
+import JitML.RL.NativeReturnReferences qualified as NativeReturn
 import JitML.SL.Architecture qualified as Architecture
 import JitML.SL.Canonicals qualified as SL
 import JitML.SL.Regression qualified as Regression
@@ -273,11 +275,67 @@ preRegressionRevisionIdentity projection =
           @?= (10, 7000, 1000, 128, 550)
         pure (Plan.planIdText (Workload.supervisedPlanId prior), subject)
       _ -> assertFailure "regression order reached an unrelated resolved run kind"
+    Matrix.RlAlgorithmEnvironment algorithm environment
+      | algorithm `elem` ["A2C", "RecurrentPPO"] || keyDoorRollout || unmaskedPolicy || keyDoorReturn -> do
+          let current = Plan.runPlanSubjectId (Matrix.productProjectionRunPlan projection)
+              recipeField recipe = field "rollout-recipe" <> field recipe
+              changes =
+                [ (field "numerical-recipe" <> field (PpoTrainer.policyGradientContractFor environment), "")
+                | algorithm == "A2C"
+                ]
+                  <> [ (field "optimizer-recipe" <> field (PpoTrainer.a2cOptimizerContractFor environment), "")
+                     | algorithm == "A2C"
+                     ]
+                  <> [ (field "numerical-recipe" <> field PpoTrainer.recurrentPpoContract, "")
+                     | algorithm == "RecurrentPPO"
+                     ]
+                  <> [ ( recipeField (PpoTrainer.onPolicyRolloutContractFor environment)
+                       , recipeField PpoTrainer.onPolicyRolloutContract
+                       )
+                     | keyDoorRollout
+                     ]
+                  <> [ (field "action-mask-recipe" <> field "maskable-ppo-unmasked-policy-identity-v1", "")
+                     | unmaskedPolicy
+                     ]
+                  <> [ (field "exploration-recipe" <> field PpoTrainer.ppoKeyDoorFirstVisitContract, "")
+                     | algorithm == "PPO" && environment == "key-door-grid"
+                     ]
+                  <> [ (field "exploration-recipe" <> field PpoTrainer.maskableKeyDoorFirstVisitContract, "")
+                     | algorithm == "MaskablePPO" && environment == "key-door-grid"
+                     ]
+                  <> [ (field "exploration-recipe" <> field PpoTrainer.a2cKeyDoorFirstVisitContract, "")
+                     | algorithm == "A2C" && environment == "key-door-grid"
+                     ]
+                  <> [ (field "exploration-recipe" <> field PpoTrainer.recurrentKeyDoorFirstVisitContract, "")
+                     | algorithm == "RecurrentPPO" && environment == "key-door-grid"
+                     ]
+                  <> [ (keyDoorReturnTerminationField, "")
+                     | keyDoorReturn
+                     ]
+                  <> [ (field "entropy-recipe" <> field PpoTrainer.mountainCarEntropyFadeContract, "")
+                     | algorithm == "MaskablePPO" && environment == "mountain-car"
+                     ]
+          for_ changes $ \(revised, _) -> Text.count revised current @?= 1
+          let original = foldl (\subject (revised, historical) -> Text.replace revised historical subject) current changes
+          prior <- reconstructRlRecipeIdentity (Matrix.productProjectionRowId projection) projection original
+          assertBool
+            "on-policy recipe correction did not version the affected plan"
+            (prior /= Plan.planIdText (Matrix.productProjectionPlanId projection))
+          pure (prior, original)
+     where
+      keyDoorRollout =
+        environment == "key-door-grid"
+          && algorithm `elem` ["PPO", "A2C", "TRPO", "MaskablePPO", "RecurrentPPO"]
+      unmaskedPolicy =
+        algorithm == "MaskablePPO" && environment `elem` ["cartpole", "mountain-car", "lunar-lander"]
+      keyDoorReturn = environment == "key-door-grid"
     Matrix.RlAlgorithmEnvironment "PPO" "mountain-car" ->
       case Matrix.productProjectionResolvedPlan projection of
         Matrix.ResolvedRlProductPlan plan -> do
           let (transitions, ticks, environments, horizon, episodes) = Plan.runPlanRlBudget plan
-              subject = Plan.runPlanSubjectId plan
+              currentSubject = Plan.runPlanSubjectId plan
+              entropyField = field "entropy-recipe" <> field PpoTrainer.mountainCarEntropyFadeContract
+              subject = Text.replace entropyField "" currentSubject
           ( quantityInteger transitions
             , quantityInteger ticks
             , quantityInteger environments
@@ -431,10 +489,16 @@ checkCombinedRlLane slOnly lane = do
       Just recipe -> do
         fields <- expectRight (parseSubject (Plan.runPlanSubjectId plan))
         stripped <- expectRight (removeEvaluationRecipe recipe fields)
-        renderSubject stripped @?= oldSubject
+        Text.replace keyDoorReturnTerminationField "" (renderSubject stripped) @?= oldSubject
         reconstructRlRecipeIdentity (Matrix.rowId row) projection oldSubject >>= (@?= oldId)
         assertBool "planned RL recipe did not version identity" (currentId /= oldId)
         pure True
+
+-- Phase 304 bound the physical key-door return/termination recipe into every
+-- key-door row's semantic subject; captures predating it lack the field.
+keyDoorReturnTerminationField :: Text
+keyDoorReturnTerminationField =
+  field "return-termination-recipe" <> field NativeReturn.keyDoorGridReturnTerminationContract
 
 removeEvaluationRecipe :: Text -> [Text] -> Either Text [Text]
 removeEvaluationRecipe recipe fields = case indices of

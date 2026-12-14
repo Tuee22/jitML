@@ -39,7 +39,7 @@ onPolicyHorizonTests =
         fmap Ppo.rsDone steps @?= [False, True, True]
         let (continuing, _) = Ppo.computeAdvantages config (Ppo.Rollout [step Ppo.RolloutContinues 2.0 1.0] [] 9.0)
         assertNear [7.1] continuing
-    , testCase "VecEnv separates terminal and time-limit flags without changing reset state or RNG" $
+    , testCase "VecEnv separates terminal and time-limit flags without changing reset state or RNG" $ do
         forM_ [(False, 1, False, True), (True, 1, True, False), (False, 3, False, False)] $ \(terminated, horizon, expectedTerminal, expectedTruncated) -> do
           let current =
                 environment
@@ -64,6 +64,30 @@ onPolicyHorizonTests =
           fmap Vec.vecSlotState (Vec.vecEnvSlots after) @?= [if ended then 99 else 10]
           Vec.vecTransitionCompletedLength transition @?= if ended then Just 1 else Nothing
           nextGenerator @?= if ended then afterSecondDraw else generator
+        let native = Sim.keyDoorGridEnvironment
+            nativeHorizon = Sim.envMaxEpisodeSteps native
+            atLimit = (Sim.keyDoorGridInitial 0) {Sim.keyDoorGridStepCount = nativeHorizon - 1}
+            nearGoal =
+              atLimit
+                { Sim.keyDoorGridAgent = Sim.KeyDoorGridPosition 3 4
+                , Sim.keyDoorGridHasKey = True
+                , Sim.keyDoorGridDoorOpen = True
+                }
+            generator = Random.mkStdGen 42
+            checkBoundary start action terminal = do
+              let initial = Vec.VecEnv native [Vec.VecEnvSlot start 0.0 (nativeHorizon - 1)]
+                  (after, transitions, nextGenerator) =
+                    Vec.vecEnvStep (nativeHorizon + 100) initial [action] generator
+                  stepped = Sim.envStep native start action
+              Sim.simStepDone stepped @?= True
+              fmap Vec.vecTransitionTerminated transitions @?= [terminal]
+              fmap Vec.vecTransitionTruncated transitions @?= [not terminal]
+              fmap Vec.vecTransitionDone transitions @?= [True]
+              fmap Vec.vecTransitionNextState transitions @?= [Sim.simStepState stepped]
+              fmap Vec.vecSlotState (Vec.vecEnvSlots after) @?= [Sim.envInitial native]
+              nextGenerator @?= generator
+        checkBoundary atLimit (fromEnum Sim.KeyDoorGridNorth) False
+        checkBoundary nearGoal (fromEnum Sim.KeyDoorGridSouth) True
     , testCase "pure collector values the pre-reset truncated successor with unchanged sampling RNG" $ do
         count <- Count.newCountTable
         let generator = Random.mkStdGen 42
@@ -107,6 +131,11 @@ onPolicyHorizonTests =
         let (advantages, targets) = Ppo.computeAdvantages config rollout
         assertNear [4.3, 4.3] advantages
         assertNear [7.3, 7.3] targets
+        checkKeyDoorGridDeviceBoundary
+          Sim.KeyDoorGridNorth
+          (Ppo.RolloutTruncated 7.0)
+          (-0.01 + 0.9 * 4.125 - 4.3125)
+        checkKeyDoorGridDeviceBoundary Sim.KeyDoorGridSouth Ppo.RolloutTerminated (1.0 - 4.3125)
     , testCase "terminal-at-horizon has no successor bootstrap device dispatch" $ do
         calls <- newIORef (0 :: Int)
         let terminal = environment {Sim.envStep = \_ _ -> Sim.SimStep 10 0.0 True}
@@ -401,6 +430,64 @@ shapingEnvironment terminated successor =
     , Sim.envActionMask = Nothing
     , Sim.envTrainingStart = Just (\_ _ -> shapingReset)
     }
+
+-- Exercise the real simulator's own time limit through the device collector.
+-- Preset logits and a constant value are independently controlled observations.
+checkKeyDoorGridDeviceBoundary
+  :: Sim.KeyDoorGridAction -> Ppo.RolloutBoundary -> Double -> Assertion
+checkKeyDoorGridDeviceBoundary action expectedBoundary expectedReward = do
+  count <- Count.newCountTable
+  batches <- newIORef []
+  let native = Sim.keyDoorGridEnvironment
+      nativeHorizon = Sim.envMaxEpisodeSteps native
+      start =
+        (Sim.keyDoorGridInitial 0)
+          { Sim.keyDoorGridAgent = Sim.KeyDoorGridPosition 3 4
+          , Sim.keyDoorGridHasKey = True
+          , Sim.keyDoorGridDoorOpen = True
+          , Sim.keyDoorGridStepCount = nativeHorizon - 1
+          }
+      successor = Sim.simStepState (Sim.envStep native start actionIndex)
+      actionIndex = fromEnum action
+      actionCount = Sim.envActionCount native
+      learner =
+        config
+          { Ppo.ppoActionCount = actionCount
+          , Ppo.ppoObsSize = Sim.envObservationSize native
+          , Ppo.ppoRolloutSteps = 1
+          , Ppo.ppoMaxEpisodeSteps = nativeHorizon + 100
+          }
+      weights = Ppo.initialPpoParams learner
+      initial = Vec.VecEnv native [Vec.VecEnvSlot start 0.0 (nativeHorizon - 1)]
+      observe = VU.fromList . Sim.keyDoorGridObservation
+      logits = VU.replicate actionCount (-1000.0) VU.// [(actionIndex, 0.0)]
+      device =
+        pureReferenceMlpDevice
+          { mlpdForwardBatch = \current observations -> do
+              current @?= weights
+              modifyIORef' batches (<> [observations])
+              pure (Right (fmap (const (VU.snoc logits 7.0)) observations))
+          }
+  (vectorized, after, _) <-
+    Ppo.collectRolloutVectorizedOnDevice
+      device
+      count
+      native
+      learner
+      weights
+      initial
+      (Random.mkStdGen 42)
+      >>= expectRight
+  let rollout = Ppo.vectorizedRollout vectorized
+      steps = Ppo.rolloutSteps rollout
+      expectedBatches = case expectedBoundary of
+        Ppo.RolloutTruncated _ -> [[observe start], [observe successor]]
+        _ -> [[observe start]]
+  fmap Ppo.rsAction steps @?= [actionIndex]
+  fmap Ppo.rsBoundary steps @?= [expectedBoundary]
+  assertNear [expectedReward] (fmap Ppo.rsReward steps)
+  readIORef batches >>= (@?= expectedBatches)
+  fmap Vec.vecSlotState (Vec.vecEnvSlots after) @?= [Sim.envInitial native]
 
 -- Explicit synthetic transition/GAE controls, not ProductRow completion.
 environment :: Sim.SimulatedEnvironment Int

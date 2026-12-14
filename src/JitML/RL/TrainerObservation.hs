@@ -414,7 +414,8 @@ validPolicyState :: ReturnedPolicy -> Bool
 validPolicyState policy = case policy of
   ReturnedOnPolicy r ->
     let c = Common.rawTrainerConfig r
-     in neural (Ppo.ppoObsSize c) (Ppo.ppoHiddenUnits c) (toInteger (Ppo.ppoActionCount c) + 1) r
+        (inputs, hidden, outputs) = Ppo.ppoMlpDimensions c
+     in neuralInteger inputs hidden outputs r
   ReturnedDqn r ->
     let c = Common.rawTrainerConfig r
      in neural (Dqn.dqnObsSize c) (Dqn.dqnHiddenUnits c) (toInteger (Dqn.dqnActionCount c)) r

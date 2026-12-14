@@ -20,6 +20,7 @@ module JitML.Checkpoint.NativePhase.Projection.Values
   , parameters
   , gradient
   , adam
+  , rmsProp
   , policyValueNet
   , policyValueNetWithParameters
   , generator
@@ -37,6 +38,7 @@ import System.Random qualified as Random
 import JitML.Checkpoint.NativePhase.Projection.Build
 import JitML.Checkpoint.NativePhase.Types
 import JitML.Numerics.Mlp qualified as Mlp
+import JitML.RL.Algorithms.A2cOptimizer qualified as A2c
 import JitML.RL.Algorithms.ArsTrainer qualified as Ars
 import JitML.RL.Algorithms.ContinuousTrainer qualified as Continuous
 import JitML.RL.Algorithms.DqnTrainer qualified as Dqn
@@ -446,6 +448,12 @@ adam (Mlp.AdamState step m v) = do
   mRef <- gradient m
   vRef <- gradient v
   emit NAdam [actualStep, VRef mRef, VRef vRef]
+
+rmsProp :: A2c.A2cOptimizerState -> Build Digest
+rmsProp state = do
+  count <- intValue (A2c.a2cOptimizerSteps state)
+  squared <- gradient (A2c.a2cOptimizerSquareAverage state)
+  emit NRmsProp [count, VRef squared]
 
 policyValueNet :: PVN.PolicyValueNet -> Build Digest
 policyValueNet = fmap fst . policyValueNetWithParameters

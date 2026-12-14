@@ -24,6 +24,7 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (ask, runReaderT)
 import Control.Monad.Trans.Class (lift)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word64)
@@ -31,8 +32,8 @@ import GHC.Clock (getMonotonicTimeNSec)
 
 import JitML.Checkpoint.NativePhase.Failure qualified as Failure
 import JitML.Env.Env (App)
-import JitML.Product.NativeQualificationPublication qualified as Publication
 import JitML.Product.NativeArenaLearningPolicy qualified as ArenaPolicy
+import JitML.Product.NativeQualificationPublication qualified as Publication
 import JitML.Product.NativeRlAssessment qualified as Assessment
 import JitML.Product.NativeRlCohortPlan qualified as Cohort
 import JitML.Product.NativeRlCompletedServing qualified as Completed
@@ -95,12 +96,19 @@ nativeRlExecutionPublication (NativeRlExecutionResult _ publication) = publicati
 -- an unavailable/oversized rendering falls back to the captured outer detail.
 renderNativeChildPipelineRefusal :: NativeRlExecutionReport -> IO Text.Text
 renderNativeChildPipelineRefusal report = do
-  detail <- selectDetail (candidateDetails <> outerDetails)
+  detail <- selectDetail (producerDetails <> candidateDetails <> outerDetails)
   pure (prefix <> maybe "" (": " <>) detail)
  where
   prefix =
     "native canonical child pipeline refused at "
       <> Text.pack (show (nativeExecutionStage report))
+  producerDetails =
+    [ Failure.captureNativeExceptionDiagnostic (toException (ProducerRefusalDiagnostic failure))
+    | produced <- maybe [] pure (nativeExecutionProducer report)
+    , failure <-
+        maybe [] pure (Producer.nativeProducerFailure produced)
+          <> mapMaybe Producer.nativeChildFailure (Producer.nativeProducerChildReports produced)
+    ]
   candidateDetails = case nativeExecutionCandidateFailure report of
     Nothing -> []
     Just failure -> [Failure.captureNativeExceptionDiagnostic (toException (CandidateRefusalDiagnostic failure))]
@@ -118,6 +126,11 @@ renderNativeChildPipelineRefusal report = do
 
 -- The existing exception capture bounds a lazy Show renderer before packing
 -- Text, so an endless findings list cannot escape the diagnostic byte limit.
+newtype ProducerRefusalDiagnostic = ProducerRefusalDiagnostic Producer.NativeProducerFailure
+instance Show ProducerRefusalDiagnostic where
+  show (ProducerRefusalDiagnostic failure) = show failure
+instance Exception ProducerRefusalDiagnostic
+
 newtype CandidateRefusalDiagnostic = CandidateRefusalDiagnostic Candidate.NativeServingCandidateFailure
 instance Show CandidateRefusalDiagnostic where
   show (CandidateRefusalDiagnostic failure) = show failure

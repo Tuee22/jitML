@@ -7,7 +7,9 @@
 
 > **Purpose**: Preserve every reopened and unfinished legacy obligation while assigning engineering and actual-input acceptance to lower-first current owners.
 
-**Current candidate validation**: Frozen `3d37d504…` passed the full warning-as-error build, both projection/ownership controls and lossless executable inventory capture (7,454 cases across ten stanzas). Phases 290–304.3 passed owned controls, typed status, full unchanged-source quality and final documentation. The typed frontier is 305.1. All earlier `be5d2eac…`, `c27b0e7c…` and other-source receipts retain their actual scopes; no historical result is relabelled as current.
+**Current implementation work**: Sprint 304.1 implements separately typed A2C RMSProp with a fixed 0.5 mean-gradient norm bound. Source `7f065da1…` passed the all-component warning-as-error build, 25 owned controls, 142 shared controls, four canonical controls and actual A2C/LunarLander publication/physical replay (whole-five median and fixed served seed `259.2811`, floor `140`). Complete sprint and candidate-source inventory/status/quality acceptance remain open; the 290.3 source boundary requires fresh source-bound evidence. The next implementation separately versions the KeyDoorGrid first-visit/fade and mountain-car entropy trials, and registers the complete four-gate readiness conjunction. Its build and actual-row acceptance are pending. All prior results below retain their original source. No prototype is qualification or phase closure.
+
+**Current candidate validation**: Last validated candidate `2d24fcd3…` passed the full warning-as-error build and lossless inventory capture (7,500 actual cases across ten stanzas). Phases 290–303 passed owned controls, typed status, unchanged-source full quality and final documentation. The typed frontier is 304.1. Both affected supervised rows passed all five prescribed outcomes and exact Store/serving replay on this candidate; this is engineering readiness, not sealed qualification. Earlier failures and other-source receipts retain their actual scopes.
 
 ## Transfer semantics
 

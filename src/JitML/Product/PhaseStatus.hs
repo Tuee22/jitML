@@ -734,7 +734,23 @@ currentStatusCatalogue =
           , entrySprintTitle = "Sprint " <> sid
           , entryClosure =
               evidencedSprint
-                ( if sid `elem` ["290.1", "290.2", "290.3", "291.1", "303.1", "303.2", "304.1", "304.2", "304.3"]
+                ( if sid
+                    `elem` [ "290.1"
+                           , "290.2"
+                           , "290.3"
+                           , "291.1"
+                           , "303.1"
+                           , "303.2"
+                           , "304.1"
+                           , "304.2"
+                           , "304.3"
+                           , "305.1"
+                           , "305.2"
+                           , "306.1"
+                           , "306.2"
+                           , "306.3"
+                           , "306.4"
+                           ]
                     then Started
                     else NotStarted
                 )
@@ -804,8 +820,14 @@ currentStatusCatalogue =
                                            , "304.1"
                                            , "304.2"
                                            , "304.3"
+                                           , "305.1"
+                                           , "305.2"
+                                           , "306.1"
+                                           , "306.2"
+                                           , "306.3"
+                                           , "306.4"
                                            ]
-                                    then ScopedControlSelection sid :| []
+                                    then ScopedControlSelection sid :| ownedReadinessEvidence sid
                                     else
                                       if sid == "302.2"
                                         then
@@ -845,6 +867,20 @@ currentStatusCatalogue =
       )
     | ((number, sid), predecessor) <- zip identities predecessors
     ]
+
+-- | Hermetic controls cover only part of these readiness gates. Until their
+-- production receipts have an admission path, keep the owned gate open.
+ownedReadinessEvidence :: SprintId -> [Obligation]
+ownedReadinessEvidence sid = case sid of
+  "304.1" -> [] -- All four independently identified gates are registered.
+  "304.2" -> [UnregisteredScope "passing off-policy production cohorts and measured SAC allocation"]
+  "304.3" -> [UnregisteredScope "passing bounded TRPO production row and stage evidence"]
+  "305.1" -> [UnregisteredScope "learned Connect4 cohort, served artifact and identical-seed replay"]
+  "305.2" ->
+    [ UnregisteredScope "learned Hex cohort, served artifact and identical-seed replay"
+    , UnregisteredScope "unfiltered Linux CPU RL canonical transcript and its admitted inputs"
+    ]
+  _ -> []
 
 -- | The product API projects the current sequence; historical identities are
 -- retained separately and cannot contribute to current closure.

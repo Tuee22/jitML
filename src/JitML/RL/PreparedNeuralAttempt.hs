@@ -50,6 +50,7 @@ import GHC.Float (castDoubleToWord64)
 import JitML.Execution.SingleUse qualified as SingleUse
 import JitML.Numerics.Mlp qualified as Mlp
 import JitML.Numerics.MlpDevice (MlpDevice, probeMlpDevice)
+import JitML.RL.Algorithms.A2cOptimizer qualified as A2c
 import JitML.RL.Algorithms.Common qualified as Common
 import JitML.RL.Algorithms.ContinuousTrainer qualified as Continuous
 import JitML.RL.Algorithms.DqnTrainer qualified as Dqn
@@ -800,7 +801,7 @@ forceSnapshot = foldNeuralSnapshot forcePpo forceDqn forceQr forceContinuous for
     forceAll
       [ forceConfiguration (Config.OnPolicyConfiguration (Ppo.ppoPreparedConfig snapshot))
       , forceParams (Ppo.ppoPreparedInitialParams snapshot)
-      , forceAdam (Ppo.ppoPreparedAdam snapshot)
+      , Ppo.foldPpoPreparedOptimizer forceAdam forceA2cOptimizer snapshot
       , whnf (Ppo.ppoPreparedGenerator snapshot)
       , forceMaybe whnf (Ppo.ppoPreparedSingleState snapshot)
       , forceList
@@ -940,6 +941,10 @@ forceParams params =
 
 forceAdam :: Mlp.AdamState -> ()
 forceAdam adam = Mlp.adamStep_ adam `seq` forceGradient (Mlp.adamM adam) `seq` forceGradient (Mlp.adamV adam)
+
+forceA2cOptimizer :: A2c.A2cOptimizerState -> ()
+forceA2cOptimizer state =
+  A2c.a2cOptimizerSteps state `seq` forceGradient (A2c.a2cOptimizerSquareAverage state)
 
 forceGradient :: Mlp.MlpGradient -> ()
 forceGradient gradient =

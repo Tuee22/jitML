@@ -456,7 +456,6 @@ validateNativeArsEvaluationData
 validateNativeArsEvaluationData child raw = do
   let spec = nativeArsRowReference (nativeArsChildRow child)
       episodes = Return.nativeEvaluationEpisodes raw
-      horizon = Ref.nativeReturnSpecHorizon spec
       count = Ref.nativeReturnSpecEpisodeCount spec
   require (Return.nativeEvaluationSpec raw == spec) "native ARS fixed specification differs"
   case Return.nativeEvaluationPolicy raw of
@@ -480,9 +479,10 @@ validateNativeArsEvaluationData child raw = do
     ( all
         ( \episode ->
             finite (Ref.nativeReturnEpisodeReward episode)
-              && Ref.nativeReturnEpisodeSteps episode > 0
-              && Ref.nativeReturnEpisodeSteps episode <= horizon
-              && (Ref.nativeReturnEpisodeTerminated episode || Ref.nativeReturnEpisodeSteps episode == horizon)
+              && Ref.nativeReturnEpisodeComplete
+                spec
+                (Ref.nativeReturnEpisodeSteps episode)
+                (Ref.nativeReturnEpisodeTerminated episode)
         )
         episodes
     )

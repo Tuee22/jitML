@@ -2,7 +2,7 @@
 
 -- | One sprint may require several independently retained test gates. None
 -- may be replaced by another gate's success or by a duplicate receipt.
-module ScopedReadinessControls (tests, barVerdicts, catalogue) where
+module ScopedReadinessControls (tests, barVerdicts, catalogue, onPolicy) where
 
 import Codec.CBOR.Encoding qualified as CBOR
 import Codec.CBOR.Write qualified as CBOR
@@ -114,6 +114,65 @@ tests =
         assertRefused actual
     , testCase "no declared scopes create no completion claim" $
         combineScopedControlResults [] [] @?= Map.empty
+    ]
+
+-- Independent fixture conjunctions are not real-row execution evidence.
+onPolicy :: TestTree
+onPolicy =
+  testGroup
+    "Phase 304.1 required scope admission"
+    [ testCase "the registered on-policy gate requires unit canonical device and all ten real rows" $ do
+        let actual = filter ((== "304.1") . selectionScopeSprint) selectionScopes
+        fmap selectionScopeGate actual @?= [JitmlUnit, JitmlRlCanonicals, JitmlBackends, JitmlIntegration]
+        fmap (length . selectionScopeCases) actual @?= [75, 4, 4, 10]
+        [ name
+          | scopeValue <- actual
+          , selectionScopeGate scopeValue == JitmlIntegration
+          , [_, _, name] <- selectionScopeCases scopeValue
+          ]
+          @?= [ row <> " retains five real outcomes and physical served replay"
+              | row <-
+                  [ "PPO/mountain-car"
+                  , "PPO/key-door-grid"
+                  , "A2C/cartpole"
+                  , "A2C/mountain-car"
+                  , "A2C/lunar-lander"
+                  , "A2C/key-door-grid"
+                  , "MaskablePPO/mountain-car"
+                  , "MaskablePPO/key-door-grid"
+                  , "RecurrentPPO/mountain-car"
+                  , "RecurrentPPO/key-door-grid"
+                  ]
+              ]
+    , testCase "on-policy fixtures cannot replace missing failed or duplicated runtime gates" $ do
+        let actual = filter ((== "304.1") . selectionScopeSprint) selectionScopes
+            records = [(selectionScopeRecordFile scopeValue, passed "independent fixture") | scopeValue <- actual]
+            refuses recordsToCheck = case Map.lookup "304.1" (combineScopedControlResults actual recordsToCheck) of
+              Just (Unproven _) -> pure ()
+              _ -> assertFailure "an incomplete actual-readiness gate was admitted"
+        case Map.lookup "304.1" (combineScopedControlResults actual records) of
+          Just (Proven _) -> pure ()
+          _ -> assertFailure "the complete independent scope fixture failed"
+        for_ records $ \(record, value) -> do
+          refuses (filter ((/= record) . fst) records)
+          refuses (records <> [(record, value)])
+          refuses
+            ((record, Unproven (FailedRun "retained actual failure" :| [])) : filter ((/= record) . fst) records)
+    , testCase "each on-policy gate retains its exact selector and cannot borrow a single row" $ do
+        for_ (filter ((== "304.1") . selectionScopeSprint) selectionScopes) $ \scopeValue -> do
+          let gate = renderValidationGate (selectionScopeGate scopeValue)
+              option = selectionScopeOption scopeValue
+          selectionScopesForTargets [gate] option @?= [scopeValue]
+          selectionScopesForTargets [gate] (option <> " ") @?= []
+        let oneRow =
+              SelectionScope
+                JitmlIntegration
+                "304.1"
+                "one.json"
+                "one.selection"
+                "/Phase 304.1 affected on-policy rows/ && /MaskablePPO/ && /mountain-car retains five/"
+                [["one", "row"]]
+        selectionScopesForTargets ["jitml-integration"] (selectionScopeOption oneRow) @?= []
     ]
 
 barVerdicts :: TestTree

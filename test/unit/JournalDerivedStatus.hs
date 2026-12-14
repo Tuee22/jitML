@@ -1585,6 +1585,19 @@ planDocTests =
             case Loader.judgePlannedTransferPlan of
               Proven _ -> pure ()
               result -> assertFailure ("expected independently valid planned contracts: " <> show result)
+            let onPolicyRoute (assignment, _) = PlanDoc.assertionIdentity assignment == "249.2.p1.v2.negatives"
+            case filter onPolicyRoute planned of
+              [(assignment, first : rest)] -> do
+                let alteredRoutes replacement = map (\route -> if onPolicyRoute route then replacement else route) planned
+                    borrowedSelector =
+                      assignment
+                        { PlanDoc.assertionTranscript = PlanDoc.SelectedAssertion JitmlUnit LinuxCPU "-p \"/Phase 304.1/\""
+                        }
+                forM_ [(assignment, rest), (borrowedSelector, first : rest)] $ \replacement ->
+                  case Loader.judgePlannedTransferPlanWith (alteredRoutes replacement) of
+                    Unproven _ -> pure ()
+                    result -> assertFailure ("incomplete on-policy selection passed the planned contract: " <> show result)
+              _ -> assertFailure "expected one registered on-policy transfer with its cases"
             snapshot <-
               either
                 (assertFailure . Text.unpack)
@@ -4410,6 +4423,23 @@ planDocTests =
                   [ "jitml-integration.Phase 303.2 affected supervised rows.Tiny ImageNet retains five real prescribed outcomes and exact served index zero"
                   , "jitml-integration.Phase 303.2 affected supervised rows.CIFAR-100 retains five real prescribed outcomes and exact served index zero"
                   ]
+                onPolicyReadinessLiveNames =
+                  [ "jitml-integration.Phase 304.1 affected on-policy rows."
+                      <> rowName
+                      <> " retains five real outcomes and physical served replay"
+                  | rowName <-
+                      [ "PPO/mountain-car"
+                      , "PPO/key-door-grid"
+                      , "A2C/cartpole"
+                      , "A2C/mountain-car"
+                      , "A2C/lunar-lander"
+                      , "A2C/key-door-grid"
+                      , "MaskablePPO/mountain-car"
+                      , "MaskablePPO/key-door-grid"
+                      , "RecurrentPPO/mountain-car"
+                      , "RecurrentPPO/key-door-grid"
+                      ]
+                  ]
                 checkpointFormatReviewedNames = fmap PlanDoc.assertionIdentity Loader.reviewedCheckpointFormatAssertionCatalogue
                 cliLifecycleReviewedNames = fmap PlanDoc.assertionIdentity Loader.reviewedCliLifecycleAssertionCatalogue
                 snapshotGcReviewedNames = fmap PlanDoc.assertionIdentity Loader.reviewedSnapshotGcAssertionCatalogue
@@ -4478,6 +4508,7 @@ planDocTests =
                     <> processFamilyReviewedNames
                     <> tuningLiveReviewedNames
                     <> supervisedReadinessLiveNames
+                    <> onPolicyReadinessLiveNames
                     <> checkpointFormatReviewedNames
                     <> cliLifecycleReviewedNames
                     <> snapshotGcReviewedNames
@@ -4523,6 +4554,7 @@ planDocTests =
                                 <> liveIntegrationReviewedNames
                                 <> tuningLiveReviewedNames
                                 <> supervisedReadinessLiveNames
+                                <> onPolicyReadinessLiveNames
                                 <> integrationChartReviewedNames
                                 <> integrationFilesystemReviewedNames
                                 <> integrationLocalReviewedNames
@@ -5641,7 +5673,12 @@ planDocTests =
               , "304.1"
               , "304.2"
               , "304.3"
+              , "305.1"
               , "305.2"
+              , "306.1"
+              , "306.2"
+              , "306.3"
+              , "306.4"
               , "321.15"
               , "323.15"
               , "324.15"
@@ -5697,7 +5734,12 @@ planDocTests =
                     , "304.1"
                     , "304.2"
                     , "304.3"
+                    , "305.1"
                     , "305.2"
+                    , "306.1"
+                    , "306.2"
+                    , "306.3"
+                    , "306.4"
                     , "321.15"
                     , "323.15"
                     , "324.15"
@@ -5717,13 +5759,13 @@ planDocTests =
             Record.sha256Hex (Text.Encoding.encodeUtf8 (Text.intercalate "\n" (sort categoryNames)))
               @?= "c32bac07b62548f65a6ee9aceee289ada75ec69c006bd5573aeffc390089651d"
             length (nub (concatMap PlanDoc.assertionInputs negativeAssignments)) @?= 10
-            length localAssignments @?= 1844
+            length localAssignments @?= 1847
             Record.sha256Hex (Text.Encoding.encodeUtf8 (Text.intercalate "\n" (sort localNames)))
-              @?= "76969ea1d8d46de18696d9844c24906512488abddc742c128a292511ba0fb0fe"
+              @?= "958b3c0f3c0b1918d5d2d602d49ea75128b5deece0247af04b57d08978af8ebb"
             length (nub (concatMap PlanDoc.assertionInputs localAssignments)) @?= 92
-            length unitAssignments @?= 1794
+            length unitAssignments @?= 1797
             Record.sha256Hex (Text.Encoding.encodeUtf8 (Text.intercalate "\n" (sort unitNames)))
-              @?= "29734430d040ab135fd15c0beea47c00ec57898cb156a258c436c4ac56f93746"
+              @?= "311d823a54ca5b92b3121200fbebca89a51283a8f8f657d70873febed4cf271f"
             length (nub (concatMap PlanDoc.assertionInputs unitAssignments)) @?= 89
             let pooledFileFamilies =
                   [ "NativeRetention"
@@ -5952,11 +5994,11 @@ planDocTests =
                   backendAssignments
               )
               @?= 1
-            length checkpointAssignments @?= 38
+            length checkpointAssignments @?= 44
             Record.sha256Hex (Text.Encoding.encodeUtf8 (Text.intercalate "\n" (sort checkpointNegativeNames)))
-              @?= "726319c08a39e05c873f67c8ad4f17375295befcfad99fe3a27ed7c825c961ed"
+              @?= "ea61c087fe757380a6fc1570081532ba930f378f5d49228d1882e21d3f5dd427"
             Record.sha256Hex (Text.Encoding.encodeUtf8 (Text.intercalate "\n" (sort checkpointUnitNames)))
-              @?= "3ea2e1b96288635315faf950eb14cfcda4b11efe5011b1740cb29c87da3f3dd1"
+              @?= "afe59a8672dee5363bad59fc16af2a367759055100fe52b1f73931f53a72f0bf"
             length (filter ((== PlanDoc.LaneAssertion) . PlanDoc.assertionClass) checkpointAssignments) @?= 10
             length sourceAssignments @?= 284
             let temporarySourceAssignments =

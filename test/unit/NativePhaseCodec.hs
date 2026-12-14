@@ -13,7 +13,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 import JitML.Checkpoint.NativePhase.Builder
 import JitML.Checkpoint.NativePhase.CBOR qualified as Wire
@@ -201,11 +201,21 @@ nativePhaseCodecTests =
               , 8
               , 4
               ]
-        assertEqual "73 exact tags" expectedTags (fmap nodeTag allNodeKinds)
+        let originalKinds = filter (/= NRmsProp) allNodeKinds
+        assertEqual "73 exact tags" expectedTags (fmap nodeTag originalKinds)
         assertEqual
           "all declared arities"
           expectedArities
-          (fmap ((+ 1) . length . nodeFieldNames) allNodeKinds)
+          (fmap ((+ 1) . length . nodeFieldNames) originalKinds)
+    , testCase "A2C RMSProp appends a distinct optimizer tag without changing the original inventory" $ do
+        last allNodeKinds @?= NRmsProp
+        length allNodeKinds @?= 74
+        nodeTag NRmsProp @?= 101
+        nodeKindFromTag 101 @?= Right NRmsProp
+        nodeFieldNames NRmsProp @?= ["step", "squareAverage"]
+        let bytes = BS.pack [0x83, 0x18, 0x65, 0, 0x58, 0x20] <> BS.replicate 32 0x2a
+        decoded <- mustRight (decodeNodeData bytes)
+        nodeCanonicalBytes decoded @?= bytes
     , testCase "raw F64 signedzero and distinct NaN payloads remain byte distinct" $ do
         let wordsToKeep = [0, 0x8000000000000000, 0x7ff8000000001234, 0x7ff8000000001235, 0x7ff0000000000000]
         digests <-

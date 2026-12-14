@@ -460,18 +460,18 @@ evaluateNativeArsReturnPolicy spec config theta =
               )
           else
             if Sim.simStepDone transition
-              then Right (Ref.NativeReturnEpisode caseIndex nextReward nextSteps True)
+              then
+                Right (Ref.NativeReturnEpisode caseIndex nextReward nextSteps (Sim.simStepTerminated transition))
               else episode environment caseIndex (Sim.simStepState transition) nextSteps nextReward
 
 validateEpisode :: Ref.NativeReturnReferenceSpec -> Common.EvaluationEpisodeResult -> Either Text ()
 validateEpisode spec episode =
   require
     ( finite (Common.evaluationEpisodeReward episode)
-        && Common.evaluationEpisodeSteps episode > 0
-        && Common.evaluationEpisodeSteps episode <= Ref.nativeReturnSpecHorizon spec
-        && ( Common.evaluationEpisodeTerminated episode
-               || Common.evaluationEpisodeSteps episode == Ref.nativeReturnSpecHorizon spec
-           )
+        && Ref.nativeReturnEpisodeComplete
+          spec
+          (Common.evaluationEpisodeSteps episode)
+          (Common.evaluationEpisodeTerminated episode)
     )
     "native return actual returned episode is incomplete or nonfinite"
 

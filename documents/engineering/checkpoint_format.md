@@ -126,9 +126,15 @@ keep those obligations separate from this recorded-data wire.
 
 
 **Separate native phase DATA.** `JitML.Checkpoint.NativePhase.Codec` now encodes
-and decodes ordinary, self-contained phase records with a closed 73-node schema,
+and decodes ordinary, self-contained phase records with a closed 74-node schema,
 exact context, predecessor/root digests and a sorted content-addressed node pool.
 This is separate evidence DATA; it does not add a checkpoint-envelope variant.
+The original 73 tags, field arities and bytes remain unchanged. A2C appends
+`NRmsProp` at tag 101, containing its update count and squared-gradient average.
+`NPpoSnapshot` retains its arity and accepts either the original Adam node or
+this distinct RMSProp node in its optimizer field. The projection reads the
+actual captured optimizer; it does not encode RMSProp as Adam or confer resume
+authority on recorded DATA.
 Definite shortest CBOR, complete input consumption and canonical byte equality
 reject maps, tags, indefinite encodings, primitive floats and trailing bytes.
 Floating coordinates retain their exact eight-byte binary64 bits, including

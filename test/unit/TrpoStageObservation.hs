@@ -11,7 +11,6 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
 import JitML.Numerics.Mlp qualified as Mlp
-import JitML.Product.NativeRlExecution qualified as Execution
 import JitML.RL.Algorithms.PpoTrainer qualified as PpoTrainer
 import TrpoFisherControls (mkTrpoStep, smallTrpoConfig)
 

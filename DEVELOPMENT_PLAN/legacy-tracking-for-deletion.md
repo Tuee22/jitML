@@ -52,6 +52,12 @@
 
 ## Ledger Status
 
+Sprint [304.1](phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort)
+retired A2C execution through the shared Adam update route. Its device entry
+now refuses A2C, and prepared A2C training uses separately typed RMSProp state.
+This is an implemented route retirement pending the owning sprint's acceptance;
+it adds no alternate primary-work gate or change to the historical ledger counts.
+
 **Current numerical refactor authority.** The [ordered sequence](ordered-execution-plan.md)
 and [transfer register](ordered-plan-transfers.md) assign current owners. Dated
 rows/counts below keep their original cutoff. New removal entries remain Pending;

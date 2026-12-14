@@ -101,6 +101,35 @@ independent measurement, and each row is graded against its bar on its own lane.
 The `apple-silicon` lane accordingly stays outside any cross-substrate numeric
 claim beyond the alignment of the MLP device kernels stated above.
 
+Canonical on-policy PlanIds bind the selected-device evaluation and rollout
+recipes. KeyDoorGrid's simulator cap values the actual pre-reset successor on
+the selected device. Goal termination supplies zero. All eight KeyDoorGrid
+RETURN PlanIds bind the physical evaluation termination rule for learned
+policies, fixed references and retained replay. The A2C PlanIds also bind
+the policy-gradient derivative. A2C/mountain-car and A2C/key-door-grid weight
+each sample by the current-to-rollout action probability ratio; the other two
+A2C rows use the advantage-weighted log-policy derivative, which leaves the stored rollout
+likelihood out. They also bind the separately typed
+RMSProp recipe: minibatch mean, joint norm bound 0.5, squared-average decay
+0.99 and epsilon `1e-5` outside the square root, with the original product
+learning rate `0.0005`. State is continuous across the original ordered
+minibatches, each consumed once. A2C/key-door-grid instead binds a separately
+typed Adam recipe on the minibatch mean, without a norm bound. Changing that optimizer changes the A2C recipe
+and requires fresh affected-row evidence; an old Adam receipt is not relabelled.
+MaskablePPO binds the all-legal action
+mask recipe on environments without action constraints. It preserves the exact
+softmax probabilities for those vectors. RecurrentPPO starts each episode with
+zero hidden and cell state. It batches independent windows in a fixed slot
+order and retains their forward and backward time order within each window.
+A2C and RecurrentPPO KeyDoorGrid separately version their first-visit novelty
+and fixed half-to-three-quarter fade. The unmasked PPO and MaskablePPO Mountain
+Car pair separately versions the same fixed fade for entropy, while its count
+bonus remains unchanged. Both the reference and selected-device prepared
+trainers derive these coefficients from the original zero-based iteration;
+no score, seed outcome or arrival order chooses a coefficient.
+Seeded evaluation and readiness receipts remain tied to the recipe and source
+that produced them.
+
 ## Campaign Identity and Revalidation Target
 
 **Target.** [Validation execution](validation_execution.md) defines immutable

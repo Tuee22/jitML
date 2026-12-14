@@ -125,7 +125,7 @@ canonicalProductRlSchedule algorithm environment =
     (Just requestedStepFloor)
  where
   requestedStepFloor
-    | algorithm == "PPO" && environment == "mountain-car" = 2_457_600
+    | algorithm `elem` ["PPO", "MaskablePPO"] && environment == "mountain-car" = 2_457_600
     | otherwise = productRlRequestedStepFloor
 
 canonicalProductRlTargetUnits :: Text -> Text -> Either Text Word64

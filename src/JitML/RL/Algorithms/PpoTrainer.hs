@@ -44,11 +44,31 @@ module JitML.RL.Algorithms.PpoTrainer
   , productPpoVectorEnvCount
   , onPolicyEvaluationContract
   , onPolicyRolloutContract
+  , onPolicyRolloutContractFor
+  , a2cPolicyGradientContract
+  , a2cLikelihoodRatioContract
+  , policyGradientContractFor
+  , productA2cRatioWidthFor
+  , productA2cUsesAdam
+  , a2cOptimizerContractFor
+  , a2cAdamOptimizerContract
+  , a2cUnboundedRatioWidth
+  , a2cOptimizerContract
+  , ppoKeyDoorFirstVisitContract
+  , maskableKeyDoorFirstVisitContract
+  , a2cKeyDoorFirstVisitContract
+  , recurrentKeyDoorFirstVisitContract
+  , mountainCarEntropyFadeContract
+  , onPolicyConfigForIteration
+  , ppoCountBetaForIteration
+  , maskableUnmaskedPolicyContractFor
+  , recurrentPpoContract
 
     -- * Result
   , PpoTrainResult (..)
   , PpoIterationStat (..)
   , initialPpoParams
+  , ppoMlpDimensions
 
     -- * Run
   , trainPpoOnCartpole
@@ -66,6 +86,8 @@ module JitML.RL.Algorithms.PpoTrainer
   , evaluateOnPolicyOnDeviceWithEnvironment
   , ppoUpdate
   , ppoUpdateDevice
+  , a2cUpdate
+  , a2cUpdateDevice
   , TrpoStageTimes (..)
   , observeTrpoUpdate
   , rolloutSummary
@@ -99,7 +121,7 @@ module JitML.RL.Algorithms.PpoTrainer
   , preparePpoOnDeviceWithEnvironment
   , ppoPreparedConfig
   , ppoPreparedInitialParams
-  , ppoPreparedAdam
+  , foldPpoPreparedOptimizer
   , ppoPreparedGenerator
   , ppoPreparedSingleState
   , ppoPreparedVectorSlots
@@ -115,9 +137,13 @@ module JitML.RL.Algorithms.PpoTrainer
 where
 
 import Control.Exception (evaluate)
-import Control.Monad (foldM)
+import Control.Monad (foldM, unless)
+import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
+import Data.Bifunctor (second)
 import Data.Either.Combinators (mapLeft)
+import Data.Functor.Identity (Identity (..))
 import Data.IORef qualified as IORef
+import Data.IntMap.Strict qualified as IntMap
 import Data.List qualified
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -142,7 +168,10 @@ import JitML.Numerics.Mlp
   , adamInit
   , adamStep
   , defaultAdamConfig
+  , mlpBackward
+  , mlpForward
   , mlpInit
+  , mlpInputGradient
   , policyValueBackwardWith
   , policyValueForwardWith
   , policyValueFromForwardWith
@@ -150,9 +179,18 @@ import JitML.Numerics.Mlp
   , softmax
   )
 import JitML.Numerics.MlpCuda (cudaMlpDevice)
-import JitML.Numerics.MlpDevice (MlpDevice (..))
+import JitML.Numerics.MlpDevice (MlpDevice (..), pureReferenceMlpDevice)
 import JitML.Numerics.MlpMetal (metalMlpDevice)
 import JitML.Numerics.MlpOneDnn (oneDnnMlpDevice)
+import JitML.RL.Algorithms.A2cOptimizer
+  ( A2cOptimizerState
+  , a2cAdamOptimizerContract
+  , a2cOptimizerContract
+  , a2cOptimizerSteps
+  , initialA2cOptimizer
+  , stepA2cAdam
+  , stepA2cOptimizer
+  )
 import JitML.RL.Algorithms.Common qualified as Common
 import JitML.RL.Algorithms.MaskablePpoLoss qualified as MaskablePpoLoss
 import JitML.RL.Algorithms.RecurrentPpoLoss qualified as RecurrentPpoLoss
@@ -161,11 +199,16 @@ import JitML.RL.CountExploration qualified as CountExploration
 import JitML.RL.RewardShaping qualified as RewardShaping
 import JitML.RL.Simulator
   ( CartPoleState
-  , SimStep (..)
   , SimulatedEnvironment (..)
   , SomeSimulatedEnvironment (..)
   , cartPoleEnvironment
+  , keyDoorGridMoveCost
+  , lookupSimulatedEnvironmentByName
   , renderObservation
+  , simStepDone
+  , simStepReward
+  , simStepState
+  , simStepTerminated
   )
 import JitML.RL.VecEnv qualified as VecEnv
 
@@ -174,7 +217,8 @@ import JitML.RL.VecEnv qualified as VecEnv
 -- own update contract:
 --
 --   * 'VariantPPO' — clipped surrogate (Schulman et al. 2017).
---   * 'VariantA2C' — unclipped policy-gradient surrogate (Mnih et al. 2016).
+--   * 'VariantA2C' — advantage-weighted log-policy gradient, optionally
+--     weighted by the likelihood ratio bounded by 'ppoClipEps'.
 --   * 'VariantTRPO' — unclipped surrogate plus a conjugate-gradient
 --     trust-region line search (Schulman et al. 2015).
 --   * 'VariantMaskablePPO' — clipped surrogate over the masked-renormalised
@@ -245,6 +289,123 @@ onPolicyEvaluationContract = "on-policy-greedy-selected-device-v1"
 -- successor is valued before reset through the current policy's backend.
 onPolicyRolloutContract :: Text
 onPolicyRolloutContract = "on-policy-gae-time-limit-bootstrap-v1"
+
+-- | KeyDoorGrid applies its own time limit before the outer rollout horizon.
+onPolicyRolloutContractFor :: Text -> Text
+onPolicyRolloutContractFor "key-door-grid" = "on-policy-gae-key-door-grid-time-limit-bootstrap-v2"
+onPolicyRolloutContractFor _ = onPolicyRolloutContract
+
+-- | Bind the documented A2C policy gradient in the canonical PlanId.
+a2cPolicyGradientContract :: Text
+a2cPolicyGradientContract = "a2c-advantage-weighted-log-policy-v1"
+
+a2cLikelihoodRatioContract :: Text
+a2cLikelihoodRatioContract = "a2c-likelihood-ratio-policy-gradient-v1"
+
+-- | A2C bounds its likelihood ratio to @1 ± ppoClipEps@. Zero pins the ratio
+-- to one (the log-policy gradient); the unbounded width keeps the full ratio.
+-- MountainCar needs the ratio: without it the fixed budget leaves every seed at
+-- the 200-step cap. LunarLander is refused with it. KeyDoorGrid is refused
+-- unless it has both the ratio and Adam ('productA2cUsesAdam').
+productA2cRatioWidthFor :: Text -> Double
+productA2cRatioWidthFor "mountain-car" = a2cUnboundedRatioWidth
+productA2cRatioWidthFor "key-door-grid" = a2cUnboundedRatioWidth
+productA2cRatioWidthFor _ = 0.0
+
+a2cUnboundedRatioWidth :: Double
+a2cUnboundedRatioWidth = 1.0e9
+
+policyGradientContractFor :: Text -> Text
+policyGradientContractFor environment
+  | productA2cRatioWidthFor environment > 0 = a2cLikelihoodRatioContract
+  | otherwise = a2cPolicyGradientContract
+
+-- | The A2C rows that step Adam on the mean gradient instead of clipped RMSProp.
+productA2cUsesAdam :: Text -> Bool
+productA2cUsesAdam = (== "key-door-grid")
+
+a2cOptimizerContractFor :: Text -> Text
+a2cOptimizerContractFor environment
+  | productA2cUsesAdam environment = a2cAdamOptimizerContract
+  | otherwise = a2cOptimizerContract
+
+ppoKeyDoorFirstVisitContract :: Text
+ppoKeyDoorFirstVisitContract = "ppo-key-door-grid-first-visit-fade-v2"
+
+maskableKeyDoorFirstVisitContract :: Text
+maskableKeyDoorFirstVisitContract = "maskable-ppo-key-door-grid-revisit-cost-v2"
+
+a2cKeyDoorFirstVisitContract :: Text
+a2cKeyDoorFirstVisitContract = "a2c-key-door-grid-revisit-cost-v1"
+
+recurrentKeyDoorFirstVisitContract :: Text
+recurrentKeyDoorFirstVisitContract = "recurrent-ppo-key-door-grid-revisit-cost-v1"
+
+mountainCarEntropyFadeContract :: Text
+mountainCarEntropyFadeContract = "ppo-unmasked-mountain-car-entropy-fade-v1"
+
+usesKeyDoorFirstVisits :: PpoTrainConfig -> Text -> Bool
+usesKeyDoorFirstVisits config environment =
+  environment == "key-door-grid"
+    && ppoVariant config `elem` [VariantPPO, VariantMaskablePPO, VariantA2C, VariantRecurrentPPO]
+
+-- Preserve early discovery. Fade the first-visit bonus between one half and
+-- three quarters of the fixed training schedule, then train on task rewards.
+ppoCountBetaForIteration :: PpoTrainConfig -> Text -> Int -> Double
+ppoCountBetaForIteration config environment iteration
+  | usesKeyDoorFirstVisits config environment =
+      ppoCountBeta config * explorationScaleForIteration config iteration
+  | otherwise = ppoCountBeta config
+
+explorationScaleForIteration :: PpoTrainConfig -> Int -> Double
+explorationScaleForIteration config iteration = clamp 0.0 1.0 (3.0 - 4.0 * progress)
+ where
+  progress = fromIntegral iteration / fromIntegral (max 1 (ppoNumIterations config - 1))
+
+-- | Keep discovery in the first half and use the final quarter for the task
+-- objective. Only the explicitly versioned mountain-car PPO pair fades entropy;
+-- all other entropy coefficients and all original work dimensions are retained.
+onPolicyConfigForIteration :: PpoTrainConfig -> Text -> Int -> PpoTrainConfig
+onPolicyConfigForIteration config environment iteration =
+  config
+    { ppoCountBeta = ppoCountBetaForIteration config environment iteration
+    , ppoEntropyCoef =
+        if environment == "mountain-car" && ppoVariant config `elem` [VariantPPO, VariantMaskablePPO]
+          then ppoEntropyCoef config * explorationScaleForIteration config iteration
+          else ppoEntropyCoef config
+    }
+
+ppoExplorationBonus
+  :: CountExploration.CountTable
+  -> PpoTrainConfig
+  -> Text
+  -> Int
+  -> Bool
+  -> Vector Double
+  -> Vector Double
+  -> IO Double
+ppoExplorationBonus counts config environment slot done before after
+  | usesKeyDoorFirstVisits config environment =
+      CountExploration.keyDoorExplorationReward counts beta revisitCost slot done before after
+  | otherwise = CountExploration.countExplorationBonus counts beta environment after
+ where
+  beta = ppoCountBeta config
+  revisitCost
+    | ppoVariant config `elem` [VariantMaskablePPO, VariantA2C, VariantRecurrentPPO] =
+        keyDoorGridMoveCost
+    | otherwise = 0.0
+
+-- | Environments without action constraints keep the original categorical
+-- probabilities. Bind this change only to affected MaskablePPO ProductRows.
+maskableUnmaskedPolicyContractFor :: Text -> Maybe Text
+maskableUnmaskedPolicyContractFor name = do
+  SomeSimulatedEnvironment environment <- lookupSimulatedEnvironmentByName name
+  case envActionMask environment of
+    Nothing -> Just "maskable-ppo-unmasked-policy-identity-v1"
+    Just _ -> Nothing
+
+recurrentPpoContract :: Text
+recurrentPpoContract = "recurrent-ppo-lstm-batched-bptt-v2"
 
 -- | Product update passes for each on-policy contract and environment. A2C
 -- applies its actor-critic update once per rollout; TRPO owns one
@@ -349,6 +510,7 @@ data Rollout = Rollout
 data VectorizedRollout = VectorizedRollout
   { vectorizedRollout :: !Rollout
   , vectorizedRolloutGroups :: ![([RolloutStep], Double)]
+  , vectorizedPolicyMemory :: ![RecurrentPpoLoss.LstmState]
   }
 
 -- | Per-iteration stats: mean / median / max episode return inside the
@@ -429,29 +591,28 @@ evaluateOnPolicyOnDeviceWithEnvironment device (SomeSimulatedEnvironment environ
   | episodeCount <= 0 || ppoMaxEpisodeSteps config <= 0 =
       pure (Left "on-policy device evaluation requires positive episode count and horizon")
   | ppoActionCount config <= 0
-      || ppoActionCount config == maxBound
       || ppoObsSize config <= 0
       || ppoHiddenUnits config <= 0
+      || (ppoVariant config == VariantRecurrentPPO && recurrentWidth config <= 0)
+      || inputs > toInteger (maxBound :: Int)
+      || outputs > toInteger (maxBound :: Int)
       || envActionCount environment /= ppoActionCount config
       || envObservationSize environment /= ppoObsSize config =
       pure (Left "on-policy device evaluation configuration does not match the environment")
   | not (validMlpParamsForConfig config params)
-      || toInteger (VU.length (paramW1 params))
-        /= toInteger (ppoHiddenUnits config) * toInteger (ppoObsSize config)
-      || toInteger (VU.length (paramW2 params))
-        /= toInteger (ppoHiddenUnits config) * (toInteger (ppoActionCount config) + 1)
       || not (all finiteFloat32Input [paramW1 params, paramB1 params, paramW2 params, paramB2 params]) =
       pure (Left "on-policy device evaluation parameters are malformed or not finite Float32 inputs")
   | otherwise = collect episodeCount []
  where
+  (inputs, _, outputs) = ppoMlpDimensions config
   collect remaining episodes
     | remaining <= 0 = pure (Right (reverse episodes))
     | otherwise = do
-        evaluated <- go (envInitial environment) 0 0.0
+        evaluated <- go (envInitial environment) (initialPolicyMemory config) 0 0.0
         case evaluated of
           Left err -> pure (Left err)
           Right episode -> collect (remaining - 1) (episode : episodes)
-  go !state !episodeLen !episodeReturn
+  go !state !memory !episodeLen !episodeReturn
     | episodeLen >= ppoMaxEpisodeSteps config =
         pure (Right (Common.EvaluationEpisodeResult episodeReturn episodeLen False))
     | VU.length observation /= ppoObsSize config || not (finiteFloat32Input observation) =
@@ -460,7 +621,7 @@ evaluateOnPolicyOnDeviceWithEnvironment device (SomeSimulatedEnvironment environ
     , length mask /= ppoActionCount config || not (or mask) =
         pure (Left "on-policy device evaluation action mask is malformed or has no legal action")
     | otherwise = do
-        forwarded <- mlpdForward device params observation
+        forwarded <- mlpdForward device params (policyInput memory observation)
         case forwarded of
           Left err -> pure (Left ("on-policy device forward kernel failed during evaluation: " <> err))
           Right forward ->
@@ -480,8 +641,13 @@ evaluateOnPolicyOnDeviceWithEnvironment device (SomeSimulatedEnvironment environ
                       then pure (Left "on-policy device evaluation produced a non-finite reward")
                       else
                         if simStepDone transition
-                          then pure (Right (Common.EvaluationEpisodeResult nextReturn nextLen True))
-                          else go (simStepState transition) nextLen nextReturn
+                          then pure (Right (Common.EvaluationEpisodeResult nextReturn nextLen (simStepTerminated transition)))
+                          else
+                            go
+                              (simStepState transition)
+                              (advancePolicyMemory config memory (forwardOutput forward))
+                              nextLen
+                              nextReturn
    where
     observation = obsVectorFor environment state
     actionMask = actionMaskFor environment config state
@@ -491,14 +657,15 @@ evaluateEpisode
   -> PpoTrainConfig
   -> MlpParams
   -> Common.EvaluationEpisodeResult
-evaluateEpisode environment config params = go (envInitial environment) 0 0.0
+evaluateEpisode environment config params = go (envInitial environment) (initialPolicyMemory config) 0 0.0
  where
-  go !state !episodeLen !episodeReturn
+  go !state !memory !episodeLen !episodeReturn
     | episodeLen >= ppoMaxEpisodeSteps config =
         Common.EvaluationEpisodeResult episodeReturn episodeLen False
     | otherwise =
         let obs = obsVectorFor environment state
-            pvOut = policyValueForwardWith LinearValueHead params (ppoActionCount config) obs
+            forward = mlpForward params (policyInput memory obs)
+            pvOut = policyValueFromForwardWith LinearValueHead (ppoActionCount config) forward
             actionMask = actionMaskFor environment config state
             probs = maskedPolicyFor config actionMask (pvPolicy pvOut)
             action = argmax (VU.toList probs)
@@ -506,8 +673,13 @@ evaluateEpisode environment config params = go (envInitial environment) 0 0.0
             nextReturn = episodeReturn + simStepReward stepResult
             nextLen = episodeLen + 1
          in if simStepDone stepResult
-              then Common.EvaluationEpisodeResult nextReturn nextLen True
-              else go (simStepState stepResult) nextLen nextReturn
+              then Common.EvaluationEpisodeResult nextReturn nextLen (simStepTerminated stepResult)
+              else
+                go
+                  (simStepState stepResult)
+                  (advancePolicyMemory config memory (forwardOutput forward))
+                  nextLen
+                  nextReturn
 
 collectRolloutInEnvironment
   :: CountExploration.CountTable
@@ -520,20 +692,25 @@ collectRolloutInEnvironment
 collectRolloutInEnvironment countTable environment config params startState gen0 = do
   stepsRef <- IORef.newIORef ([] :: [RolloutStep])
   episodesRef <- IORef.newIORef ([] :: [Double])
-  let go !state !gen !episodeReturn !episodeLen !stepsLeft
+  let zeroMemory = initialPolicyMemory config
+      policyAt memory observation =
+        policyValueForwardWith
+          LinearValueHead
+          params
+          (ppoActionCount config)
+          (policyInput memory observation)
+      go !state !memory !gen !episodeReturn !episodeLen !stepsLeft
         | stepsLeft <= 0 = do
             value <-
               if episodeLen == 0
                 then pure 0.0
                 else
-                  let obs = obsVectorFor environment state
-                      fwd = policyValueForwardWith LinearValueHead params (ppoActionCount config) obs
-                   in pure (pvValue fwd)
+                  pure (pvValue (policyAt memory (obsVectorFor environment state)))
             pure (state, gen, value)
         | otherwise = do
             let obs = obsVectorFor environment state
-                recurrentState = recurrentStateFor config obs episodeReturn episodeLen
-                pvOut = policyValueForwardWith LinearValueHead params (ppoActionCount config) obs
+                pvOut = policyAt memory obs
+                nextMemory = advancePolicyMemory config memory (forwardOutput (pvForward pvOut))
                 actionMask = actionMaskFor environment config state
                 probs = maskedPolicyFor config actionMask (pvPolicy pvOut)
                 (u, gen') = Random.uniformR (0.0 :: Double, 1.0) gen
@@ -545,21 +722,18 @@ collectRolloutInEnvironment countTable environment config params startState gen0
                 stepResult = envStep environment state action
                 nextObs = obsVectorFor environment (simStepState stepResult)
                 done = simStepDone stepResult || episodeLen + 1 >= ppoMaxEpisodeSteps config
+                terminated = simStepTerminated stepResult
                 boundary
-                  | simStepDone stepResult = RolloutTerminated
+                  | terminated = RolloutTerminated
                   | done =
                       RolloutTruncated
-                        (pvValue (policyValueForwardWith LinearValueHead params (ppoActionCount config) nextObs))
+                        (pvValue (policyAt nextMemory nextObs))
                   | otherwise = RolloutContinues
             -- Count-based novelty bonus for reaching the successor state (a
             -- direct reward, not a potential, so it survives the on-policy value
-            -- baseline). No-op for every env except mountain-car.
+            -- baseline).
             countBonus <-
-              CountExploration.countExplorationBonus
-                countTable
-                (ppoCountBeta config)
-                (envName environment)
-                nextObs
+              ppoExplorationBonus countTable config (envName environment) 0 done obs nextObs
             let step =
                   RolloutStep
                     { rsObs = obs
@@ -571,14 +745,14 @@ collectRolloutInEnvironment countTable environment config params startState gen0
                           + RewardShaping.shapingBonusForTransition
                             (envName environment)
                             (ppoGamma config)
-                            (simStepDone stepResult)
+                            terminated
                             obs
                             nextObs
                           + countBonus
                     , rsBoundary = boundary
                     , rsPolicy = probs
                     , rsActionMask = actionMask
-                    , rsRecurrentState = recurrentState
+                    , rsRecurrentState = packPolicyMemory memory
                     }
             IORef.modifyIORef' stepsRef (step :)
             let nextReturn = episodeReturn + simStepReward stepResult
@@ -587,10 +761,10 @@ collectRolloutInEnvironment countTable environment config params startState gen0
               then do
                 IORef.modifyIORef' episodesRef (nextReturn :)
                 let (resetState, genReset) = trainingResetState environment gen'
-                go resetState genReset 0.0 0 (stepsLeft - 1)
+                go resetState zeroMemory genReset 0.0 0 (stepsLeft - 1)
               else
-                go (simStepState stepResult) gen' nextReturn nextLen (stepsLeft - 1)
-  (endState, endGen, finalValue) <- go startState gen0 0.0 0 (ppoRolloutSteps config)
+                go (simStepState stepResult) nextMemory gen' nextReturn nextLen (stepsLeft - 1)
+  (endState, endGen, finalValue) <- go startState zeroMemory gen0 0.0 0 (ppoRolloutSteps config)
   collected <- IORef.readIORef stepsRef
   episodes <- IORef.readIORef episodesRef
   let rollout =
@@ -630,25 +804,10 @@ actionMaskFor environment config state
   | otherwise = Nothing
 
 maskedPolicyFor :: PpoTrainConfig -> Maybe [Bool] -> Vector Double -> Vector Double
-maskedPolicyFor config mask probs
-  | ppoVariant config == VariantMaskablePPO =
-      VU.fromList (MaskablePpoLoss.applyActionMask (fromMaybe [] mask) (VU.toList probs))
-  | otherwise = probs
-
-recurrentStateFor :: PpoTrainConfig -> Vector Double -> Double -> Int -> Vector Double
-recurrentStateFor config obs episodeReturn episodeLen
-  | ppoVariant config /= VariantRecurrentPPO = VU.empty
-  | otherwise =
-      VU.generate
-        (max 1 (ppoRecurrentStateSize config))
-        ( \i ->
-            let obsValue =
-                  if VU.null obs
-                    then 0.0
-                    else obs VU.! (i `mod` VU.length obs)
-                phase = fromIntegral (episodeLen + i + 1)
-             in tanh (0.65 * obsValue + 0.02 * episodeReturn + 0.01 * phase)
-        )
+maskedPolicyFor config (Just mask) probs
+  | ppoVariant config == VariantMaskablePPO && not (and mask) =
+      VU.fromList (MaskablePpoLoss.applyActionMask mask (VU.toList probs))
+maskedPolicyFor _ _ probs = probs
 
 -- | Compute GAE advantages and value targets for a rollout.
 computeAdvantages
@@ -702,10 +861,10 @@ ppoUpdate
   -> AdamState
   -> [(RolloutStep, Double, Double)]
   -> (MlpParams, AdamState)
-ppoUpdate config params0 adam0 batch =
-  if ppoVariant config == VariantTRPO
-    then trpoUpdate
-    else
+ppoUpdate config params0 adam0 batch
+  | ppoVariant config == VariantA2C = (params0, adam0)
+  | ppoVariant config == VariantTRPO = trpoUpdate
+  | otherwise =
       let runEpoch
             | ppoVariant config == VariantRecurrentPPO = recurrentPpoEpoch
             | otherwise = ppoEpoch
@@ -720,19 +879,22 @@ ppoUpdate config params0 adam0 batch =
       )
       (params, adam)
       batch
-  recurrentPpoEpoch (params, adam) =
-    Data.List.foldl' recurrentWindowStep (params, adam) (RecurrentPpoLoss.bpttWindows 16 batch)
-  recurrentWindowStep (params, adam) [] = (params, adam)
-  recurrentWindowStep (params, adam) window =
-    let gradient =
-          scaleGradient
-            (1.0 / fromIntegral (length window))
-            ( sumGradients
-                [ ppoSingleStepGradient config params step advantage target
-                | (step, advantage, target) <- window
-                ]
-            )
-     in adamStep adamConfig adam params gradient
+  recurrentPpoEpoch initial =
+    Data.List.foldl' recurrentMinibatchStep initial (recurrentMinibatches config [batch])
+  recurrentMinibatchStep start@(params, adam) windows =
+    case runIdentity (recurrentBatchPairs config forward inputGradient windows) of
+      Left _ -> start
+      Right pairs ->
+        let gradient =
+              scaleGradient (1.0 / fromIntegral (length pairs)) $
+                sumGradients [mlpBackward params (mlpForward params input) dy | (input, dy) <- pairs]
+         in adamStep adamConfig adam params gradient
+   where
+    forward = Identity . Right . fmap (forwardOutput . mlpForward params)
+    inputGradient =
+      Identity
+        . Right
+        . fmap (\(input, upstream) -> mlpInputGradient params (mlpForward params input) upstream)
   trpoUpdate =
     if validTrpoConfig config
       && validTrpoBatch config batch
@@ -1245,19 +1407,20 @@ validGradientFor params gradient =
 
 validMlpParamsForConfig :: PpoTrainConfig -> MlpParams -> Bool
 validMlpParamsForConfig config params =
-  mlpInputs shape == ppoObsSize config
-    && mlpHidden shape == ppoHiddenUnits config
-    && mlpOutputs shape == ppoActionCount config + 1
-    && VU.length (paramW1 params) == mlpHidden shape * mlpInputs shape
-    && VU.length (paramB1 params) == mlpHidden shape
-    && VU.length (paramW2 params) == mlpOutputs shape * mlpHidden shape
-    && VU.length (paramB2 params) == mlpOutputs shape
+  toInteger (mlpInputs shape) == inputs
+    && mlpHidden shape == hidden
+    && toInteger (mlpOutputs shape) == outputs
+    && toInteger (VU.length (paramW1 params)) == toInteger hidden * inputs
+    && VU.length (paramB1 params) == hidden
+    && toInteger (VU.length (paramW2 params)) == outputs * toInteger hidden
+    && toInteger (VU.length (paramB2 params)) == outputs
     && finiteVector (paramW1 params)
     && finiteVector (paramB1 params)
     && finiteVector (paramW2 params)
     && finiteVector (paramB2 params)
  where
   shape = paramShape params
+  (inputs, hidden, outputs) = ppoMlpDimensions config
 
 validAdamStateFor :: MlpParams -> AdamState -> Bool
 validAdamStateFor params state =
@@ -1352,29 +1515,15 @@ ppoSingleStepGradient
 ppoSingleStepGradient config params step advantage target =
   let actionCount = ppoActionCount config
       pvOut = policyValueForwardWith LinearValueHead params actionCount (rsObs step)
-      stateSignal = recurrentStateSignal step
-      recurrentScale =
-        if ppoVariant config == VariantRecurrentPPO
-          then 1.0 + 0.05 * stateSignal
-          else 1.0
-      recurrentTarget =
-        if ppoVariant config == VariantRecurrentPPO
-          then target + 0.01 * stateSignal
-          else target
       (dLogitVec, valueGrad) =
         ppoHeadGradient
           config
           (pvPolicy pvOut)
           (pvValue pvOut)
           step
-          (advantage * recurrentScale)
-          recurrentTarget
+          advantage
+          target
    in policyValueBackwardWith LinearValueHead params pvOut dLogitVec valueGrad
-
-recurrentStateSignal :: RolloutStep -> Double
-recurrentStateSignal step
-  | VU.null (rsRecurrentState step) = 0.0
-  | otherwise = VU.sum (rsRecurrentState step) / fromIntegral (VU.length (rsRecurrentState step))
 
 sumGradients :: [MlpGradient] -> MlpGradient
 sumGradients [] =
@@ -1857,11 +2006,13 @@ ppoHeadGradient config probs value step advantage target =
   surrogate1 = ratio * advantage
   surrogate2 = ratioClipped * advantage
   inClipBand = ratio >= 1.0 - clipEps && ratio <= 1.0 + clipEps
-  -- PPO / MaskablePPO / RecurrentPPO clip the surrogate; A2C and TRPO use
-  -- the unclipped policy-gradient ratio (TRPO bounds the update via the
-  -- single per-rollout KL trust region in `ppoUpdate`).
+  -- PPO-family methods differentiate their clipped likelihood ratio.
+  -- TRPO uses the unclipped ratio with a KL bound. A2C differentiates
+  -- -advantage * log(policy), weighted by the likelihood ratio bounded to
+  -- 1 ± ppoClipEps; width zero ignores the stored behavior likelihood.
   clips = ppoVariant config `elem` [VariantPPO, VariantMaskablePPO, VariantRecurrentPPO]
   effectiveRatio
+    | ppoVariant config == VariantA2C = ratioClipped
     | not clips = ratio
     | inClipBand = ratio
     | surrogate1 < surrogate2 = ratio
@@ -1917,12 +2068,63 @@ trainPpoInEnvironment environment config = do
   observed <- trainPpoInEnvironmentRaw environment config
   either (fail . Text.unpack) pure (refinePpoTrainObservation observed)
 
--- | Actual captured initial state, without producer/durable/device authority.
+-- | Algorithm-specific optimizer state. A2C carries an Adam state only for the
+-- rows 'productA2cUsesAdam' names; it still runs the A2C update, never PPO's.
 -- Keep fields lazy: legacy zero-iteration wrappers must not force unused state.
+data OnPolicyOptimizer
+  = OnPolicyAdam AdamState
+  | OnPolicyA2c A2cOptimizerState
+  deriving stock (Eq, Show)
+
+initialOnPolicyOptimizer :: PpoTrainConfig -> Text -> MlpShape -> OnPolicyOptimizer
+initialOnPolicyOptimizer config environment shape
+  | ppoVariant config == VariantA2C
+  , not (productA2cUsesAdam environment) =
+      OnPolicyA2c (initialA2cOptimizer shape)
+  | otherwise = OnPolicyAdam (adamInit shape)
+
+onPolicyOptimizerSteps :: OnPolicyOptimizer -> Int
+onPolicyOptimizerSteps (OnPolicyAdam state) = adamStep_ state
+onPolicyOptimizerSteps (OnPolicyA2c state) = a2cOptimizerSteps state
+
+updateOnPolicyPure
+  :: PpoTrainConfig
+  -> MlpParams
+  -> OnPolicyOptimizer
+  -> [OnPolicySample]
+  -> Either Text (MlpParams, OnPolicyOptimizer)
+updateOnPolicyPure config params (OnPolicyA2c state) batch = do
+  (next, optimizer) <- a2cUpdate config params state batch
+  pure (next, OnPolicyA2c optimizer)
+updateOnPolicyPure config params (OnPolicyAdam state) batch
+  | ppoVariant config == VariantA2C =
+      fmap (second OnPolicyAdam) (a2cUpdateWith stepA2cAdam config params state batch)
+  | otherwise =
+      let (next, optimizer) = ppoUpdate config params state batch
+       in Right (next, OnPolicyAdam optimizer)
+
+updateOnPolicyDevice
+  :: MlpDevice
+  -> PpoTrainConfig
+  -> MlpParams
+  -> OnPolicyOptimizer
+  -> [[OnPolicySample]]
+  -> IO (Either Text (MlpParams, OnPolicyOptimizer))
+updateOnPolicyDevice device config params (OnPolicyA2c state) groups = do
+  result <- a2cUpdateDevice device config params state (concat groups)
+  pure (fmap (second OnPolicyA2c) result)
+updateOnPolicyDevice device config params (OnPolicyAdam state) groups = do
+  result <-
+    if ppoVariant config == VariantA2C
+      then a2cUpdateDeviceWith stepA2cAdam device config params state (concat groups)
+      else ppoUpdateDeviceGroups device config params state groups
+  pure (fmap (second OnPolicyAdam) result)
+
+-- | Actual captured initial state, without producer/durable/device authority.
 data PpoPreparedSnapshot state = PpoPreparedSnapshot
   { internalPpoConfig :: PpoTrainConfig
   , internalPpoInitialParams :: MlpParams
-  , internalPpoAdam :: AdamState
+  , internalPpoOptimizer :: OnPolicyOptimizer
   , internalPpoGenerator :: Random.StdGen
   , internalPpoSingleState :: Maybe state
   , internalPpoVectorSlots :: [(state, Double, Int)]
@@ -1954,8 +2156,14 @@ ppoPreparedConfig = internalPpoConfig
 ppoPreparedInitialParams :: PpoPreparedSnapshot state -> MlpParams
 ppoPreparedInitialParams = internalPpoInitialParams
 
-ppoPreparedAdam :: PpoPreparedSnapshot state -> AdamState
-ppoPreparedAdam = internalPpoAdam
+foldPpoPreparedOptimizer
+  :: (AdamState -> result)
+  -> (A2cOptimizerState -> result)
+  -> PpoPreparedSnapshot state
+  -> result
+foldPpoPreparedOptimizer withAdam withA2c snapshot = case internalPpoOptimizer snapshot of
+  OnPolicyAdam state -> withAdam state
+  OnPolicyA2c state -> withA2c state
 
 ppoPreparedGenerator :: PpoPreparedSnapshot state -> Random.StdGen
 ppoPreparedGenerator = internalPpoGenerator
@@ -1998,10 +2206,13 @@ trainPpoInEnvironmentRaw environment config = do
 
 preparePpoInEnvironment
   :: SimulatedEnvironment state -> PpoTrainConfig -> IO (PreparedPpo state)
+preparePpoInEnvironment environment config
+  | ppoVariant config == VariantRecurrentPPO =
+      preparePpoOnDeviceWithEnvironment pureReferenceMlpDevice environment config
 preparePpoInEnvironment environment config = do
   let shape = ppoMlpShape config
       initialParams = initialPpoParams config
-      initialAdam = adamInit shape
+      initialOptimizer = initialOnPolicyOptimizer config (envName environment) shape
       initialState = envInitial environment
       initialGen = Random.mkStdGen (ppoSeed config + 1)
   -- One visitation table for the whole run, mutated across rollouts.
@@ -2012,7 +2223,7 @@ preparePpoInEnvironment environment config = do
         PpoPreparedSnapshot
           config
           initialParams
-          initialAdam
+          initialOptimizer
           initialGen
           (Just initialState)
           []
@@ -2025,16 +2236,18 @@ preparePpoInEnvironment environment config = do
           (envObservationSize environment)
           (envActionCount environment)
       action = fmap Right $ do
-        (_, _, _, finalAdam, stats, finalParams, trpoActorSteps, measuredTransitions) <-
+        (_, _, _, finalOptimizer, stats, finalParams, trpoActorSteps, measuredTransitions) <-
           foldM
-            ( \(state, gen, params, adam, stats, _, actorSteps, transitions) iteration -> do
+            ( \(state, gen, params, optimizer, stats, _, actorSteps, transitions) iteration -> do
+                let rolloutConfig = onPolicyConfigForIteration config (envName environment) iteration
                 (rollout, nextState, nextGen) <-
-                  collectRolloutInEnvironment countTable environment config params state gen
+                  collectRolloutInEnvironment countTable environment rolloutConfig params state gen
                 let (advs, targets) = computeAdvantages config rollout
                     normAdvs = standardise advs
                     triples = zip3 (rolloutSteps rollout) normAdvs targets
-                    (paramsAfter, adamAfter) = ppoUpdate config params adam triples
-                    !actorStepsAfter =
+                (paramsAfter, optimizerAfter) <-
+                  either (fail . Text.unpack) pure (updateOnPolicyPure rolloutConfig params optimizer triples)
+                let !actorStepsAfter =
                       actorSteps
                         + if trpoActorParametersChanged config params paramsAfter then 1 else 0
                     !transitionsAfter = transitions + toInteger (length (rolloutSteps rollout))
@@ -2044,7 +2257,7 @@ preparePpoInEnvironment environment config = do
                   ( nextState
                   , nextGen
                   , paramsAfter
-                  , adamAfter
+                  , optimizerAfter
                   , stats <> [stat]
                   , paramsAfter
                   , actorStepsAfter
@@ -2054,7 +2267,7 @@ preparePpoInEnvironment environment config = do
             ( initialState
             , initialGen
             , initialParams
-            , initialAdam
+            , initialOptimizer
             , [] :: [PpoIterationStat]
             , initialParams
             , 0 :: Int
@@ -2065,7 +2278,7 @@ preparePpoInEnvironment environment config = do
           either (fail . Text.unpack) pure $
             Common.mkObservedTrainerCounters
               measuredTransitions
-              (toInteger (adamStep_ finalAdam + trpoActorSteps))
+              (toInteger (onPolicyOptimizerSteps finalOptimizer + trpoActorSteps))
         pure
           Common.RawTrainerResult
             { Common.rawTrainerInitialParams = initialParams
@@ -2153,7 +2366,7 @@ preparePpoOnDeviceWithEnvironment
 preparePpoOnDeviceWithEnvironment device environment config = do
   let shape = ppoMlpShape config
       initialParams = initialPpoParams config
-      initialAdam = adamInit shape
+      initialOptimizer = initialOnPolicyOptimizer config (envName environment) shape
       (initialVecEnv, initialGen) =
         VecEnv.mkVecEnv
           environment
@@ -2167,7 +2380,7 @@ preparePpoOnDeviceWithEnvironment device environment config = do
         PpoPreparedSnapshot
           config
           initialParams
-          initialAdam
+          initialOptimizer
           initialGen
           Nothing
           [ (VecEnv.vecSlotState slot, VecEnv.vecSlotEpisodeReturn slot, VecEnv.vecSlotEpisodeLength slot)
@@ -2187,9 +2400,10 @@ preparePpoOnDeviceWithEnvironment device environment config = do
             (step countTable)
             ( Right
                 ( initialVecEnv
+                , replicate (VecEnv.vecEnvSize initialVecEnv) (initialPolicyMemory config)
                 , initialGen
                 , initialParams
-                , initialAdam
+                , initialOptimizer
                 , [] :: [PpoIterationStat]
                 , initialParams
                 , 0 :: Int
@@ -2198,11 +2412,11 @@ preparePpoOnDeviceWithEnvironment device environment config = do
             )
             [0 .. ppoNumIterations config - 1]
         pure $ do
-          (_, _, _, finalAdam, stats, finalParams, trpoActorSteps, measuredTransitions) <- result
+          (_, _, _, _, finalOptimizer, stats, finalParams, trpoActorSteps, measuredTransitions) <- result
           counters <-
             Common.mkObservedTrainerCounters
               measuredTransitions
-              (toInteger (adamStep_ finalAdam + trpoActorSteps))
+              (toInteger (onPolicyOptimizerSteps finalOptimizer + trpoActorSteps))
           pure
             Common.RawTrainerResult
               { Common.rawTrainerInitialParams = initialParams
@@ -2214,25 +2428,27 @@ preparePpoOnDeviceWithEnvironment device environment config = do
   pure (PreparedPpo snapshot guard action)
  where
   step _ (Left e) _ = pure (Left e)
-  step countTable (Right (vecEnv, gen, params, adam, stats, _, actorSteps, transitions)) iteration = do
+  step countTable (Right (vecEnv, memories, gen, params, optimizer, stats, _, actorSteps, transitions)) iteration = do
+    let rolloutConfig = onPolicyConfigForIteration config (envName environment) iteration
     collected <-
-      collectRolloutVectorizedOnDevice
+      collectVectorizedPolicyRollout
         device
         countTable
         environment
-        config
+        rolloutConfig
         params
         vecEnv
+        memories
         gen
     case collected of
       Left e -> pure (Left e)
       Right (vectorized, nextVecEnv, nextGen) -> do
         let rollout = vectorizedRollout vectorized
-            triples = vectorizedRolloutTriples config (vectorizedRolloutGroups vectorized)
-        updated <- ppoUpdateDevice device config params adam triples
+            groups = vectorizedTrainingGroups config (vectorizedRolloutGroups vectorized)
+        updated <- updateOnPolicyDevice device rolloutConfig params optimizer groups
         case updated of
           Left e -> pure (Left e)
-          Right (paramsAfter, adamAfter) ->
+          Right (paramsAfter, optimizerAfter) ->
             -- Consume the completed rollout before the next iteration. Lazy
             -- counters/summaries otherwise retain every earlier rollout and
             -- parameter root until the final result is demanded.
@@ -2244,9 +2460,10 @@ preparePpoOnDeviceWithEnvironment device environment config = do
              in pure
                   ( Right
                       ( nextVecEnv
+                      , vectorizedPolicyMemory vectorized
                       , nextGen
                       , paramsAfter
-                      , adamAfter
+                      , optimizerAfter
                       , stats <> [stat]
                       , paramsAfter
                       , actorStepsAfter
@@ -2280,15 +2497,36 @@ collectRolloutVectorizedOnDevice
   -> VecEnv.VecEnv state
   -> Random.StdGen
   -> IO (Either Text (VectorizedRollout, VecEnv.VecEnv state, Random.StdGen))
-collectRolloutVectorizedOnDevice device countTable environment config params vecEnv0 gen0 =
-  go 0 vecEnv0 gen0 emptyGroups []
+collectRolloutVectorizedOnDevice device countTable environment config params vecEnv0 =
+  collectVectorizedPolicyRollout
+    device
+    countTable
+    environment
+    config
+    params
+    vecEnv0
+    (replicate (VecEnv.vecEnvSize vecEnv0) (initialPolicyMemory config))
+
+collectVectorizedPolicyRollout
+  :: MlpDevice
+  -> CountExploration.CountTable
+  -> SimulatedEnvironment state
+  -> PpoTrainConfig
+  -> MlpParams
+  -> VecEnv.VecEnv state
+  -> [RecurrentPpoLoss.LstmState]
+  -> Random.StdGen
+  -> IO (Either Text (VectorizedRollout, VecEnv.VecEnv state, Random.StdGen))
+collectVectorizedPolicyRollout device countTable environment config params vecEnv0 memories0 gen0 =
+  go 0 vecEnv0 memories0 gen0 emptyGroups []
  where
   vectorSteps = max 1 (ppoRolloutSteps config)
   actionCount = ppoActionCount config
   emptyGroups = replicate (VecEnv.vecEnvSize vecEnv0) []
-  go stepIndex vecEnv gen groups completedEpisodes
+  zeroMemory = initialPolicyMemory config
+  go stepIndex vecEnv memories gen groups completedEpisodes
     | stepIndex >= vectorSteps = do
-        finalValuesE <- finalValuesFor vecEnv groups
+        finalValuesE <- finalValuesFor vecEnv memories groups
         pure $
           fmap
             ( \finalValues ->
@@ -2300,14 +2538,14 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
                         , rolloutEpisodes = reverse completedEpisodes
                         , rolloutFinalValue = mean finalValues
                         }
-                 in (VectorizedRollout rollout grouped, vecEnv, gen)
+                 in (VectorizedRollout rollout grouped memories, vecEnv, gen)
             )
             finalValuesE
     | otherwise = do
         let observations = VecEnv.vecEnvObservations vecEnv
             slots = VecEnv.vecEnvSlots vecEnv
             masks = fmap (actionMaskFor environment config . VecEnv.vecSlotState) slots
-        forwardResult <- mlpdForwardBatch device params observations
+        forwardResult <- mlpdForwardBatch device params (zipWith policyInput memories observations)
         case forwardResult of
           Left err -> pure (Left err)
           Right outs ->
@@ -2316,18 +2554,19 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
               Right () -> do
                 let policies = fmap (softmax . VU.take actionCount) outs
                     values = fmap (`VU.unsafeIndex` actionCount) outs
+                    successorMemories = zipWith (advancePolicyMemory config) memories outs
                     maskedPolicies = zipWith (maskedPolicyFor config) masks policies
                     (actions, logProbs, genAfterActions) = sampleActions maskedPolicies gen
                     (vecEnv', transitions, genAfterStep) =
                       VecEnv.vecEnvStep (ppoMaxEpisodeSteps config) vecEnv actions genAfterActions
-                boundariesE <- transitionBoundaries transitions
+                boundariesE <- transitionBoundaries transitions successorMemories
                 case boundariesE of
                   Left err -> pure (Left err)
                   Right boundaries -> do
                     indexedSteps <-
                       traverse
-                        (\(boundary, sample) -> uncurry5 (transitionToRolloutStep boundary) sample)
-                        (zip boundaries (zip5 transitions actions logProbs values maskedPolicies masks))
+                        (\(memory, boundary, sample) -> uncurry5 (transitionToRolloutStep memory boundary) sample)
+                        (zip3 memories boundaries (zip5 transitions actions logProbs values maskedPolicies masks))
                     let groups' = foldl appendStep groups indexedSteps
                         completedEpisodes' =
                           foldl
@@ -2338,13 +2577,19 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
                             )
                             completedEpisodes
                             transitions
-                    go (stepIndex + 1) vecEnv' genAfterStep groups' completedEpisodes'
+                        memories' =
+                          zipWith
+                            (\transition memory -> if VecEnv.vecTransitionDone transition then zeroMemory else memory)
+                            transitions
+                            successorMemories
+                    go (stepIndex + 1) vecEnv' memories' genAfterStep groups' completedEpisodes'
   -- The reset slot is the next episode, never a time-limit bootstrap. Ended
   -- groups already carry either terminal zero or their pre-reset successor V.
-  finalValuesFor vecEnv groups = do
+  finalValuesFor vecEnv memories groups = do
     let active =
-          [ (index, observation)
-          | (index, steps, observation) <- zip3 [0 :: Int ..] groups (VecEnv.vecEnvObservations vecEnv)
+          [ (index, policyInput memory observation)
+          | (index, steps, (memory, observation)) <-
+              zip3 [0 :: Int ..] groups (zip memories (VecEnv.vecEnvObservations vecEnv))
           , case steps of
               latest : _ -> not (rsDone latest)
               [] -> True
@@ -2360,13 +2605,17 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
               maybe (Left "on-policy final bootstrap is missing a continuing value") Right (lookup index indexed)
         )
         (zip [0 ..] groups)
-  transitionBoundaries transitions = do
-    let truncated = filter VecEnv.vecTransitionTruncated transitions
+  transitionBoundaries transitions memories = do
+    let truncated = filter (VecEnv.vecTransitionTruncated . fst) (zip transitions memories)
     valuesE <-
-      forwardValues "on-policy truncation bootstrap" (fmap VecEnv.vecTransitionNextObservation truncated)
+      forwardValues
+        "on-policy truncation bootstrap"
+        [ policyInput memory (VecEnv.vecTransitionNextObservation transition)
+        | (transition, memory) <- truncated
+        ]
     pure $ do
       values <- valuesE
-      let indexed = zip (fmap VecEnv.vecTransitionIndex truncated) values
+      let indexed = zip (fmap (VecEnv.vecTransitionIndex . fst) truncated) values
       traverse
         ( \transition ->
             if VecEnv.vecTransitionTerminated transition
@@ -2385,7 +2634,8 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
     | null observations = pure (Right [])
     | not (validMlpParamsForConfig config params)
         || any
-          (\observation -> VU.length observation /= ppoObsSize config || not (finiteFloat32Input observation))
+          ( \observation -> VU.length observation /= mlpInputs (paramShape params) || not (finiteFloat32Input observation)
+          )
           observations =
         pure (Left (label <> " received malformed or non-finite inputs"))
     | otherwise = do
@@ -2394,22 +2644,19 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
           outputs <- mapLeft ((label <> " device forward failed: ") <>) forwarded
           validateDeviceOutputBatch label params (length observations) outputs
           Right (fmap (VU.! actionCount) outputs)
-  transitionToRolloutStep boundary transition action logProb value probs mask = do
-    countBonus <-
-      CountExploration.countExplorationBonus
-        countTable
-        (ppoCountBeta config)
-        (envName environment)
-        (VecEnv.vecTransitionNextObservation transition)
+  transitionToRolloutStep memory boundary transition action logProb value probs mask = do
     let obs = VecEnv.vecTransitionObservation transition
         nextObs = VecEnv.vecTransitionNextObservation transition
-        recurrentState =
-          recurrentStateFor
-            config
-            obs
-            (VecEnv.vecTransitionEpisodeReturnBefore transition)
-            (VecEnv.vecTransitionEpisodeLengthBefore transition)
-        reward =
+    countBonus <-
+      ppoExplorationBonus
+        countTable
+        config
+        (envName environment)
+        (VecEnv.vecTransitionIndex transition)
+        (VecEnv.vecTransitionDone transition)
+        obs
+        nextObs
+    let reward =
           VecEnv.vecTransitionReward transition
             + RewardShaping.shapingBonusForTransition
               (envName environment)
@@ -2429,22 +2676,21 @@ collectRolloutVectorizedOnDevice device countTable environment config params vec
           , rsBoundary = boundary
           , rsPolicy = probs
           , rsActionMask = mask
-          , rsRecurrentState = recurrentState
+          , rsRecurrentState = packPolicyMemory memory
           }
       )
 
-vectorizedRolloutTriples
+type OnPolicySample = (RolloutStep, Double, Double)
+
+vectorizedTrainingGroups
   :: PpoTrainConfig
   -> [([RolloutStep], Double)]
-  -> [(RolloutStep, Double, Double)]
-vectorizedRolloutTriples config groups =
-  zipWith
-    (\(step, _, target) advantage -> (step, advantage, target))
-    rawTriples
-    normAdvs
+  -> [[OnPolicySample]]
+vectorizedTrainingGroups config groups =
+  snd (Data.List.mapAccumL normalize normAdvs rawGroups)
  where
-  rawTriples =
-    concatMap
+  rawGroups =
+    map
       ( \(steps, finalValue) ->
           let (advs, targets) =
                 computeAdvantages
@@ -2457,7 +2703,114 @@ vectorizedRolloutTriples config groups =
            in zip3 steps advs targets
       )
       groups
-  normAdvs = standardise [advantage | (_, advantage, _) <- rawTriples]
+  normAdvs = standardise [advantage | samples <- rawGroups, (_, advantage, _) <- samples]
+  normalize remaining samples =
+    let (advantages, rest) = splitAt (length samples) remaining
+     in (rest, zipWith (\(step, _, target) advantage -> (step, advantage, target)) samples advantages)
+
+recurrentMinibatches :: PpoTrainConfig -> [[OnPolicySample]] -> [[[OnPolicySample]]]
+recurrentMinibatches config groups =
+  chunked windowsPerMinibatch (concatMap (RecurrentPpoLoss.bpttWindows windowLength) groups)
+ where
+  minibatchSize = max 1 (ppoMiniBatchSize config)
+  windowLength = min 16 minibatchSize
+  windowsPerMinibatch = minibatchSize `div` windowLength
+
+data RecurrentFrame
+  = RecurrentFrame
+      !Int
+      !Bool
+      !Bool
+      !(Vector Double)
+      !(Vector Double)
+      !RecurrentPpoLoss.LstmStep
+
+-- One device batch per time index. Windows carry independent state and
+-- adjoints, even when their parameter contributions share an optimizer step.
+recurrentBatchPairs
+  :: (Monad m)
+  => PpoTrainConfig
+  -> ([Vector Double] -> m (Either Text [Vector Double]))
+  -> ([(Vector Double, Vector Double)] -> m (Either Text [Vector Double]))
+  -> [[OnPolicySample]]
+  -> m (Either Text [(Vector Double, Vector Double)])
+recurrentBatchPairs config forward inputGradient windows = runExceptT $ do
+  initial <- traverse initialMemory windows
+  let states = IntMap.fromList (zip [0 ..] initial)
+      rounds = Data.List.transpose [map (index,) window | (index, window) <- zip [0 ..] windows]
+  (_, frames) <- foldM advance (states, []) rounds
+  (_, pairs) <- foldM backward (IntMap.empty, IntMap.empty) frames
+  pure (concat (IntMap.elems pairs))
+ where
+  width = recurrentWidth config
+  shape = ppoMlpShape config
+  actions = ppoActionCount config
+  zeroMemory = initialPolicyMemory config
+  initialMemory [] = throwE "RecurrentPPO window is empty"
+  initialMemory ((first, _, _) : _) = do
+    let packed = rsRecurrentState first
+    unless (width > 0 && VU.length packed == 2 * width && finiteFloat32Input packed) $
+      throwE "RecurrentPPO window has invalid initial policy memory"
+    pure (unpackPolicyMemory config packed, True)
+  advance (states, frames) samples = do
+    inputs <- traverse (windowInput states) samples
+    let vectors = [input | (_, _, _, input, _) <- inputs]
+    unless (all (\input -> VU.length input == mlpInputs shape && finiteFloat32Input input) vectors) $
+      throwE "RecurrentPPO window input is malformed or nonfinite"
+    outputs <- ExceptT (forward vectors)
+    unless
+      ( length outputs == length inputs
+          && all (\output -> VU.length output == mlpOutputs shape && finiteFloat32Input output) outputs
+      )
+      $ throwE "RecurrentPPO window forward is malformed or nonfinite"
+    let (next, roundFrames) = unzip (zipWith nextFrame inputs outputs)
+    pure (IntMap.fromList next, roundFrames : frames)
+  windowInput states (index, sample@(step, _, _)) = do
+    (memory, detached) <-
+      maybe (throwE "RecurrentPPO window memory is absent") pure (IntMap.lookup index states)
+    pure (index, memory, detached, policyInput memory (rsObs step), sample)
+  nextFrame (index, memory, detached, input, (step, advantage, target)) output =
+    let (actor, critic) =
+          ppoHeadGradient
+            config
+            (softmax (VU.take actions output))
+            (output VU.! actions)
+            step
+            advantage
+            target
+        cell = RecurrentPpoLoss.lstmForward memory (VU.drop (actions + 1) output)
+        ended = rsDone step
+        nextMemory = if ended then zeroMemory else RecurrentPpoLoss.lstmNextState cell
+     in ( (index, (nextMemory, ended))
+        , RecurrentFrame index detached ended input (VU.snoc actor critic) cell
+        )
+  backward (adjoints, pairs) frames = do
+    let gradients = map (frameGradient adjoints) frames
+        attached = [(index, previousCell, pair) | (index, False, previousCell, pair) <- gradients]
+    unless (all (\(_, _, _, (_, upstream)) -> finiteFloat32Input upstream) gradients) $
+      throwE "RecurrentPPO window gradient is not finite Float32"
+    derivatives <-
+      if null attached then pure [] else ExceptT (inputGradient [pair | (_, _, pair) <- attached])
+    unless
+      ( length derivatives == length attached
+          && all (\gradient -> VU.length gradient == mlpInputs shape && finiteFloat32Input gradient) derivatives
+      )
+      (throwE "RecurrentPPO input gradient is malformed or nonfinite")
+    let previous =
+          IntMap.fromList
+            [ (index, RecurrentPpoLoss.LstmState (VU.drop (ppoObsSize config) gradient) previousCell)
+            | ((index, previousCell, _), gradient) <- zip attached derivatives
+            ]
+        pairs' =
+          Data.List.foldl'
+            (\acc (index, _, _, pair) -> IntMap.insertWith (++) index [pair] acc)
+            pairs
+            gradients
+    pure (previous, pairs')
+  frameGradient adjoints (RecurrentFrame index detached ended input headGradient cell) =
+    let future = if ended then zeroMemory else IntMap.findWithDefault zeroMemory index adjoints
+        (gateGradient, previousCell) = RecurrentPpoLoss.lstmBackward cell future
+     in (index, detached, previousCell, (input, headGradient VU.++ gateGradient))
 
 sampleActions :: [Vector Double] -> Random.StdGen -> ([Int], [Double], Random.StdGen)
 sampleActions [] gen = ([], [], gen)
@@ -2496,14 +2849,159 @@ clamp lo hi = max lo . min hi
 ppoMlpShape :: PpoTrainConfig -> MlpShape
 ppoMlpShape config =
   MlpShape
-    { mlpInputs = ppoObsSize config
-    , mlpHidden = ppoHiddenUnits config
-    , mlpOutputs = ppoActionCount config + 1
+    { mlpInputs = fromInteger inputs
+    , mlpHidden = hidden
+    , mlpOutputs = fromInteger outputs
     }
+ where
+  (inputs, hidden, outputs) = ppoMlpDimensions config
+
+ppoMlpDimensions :: PpoTrainConfig -> (Integer, Int, Integer)
+ppoMlpDimensions config =
+  ( toInteger (ppoObsSize config) + recurrent
+  , ppoHiddenUnits config
+  , toInteger (ppoActionCount config) + 1 + 4 * recurrent
+  )
+ where
+  recurrent = toInteger (recurrentWidth config)
+
+recurrentWidth :: PpoTrainConfig -> Int
+recurrentWidth config
+  | ppoVariant config == VariantRecurrentPPO = ppoRecurrentStateSize config
+  | otherwise = 0
+
+initialPolicyMemory :: PpoTrainConfig -> RecurrentPpoLoss.LstmState
+initialPolicyMemory = RecurrentPpoLoss.initialLstmState . recurrentWidth
+
+policyInput :: RecurrentPpoLoss.LstmState -> Vector Double -> Vector Double
+policyInput memory observation
+  | VU.null hidden = observation
+  | otherwise = observation VU.++ hidden
+ where
+  hidden = RecurrentPpoLoss.lstmHidden memory
+
+advancePolicyMemory
+  :: PpoTrainConfig -> RecurrentPpoLoss.LstmState -> Vector Double -> RecurrentPpoLoss.LstmState
+advancePolicyMemory config memory output
+  | recurrentWidth config == 0 = memory
+  | otherwise =
+      RecurrentPpoLoss.lstmNextState
+        (RecurrentPpoLoss.lstmForward memory (VU.drop (ppoActionCount config + 1) output))
+
+packPolicyMemory :: RecurrentPpoLoss.LstmState -> Vector Double
+packPolicyMemory memory = RecurrentPpoLoss.lstmHidden memory VU.++ RecurrentPpoLoss.lstmCell memory
+
+unpackPolicyMemory :: PpoTrainConfig -> Vector Double -> RecurrentPpoLoss.LstmState
+unpackPolicyMemory config packed =
+  let (hidden, cell) = VU.splitAt (recurrentWidth config) packed
+   in RecurrentPpoLoss.LstmState hidden cell
 
 initialPpoParams :: PpoTrainConfig -> MlpParams
 initialPpoParams config =
   mlpInit (ppoMlpShape config) (ppoSeed config)
+
+-- | The pure single-trajectory reference preserves its existing per-sample
+-- work. A2C consumes each sample once, using its own clipped RMSProp state.
+a2cUpdate
+  :: PpoTrainConfig
+  -> MlpParams
+  -> A2cOptimizerState
+  -> [OnPolicySample]
+  -> Either Text (MlpParams, A2cOptimizerState)
+a2cUpdate = a2cUpdateWith stepA2cOptimizer
+
+type A2cStep state =
+  Double -> MlpParams -> state -> MlpGradient -> Either Text (MlpParams, state)
+
+a2cUpdateWith
+  :: A2cStep state
+  -> PpoTrainConfig
+  -> MlpParams
+  -> state
+  -> [OnPolicySample]
+  -> Either Text (MlpParams, state)
+a2cUpdateWith optimize config params state batch = do
+  validateA2cBatch config params batch
+  foldM
+    ( \(current, optimizer) (step, advantage, target) ->
+        optimize
+          (ppoLearningRate config)
+          current
+          optimizer
+          (ppoSingleStepGradient config current step advantage target)
+    )
+    (params, state)
+    batch
+
+-- | The actual batched A2C path: one pass, original minibatch order and
+-- targets, mean gradient, global norm bound, then exactly one RMSProp step.
+a2cUpdateDevice
+  :: MlpDevice
+  -> PpoTrainConfig
+  -> MlpParams
+  -> A2cOptimizerState
+  -> [OnPolicySample]
+  -> IO (Either Text (MlpParams, A2cOptimizerState))
+a2cUpdateDevice = a2cUpdateDeviceWith stepA2cOptimizer
+
+a2cUpdateDeviceWith
+  :: A2cStep state
+  -> MlpDevice
+  -> PpoTrainConfig
+  -> MlpParams
+  -> state
+  -> [OnPolicySample]
+  -> IO (Either Text (MlpParams, state))
+a2cUpdateDeviceWith optimize device config params state batch =
+  case validateA2cBatch config params batch of
+    Left reason -> pure (Left reason)
+    Right () -> foldM update (Right (params, state)) (chunked (ppoMiniBatchSize config) batch)
+ where
+  update (Left reason) _ = pure (Left reason)
+  update (Right (current, optimizer)) minibatch = do
+    forwarded <- mlpdForwardBatch device current [rsObs step | (step, _, _) <- minibatch]
+    case forwarded of
+      Left reason -> pure (Left reason)
+      Right outputs ->
+        case validateDeviceOutputBatch "A2C device update" current (length minibatch) outputs of
+          Left reason -> pure (Left reason)
+          Right () -> do
+            let upstream = zipWith outputGradient outputs minibatch
+                pairs = zip [rsObs step | (step, _, _) <- minibatch] upstream
+            case validateDeviceUpstreamBatch "A2C device update" current upstream of
+              Left reason -> pure (Left reason)
+              Right () -> do
+                result <- mlpdBatchGradient device current pairs
+                pure $ do
+                  summed <- result
+                  unless (validGradientFor current summed) (Left "A2C device gradient is malformed or non-finite")
+                  optimize
+                    (ppoLearningRate config)
+                    current
+                    optimizer
+                    (scaleGradient (1.0 / fromIntegral (length minibatch)) summed)
+  outputGradient output (step, advantage, target) =
+    let policy = softmax (VU.take (ppoActionCount config) output)
+        value = output VU.! ppoActionCount config
+        (actor, critic) = ppoHeadGradient config policy value step advantage target
+     in actor VU.++ VU.singleton critic
+
+validateA2cBatch :: PpoTrainConfig -> MlpParams -> [OnPolicySample] -> Either Text ()
+validateA2cBatch config params batch = do
+  unless (ppoVariant config == VariantA2C) (Left "A2C optimizer requires the A2C variant")
+  unless (ppoMiniBatchSize config > 0) (Left "A2C minibatch size is invalid")
+  unless
+    (validMlpParamsForConfig config params)
+    (Left "A2C parameters do not match the configuration")
+  unless (all validSample batch) (Left "A2C rollout sample is malformed or non-finite")
+ where
+  validSample (step, advantage, target) =
+    rsAction step >= 0
+      && rsAction step < ppoActionCount config
+      && VU.length (rsObs step) == ppoObsSize config
+      && finiteFloat32Input (rsObs step)
+      && finiteDouble advantage
+      && finiteDouble target
 
 -- | Minibatch on-policy update through an injected MLP device's batched
 -- primitives. For each PPO-family epoch, the rollout is split into minibatches;
@@ -2522,16 +3020,27 @@ ppoUpdateDevice
   -> [(RolloutStep, Double, Double)]
   -> IO (Either Text (MlpParams, AdamState))
 ppoUpdateDevice device config params0 adam0 batch =
+  if ppoVariant config == VariantA2C
+    then pure (Left "A2C requires its RMSProp optimizer state")
+    else ppoUpdateDeviceGroups device config params0 adam0 [batch]
+
+ppoUpdateDeviceGroups
+  :: MlpDevice
+  -> PpoTrainConfig
+  -> MlpParams
+  -> AdamState
+  -> [[OnPolicySample]]
+  -> IO (Either Text (MlpParams, AdamState))
+ppoUpdateDeviceGroups device config params0 adam0 groups =
   if ppoVariant config == VariantTRPO
     then runTrpoUpdate
     else foldM runEpoch (Right (params0, adam0)) [1 .. ppoEpochsPerUpdate config]
  where
   adamConfig = defaultAdamConfig {adamLearningRate = ppoLearningRate config}
   actionCount = ppoActionCount config
-  minibatches
-    | ppoVariant config == VariantRecurrentPPO =
-        RecurrentPpoLoss.bpttWindows 16 batch
-    | otherwise = chunked (max 1 (ppoMiniBatchSize config)) batch
+  batch = concat groups
+  minibatches = chunked (max 1 (ppoMiniBatchSize config)) batch
+  recurrentBatches = recurrentMinibatches config groups
   trpoCriticMinibatches =
     concat
       ( replicate
@@ -2539,7 +3048,9 @@ ppoUpdateDevice device config params0 adam0 batch =
           (chunked (ppoMiniBatchSize config) batch)
       )
   runEpoch (Left e) _ = pure (Left e)
-  runEpoch acc _ = foldM runMinibatch acc minibatches
+  runEpoch acc _
+    | ppoVariant config == VariantRecurrentPPO = foldM runRecurrentMinibatch acc recurrentBatches
+    | otherwise = foldM runMinibatch acc minibatches
   -- TRPO keeps the policy and value updates separate. It performs exactly one
   -- actor trust-region update, then recomputes the value gradient for every
   -- minibatch in each configured critic pass. @ppoEpochsPerUpdate@ is PPO-only.
@@ -2586,6 +3097,15 @@ ppoUpdateDevice device config params0 adam0 batch =
                 && adamStep_ nextAdam == adamStep_ criticAdam + 1
                 then Right criticResult
                 else Left "TRPO critic update produced non-finite state"
+  runRecurrentMinibatch (Left e) _ = pure (Left e)
+  runRecurrentMinibatch (Right (params, adam)) windows = do
+    pairs <-
+      recurrentBatchPairs
+        config
+        (mlpdForwardBatch device params)
+        (mlpdInputGradientBatch device params)
+        windows
+    either (pure . Left) (applyMinibatch params adam) pairs
   runMinibatch (Left e) _ = pure (Left e)
   runMinibatch (Right (params, adam)) [] = pure (Right (params, adam))
   runMinibatch (Right (params, adam)) mb = do
@@ -2603,18 +3123,16 @@ ppoUpdateDevice device config params0 adam0 batch =
                 pairs = zip [rsObs s | (s, _, _) <- mb] upstream
             case validateDeviceUpstreamBatch "on-policy device update" params upstream of
               Left e -> pure (Left e)
-              Right () -> do
-                gradResult <- mlpdBatchGradient device params pairs
-                case gradResult of
-                  Left e -> pure (Left e)
-                  Right summed
-                    | not (validGradientFor params summed) ->
-                        pure (Left "on-policy device update returned a malformed or non-finite gradient")
-                    | otherwise ->
-                        let scale = 1.0 / fromIntegral (length mb)
-                            meanGradient = scaleGradient scale summed
-                            (paramsAfter, adamAfter) = adamStep adamConfig adam params meanGradient
-                         in pure (Right (paramsAfter, adamAfter))
+              Right () -> applyMinibatch params adam pairs
+  applyMinibatch params adam pairs = do
+    gradResult <- mlpdBatchGradient device params pairs
+    pure $ do
+      summed <- gradResult
+      unless
+        (validGradientFor params summed)
+        (Left "on-policy device update returned a malformed or non-finite gradient")
+      let meanGradient = scaleGradient (1.0 / fromIntegral (length pairs)) summed
+      pure (adamStep adamConfig adam params meanGradient)
   deviceMeanBatchGradientWith headGradient params mb = do
     forwardResult <- mlpdForwardBatch device params [rsObs s | (s, _, _) <- mb]
     case forwardResult of
@@ -2654,16 +3172,7 @@ ppoUpdateDevice device config params0 adam0 batch =
         -- Linear critic (matches 'policyValueFromForward'): the device value
         -- readout is unbounded, so no tanh here and no tanh derivative below.
         value = out VU.! actionCount
-        stateSignal = recurrentStateSignal step
-        recurrentScale =
-          if ppoVariant config == VariantRecurrentPPO
-            then 1.0 + 0.05 * stateSignal
-            else 1.0
-        recurrentTarget =
-          if ppoVariant config == VariantRecurrentPPO
-            then target + 0.01 * stateSignal
-            else target
-        (dLogitVec, valueGrad) = ppoHeadGradient config policy value step (advantage * recurrentScale) recurrentTarget
+        (dLogitVec, valueGrad) = ppoHeadGradient config policy value step advantage target
      in dLogitVec VU.++ VU.singleton valueGrad
 
 rolloutSummary :: Int -> [Double] -> PpoIterationStat

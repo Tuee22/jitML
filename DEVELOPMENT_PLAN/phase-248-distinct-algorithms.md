@@ -19,6 +19,12 @@ The original recorded scope remains historical; no new obligation or current
 closure is inferred from its prior status. A discovered defect reopens its
 current successor owner under the [plan standards](development_plan_standards.md).
 
+The readiness audit at `d1dc7c19…` found that RecurrentPPO fed each observation
+directly into a feed-forward policy. Its computed sequence statistic perturbed
+the targets and advantages, and the optimizer batched independent forwards.
+The carried-state correction and its training and evaluation controls belong to
+[Sprint 304.1](phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort).
+
 ## Historical plan and evidence
 
 ## Phase State

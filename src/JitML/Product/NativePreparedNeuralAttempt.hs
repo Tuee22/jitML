@@ -579,7 +579,6 @@ validateNativeEvaluationData child actual = case (childCases child, actual) of
       Return.NativeEvaluationFailed index _ reason -> Left ("native return case " <> Text.pack (show index) <> ": " <> reason)
     let episodes = Return.nativeEvaluationEpisodes raw
         count = ReturnRef.nativeReturnSpecEpisodeCount spec
-        horizon = ReturnRef.nativeReturnSpecHorizon spec
         work = sum (map (toInteger . ReturnRef.nativeReturnEpisodeSteps) episodes)
     require
       (map ReturnRef.nativeReturnEpisodeId episodes == [0 .. count - 1])
@@ -588,11 +587,10 @@ validateNativeEvaluationData child actual = case (childCases child, actual) of
       ( all
           ( \episode ->
               finite (ReturnRef.nativeReturnEpisodeReward episode)
-                && ReturnRef.nativeReturnEpisodeSteps episode > 0
-                && ReturnRef.nativeReturnEpisodeSteps episode <= horizon
-                && ( ReturnRef.nativeReturnEpisodeTerminated episode
-                       || ReturnRef.nativeReturnEpisodeSteps episode == horizon
-                   )
+                && ReturnRef.nativeReturnEpisodeComplete
+                  spec
+                  (ReturnRef.nativeReturnEpisodeSteps episode)
+                  (ReturnRef.nativeReturnEpisodeTerminated episode)
           )
           episodes
       )

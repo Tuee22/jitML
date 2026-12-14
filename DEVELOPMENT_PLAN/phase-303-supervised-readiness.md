@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `3d37d504…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,454 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current validation**: Phases 290–302 passed their owned controls, typed status, full quality and final documentation on `2d24fcd3…` (661 source files; 7,500 observed cases across ten stanzas). Sprint 303.1 passed ten working-set controls, all seven fresh measurement reports and 104 shared-path regressions; held-out growth was 394,384,936 bytes against the unchanged 402,653,184-byte ceiling. Sprint 303.2 passed 114 unit controls in 1.24 seconds, five Tiny ImageNet ordering controls in 0.53 seconds, and both complete real affected-row integration cases in 28,766.00 seconds. Tiny ImageNet passed in 18,908.02 seconds and CIFAR-100 in 9,857.98 seconds. All ten prescribed outcomes, physical device artifacts, exact served-index-zero Store/qualification replay and detached-byte rejection were checked by the production integration tests and retained under ignored `.build/`. Current-source selection and artifact hashes were independently audited. Cleanup and explicit VM stop passed. Fresh typed status derives both sprints Done and frontier 304.1. Full quality passed on unchanged executable source. Final scoped documentation passed; Phase 303 is closed on this source. This is affected-row engineering readiness, not sealed campaign or full substrate qualification. The failed local image-pin preflight remains retained separately; it ran no training.
+
+**Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained historical validation**: On `bac99960…`, all eight 303.1 controls passed in 62.08 seconds and all 104 affected served-metric/compact-qualification regressions passed in 9.03 seconds. The two literal scoped records and seven measurement reports retain that source. Held-out sampled growth was 346,956,136 bytes against the unchanged 402,653,184-byte ceiling. Source-58 failures retain both fixture backend-witness mismatches and the held-out sampled-growth breach; source-46 diagnostics retain their corrected fixture identity and detached vector capacity. Those measurements establish neither current-source acceptance nor literal training, data provenance or scientific qualification.
 
@@ -82,7 +84,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. The ten owned controls, all seven measured reports, 104 affected shared-path regressions, typed status, unchanged-source full quality and scoped documentation gate passed on `2d24fcd3…`.
 
 ## Sprint 303.2: Targeted learning correction and affected-pass checks
 
@@ -117,7 +119,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `3d37d504…`.
+None. All three exact gates (114 unit controls, five ordering controls and two complete real affected-row cohorts), typed status, unchanged-source full quality and final scoped documentation passed on `2d24fcd3…`.
 
 ## Required inherited detail
 

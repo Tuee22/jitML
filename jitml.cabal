@@ -47,6 +47,7 @@ library
         JitML.Plan.NativeSingletonPlan
         JitML.Product.ArsHostReference
         JitML.Product.ExecutionProvenance
+        JitML.Test.CampaignProtocol
         JitML.RL.AlphaZero.PreparedTrainer
         JitML.RL.ArsHostTrace
         JitML.App
@@ -255,6 +256,7 @@ library
         JitML.RL.Algorithms
         JitML.RL.Algorithms.A2c
         JitML.RL.Algorithms.A2cLoss
+        JitML.RL.Algorithms.A2cOptimizer
         JitML.RL.Algorithms.Ars
         JitML.RL.Algorithms.ArsLoss
         JitML.RL.Algorithms.ArsTrainer
@@ -735,6 +737,8 @@ test-suite jitml-unit
         OnPolicyFailureCohort
         SacPolicyGradient
         TrpoStageObservation
+        ArenaMeasurementControls
+        CampaignProtocolControls
         NativeRlReplayRetention
         NativeQualificationPublication
         NativeQualificationReference
@@ -799,6 +803,8 @@ test-suite jitml-integration
         TuningFixture
         TuningLiveControls
         SupervisedReadinessControls
+        NativeDirectReadiness
+        NativeReadinessControls
 
     default-language: GHC2024
     ghc-options:

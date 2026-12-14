@@ -62,7 +62,18 @@ returnEvaluation spec specRoot configuration configRoot root = do
         episodeRoots <- referenceData (RefElement NReturnEpisode) 20 episodes
         require (length episodeRoots == 20) "parent RETURN evaluation lacks twenty ordered cases"
         cases <- traverse returnEpisode episodeRoots
-        let horizon = ReturnRef.nativeReturnSpecHorizon spec
+        require
+          ( all
+              ( \episode ->
+                  ReturnRef.nativeReturnEpisodeComplete
+                    spec
+                    (ReturnRef.nativeReturnEpisodeSteps episode)
+                    (ReturnRef.nativeReturnEpisodeTerminated episode)
+              )
+              cases
+          )
+          "parent RETURN episode termination or horizon is incomplete"
+        let horizon = ReturnRef.nativeReturnSpecEvaluationHorizon spec
             cap = 20 * toInteger horizon
         forwardRoots <- referenceData (RefElement NReturnForward) cap forwards
         events <- case fixed of

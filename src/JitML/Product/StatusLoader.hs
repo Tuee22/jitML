@@ -940,6 +940,7 @@ judgeObservedAssertionThroughWith observeFilesystem root through identity
         | compareSprintId through (assertionOwner entry) == LT ->
             refuse (Incomplete ("assertion belongs to future sprint " <> assertionOwner entry))
         | otherwise -> case observedAssertionRoute entry of
+            ScopedReadinessRoute scope -> loadScopedControlsIn scope root
             StatusDocumentRoute -> judgeStatusDocumentAssertionThroughWith observeFilesystem root through entry
             HyperparameterConfigRoute -> judgeHyperparameterConfigAssertionThroughIn root through entry
             HyperparameterDeviceRoute -> judgeHyperparameterDeviceAssertionThroughIn root through entry
@@ -974,7 +975,8 @@ judgeObservedAssertionThroughWith observeFilesystem root through identity
 -- Routing and route coverage share this classification. A route identifies
 -- implemented admission machinery, not the existence of a passing record.
 data ObservedAssertionRoute
-  = StatusDocumentRoute
+  = ScopedReadinessRoute SelectionScope
+  | StatusDocumentRoute
   | HyperparameterConfigRoute
   | HyperparameterDeviceRoute
   | HyperparameterLocalRoute
@@ -990,6 +992,14 @@ data ObservedAssertionRoute
 
 observedAssertionRoute :: AssertionAssignment -> ObservedAssertionRoute
 observedAssertionRoute entry
+  | entry `elem` reviewedOnPolicyReadinessCatalogue =
+      case [ scope
+           | scope <- selectionScopes
+           , selectionScopeSprint scope == "304.1"
+           , selectionScopeGate scope == JitmlIntegration
+           ] of
+        [scope] -> ScopedReadinessRoute scope
+        _ -> UnsupportedRoute
   | isObservedFoundationInventoryFixture entry || isObservedFoundationInventoryFilesystem entry =
       FoundationInventoryRoute
   | entry `elem` reviewedStatusLoaderAssertionCatalogue && any isPlanInput (assertionInputs entry) =
@@ -3822,6 +3832,7 @@ offlineLocalTreeCases =
       , "selected-device on-policy evaluation.explicit pure device retains the reference evaluator across all five variants"
       , "selected-device on-policy evaluation.greedy ties choose the first action and MaskablePPO preserves legal-action masking"
       , "selected-device on-policy evaluation.horizon truncation stays false and natural termination retains its actual reward and step"
+      , "selected-device on-policy evaluation.actual KeyDoorGrid cap stays truncated through pure and selected evaluation"
       , "selected-device on-policy evaluation.later device errors discard partial episodes and partial evaluation cohorts"
       , "selected-device on-policy evaluation.wrong-width and non-finite device outputs fail before greedy action selection"
       , "selected-device on-policy evaluation.invalid evaluation inputs fail before any device call"
@@ -4003,6 +4014,7 @@ offlineLocalTreeCases =
       , "native learned-policy fixed return evaluation.on-policy actual twenty cases and parameter callbacks equal the public selected evaluator"
       , "native learned-policy fixed return evaluation.DQN actual twenty cases equal the reviewed checked public evaluator"
       , "native learned-policy fixed return evaluation.QR actual twenty quantile cases equal the public selected evaluator"
+      , "native learned-policy fixed return evaluation.native KeyDoorGrid accepts every completed simulator truncation with exact work"
       , "native learned-policy fixed return evaluation.continuous actual twenty tanh cases equal the public selected evaluator"
       , "native learned-policy fixed return evaluation.ARS zero theta actual twenty cases equal the fixed native constant reference"
       , "native learned-policy fixed return evaluation.case IDs and first observations prove every case uses the actual fresh reset"
@@ -4542,6 +4554,7 @@ offlineLocalTreeCases =
            [ "bounded canonical native phase DATA codec.canonical Started phase roundtrips the exact reachable DATA pool"
            , "bounded canonical native phase DATA codec.empty tensor has an independent exact canonical CBOR known answer"
            , "bounded canonical native phase DATA codec.all73 node tags keep the frozen protocol inventory and arities"
+           , "bounded canonical native phase DATA codec.A2C RMSProp appends a distinct optimizer tag without changing the original inventory"
            , "bounded canonical native phase DATA codec.raw F64 signedzero and distinct NaN payloads remain byte distinct"
            , "bounded canonical native phase DATA codec.non-shortest unsigned CBOR is rejected"
            , "bounded canonical native phase DATA codec.indefinite arrays and reserved length arguments are rejected"
@@ -9123,6 +9136,18 @@ checkpointV1Cases =
     , "memory"
     )
   ,
+    ( "canonical ProductRow V1 admission.On-policy exploration recipes version exactly the four repaired product rows"
+    , "memory"
+    )
+  ,
+    ( "canonical ProductRow V1 admission.A2C optimizer recipe versions exactly its four canonical product rows"
+    , "memory"
+    )
+  ,
+    ( "canonical ProductRow V1 admission.KeyDoorGrid return termination versions exactly its eight product rows"
+    , "memory"
+    )
+  ,
     ( "canonical ProductRow V1 admission.pre-device-evaluation on-policy completion cannot bypass current checkpoint admission"
     , "local-files"
     )
@@ -11440,6 +11465,23 @@ reviewedSupervisedReadinessLiveCatalogue =
       ]
   ]
 
+-- The complete production CLI and physical local Store are observed by these
+-- tests. A campaign journal or sealed qualification is not implied.
+reviewedOnPolicyReadinessCatalogue :: [AssertionAssignment]
+reviewedOnPolicyReadinessCatalogue =
+  [ AssertionAssignment
+      (Text.intercalate "." path)
+      "304.1"
+      LaneAssertion
+      [RuntimeInput LinuxCPU "on-policy:actual-readiness" "candidate"]
+      (FullAssertion JitmlIntegration LinuxCPU)
+      "candidate"
+  | scope <- selectionScopes
+  , selectionScopeSprint scope == "304.1"
+  , selectionScopeGate scope == JitmlIntegration
+  , path <- selectionScopeCases scope
+  ]
+
 reviewedTuningLiveAssertionCatalogue :: [AssertionAssignment]
 reviewedTuningLiveAssertionCatalogue =
   [ AssertionAssignment
@@ -12690,9 +12732,16 @@ reviewedProcessFamilyAssertionCatalogue =
   pureGroups =
     [ "Phase 303.2 scoped catalogue selectors"
     , "Phase 304.1 on-policy failure cohort"
+    , "Phase 304.1 required scope admission"
     , "Phase 304.2 SAC policy gradient"
     , "Phase 304.3 TRPO stage observation"
     , "Phase 304.3 native stage durations"
+    , "Phase 305.1 Connect4 saturated initial"
+    , "Phase 305.2 Hex unsaturated initial"
+    , "Phase 306.1 manifest and credential authority"
+    , "Phase 306.2 atomic sealed row commits"
+    , "Phase 306.3 retention pins and finite retries"
+    , "Phase 306.4 crash recovery without seed splicing"
     , "Phase 303.2 required scope admission"
     , "Phase 303.2 independent bar verdicts"
     , "Phase 297.1 51.2.v1.arithmetic"
@@ -13031,6 +13080,74 @@ reviewedProcessFamilyAssertionCatalogue =
       , "scalar outcomes release original features and oversized backing allocations"
       )
     ,
+      ( "Phase 304.1 required scope admission"
+      , "the registered on-policy gate requires unit canonical device and all ten real rows"
+      )
+    ,
+      ( "Phase 304.1 required scope admission"
+      , "on-policy fixtures cannot replace missing failed or duplicated runtime gates"
+      )
+    ,
+      ( "Phase 304.1 required scope admission"
+      , "each on-policy gate retains its exact selector and cannot borrow a single row"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C RMSProp clips the joint mean gradient and matches an independent scalar update"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C RMSProp refuses malformed and nonfinite inputs before an update"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C device update averages before clipping and consumes a minibatch once"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C cannot execute through the obsolete Adam update route"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C prepared state is distinct RMSProp and raw counters retain exact minibatch work"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C and RecurrentPPO collectors suppress novelty on repeated KeyDoorGrid visits"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "the unmasked mountain-car PPO pair fades entropy without changing work or other recipes"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "A2C device update differentiates log policy independently of rollout likelihood"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "KeyDoorGrid PPO novelty only pays first visits in each physical episode"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "KeyDoorGrid PPO fades first-visit novelty within the prescribed rollout schedule"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "MaskablePPO preserves the device policy and update when every action is legal"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "RecurrentPPO backpropagates a later value loss through the previous LSTM gates"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "RecurrentPPO selected-device evaluation uses carried history and resets it between episodes"
+      )
+    ,
+      ( "Phase 304.1 on-policy failure cohort"
+      , "RecurrentPPO time limits value the pre-reset successor with its carried state"
+      )
+    ,
       ( "Phase 304.1 on-policy failure cohort"
       , "a fixed share of mountain-car training resets begin at the standard start"
       )
@@ -13106,6 +13223,138 @@ reviewedProcessFamilyAssertionCatalogue =
       ( "Phase 304.3 native stage durations"
       , "an actual preflight refusal records its stage entries and result time in order"
       )
+    ,
+      ( "Phase 305.1 Connect4 saturated initial"
+      , "an untrained initial score at the structural maximum is named measurement saturation"
+      )
+    ,
+      ( "Phase 305.1 Connect4 saturated initial"
+      , "only the seeds whose initial score is maximal are named"
+      )
+    ,
+      ( "Phase 305.1 Connect4 saturated initial"
+      , "an initial score below the maximum is never labelled saturation"
+      )
+    ,
+      ( "Phase 305.1 Connect4 saturated initial"
+      , "a saturated initial score cannot be strictly exceeded by any nine-case result"
+      )
+    ,
+      ( "Phase 305.1 Connect4 saturated initial"
+      , "the saturation label is data only and leaves the exact score and counts unchanged"
+      )
+    ,
+      ( "Phase 305.2 Hex unsaturated initial"
+      , "noisy unsaturated initial observations are never labelled saturation"
+      )
+    ,
+      ( "Phase 305.2 Hex unsaturated initial"
+      , "a final score below or equal to an unsaturated initial score is not a gain"
+      )
+    ,
+      ( "Phase 305.2 Hex unsaturated initial"
+      , "a strict gain from an unsaturated initial score remains attainable"
+      )
+    ,
+      ( "Phase 305.2 Hex unsaturated initial"
+      , "arena counts render exactly as wins draws losses of the nine cases"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "the campaign identity is canonical and every manifest field changes it"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "an owner retains a private regular nonlink credential and may issue row authority"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "a credential root inside a row-child or diagnostic mount is refused"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "a concurrent second owner of the same campaign is refused"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "a foreign issuer holding a different credential cannot issue row authority"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "source, device, criterion and policy mismatches cannot issue row authority"
+      )
+    ,
+      ( "Phase 306.1 manifest and credential authority"
+      , "lost, replaced or linked credentials refuse every further issuance"
+      )
+    ,
+      ( "Phase 306.2 atomic sealed row commits"
+      , "a complete commit verifies independently of the writer"
+      )
+    ,
+      ( "Phase 306.2 atomic sealed row commits"
+      , "a crash at every write fsync and rename boundary yields a whole row or an incomplete attempt"
+      )
+    ,
+      ( "Phase 306.2 atomic sealed row commits"
+      , "a temporary file is never a commit"
+      )
+    ,
+      ( "Phase 306.2 atomic sealed row commits"
+      , "a row without all five prescribed outcomes is refused before any write"
+      )
+    ,
+      ( "Phase 306.2 atomic sealed row commits"
+      , "lost authority prevents a successful commit"
+      )
+    ,
+      ( "Phase 306.2 atomic sealed row commits"
+      , "an altered committed row fails authentication and is incomplete"
+      )
+    ,
+      ( "Phase 306.3 retention pins and finite retries"
+      , "garbage collection removes unpinned objects and never a pinned one"
+      )
+    ,
+      ( "Phase 306.3 retention pins and finite retries"
+      , "aggregate disk reservations sum and an exhausted disk blocks admission"
+      )
+    ,
+      ( "Phase 306.3 retention pins and finite retries"
+      , "an expired authority is refused by the absolute clock"
+      )
+    ,
+      ( "Phase 306.3 retention pins and finite retries"
+      , "infrastructure retries are bounded and a durable counter survives reconnection"
+      )
+    ,
+      ( "Phase 306.3 retention pins and finite retries"
+      , "a scientific refusal blocks admission and is never retried"
+      )
+    ,
+      ( "Phase 306.4 crash recovery without seed splicing"
+      , "only whole verified rows are imported and unfinished rows rerun in full"
+      )
+    ,
+      ( "Phase 306.4 crash recovery without seed splicing"
+      , "a missing or altered retained object sends the row to a full rerun"
+      )
+    ,
+      ( "Phase 306.4 crash recovery without seed splicing"
+      , "a foreign manifest cannot be recovered under this authority"
+      )
+    ,
+      ( "Phase 306.4 crash recovery without seed splicing"
+      , "a gapped duplicated or reordered attempt history is refused"
+      )
+    ,
+      ( "Phase 306.4 crash recovery without seed splicing"
+      , "seeds from two attempts cannot be spliced into one sealed row"
+      )
+    ,
+      ( "Phase 306.4 crash recovery without seed splicing"
+      , "an abandoned attempt followed by a full sealed rerun is imported"
+      )
     ]
 
 -- | Partial registered full-stanza catalogue. Missing cases remain explicit in
@@ -13147,6 +13396,7 @@ registeredObservedAssertionCatalogue =
     <> reviewedLiveIntegrationAssertionCatalogue
     <> reviewedTuningLiveAssertionCatalogue
     <> reviewedSupervisedReadinessLiveCatalogue
+    <> reviewedOnPolicyReadinessCatalogue
     <> reviewedDocumentationAssertionCatalogue
     <> reviewedProcessFamilyAssertionCatalogue
     <> reviewedCheckpointFormatAssertionCatalogue
@@ -13576,7 +13826,7 @@ judgeTransferredFoundationWith routes results = fmap judge routes
 plannedTransferredCatalogue :: [(AssertionAssignment, [Text])]
 plannedTransferredCatalogue =
   fmap
-    implementedSupervisedReadiness
+    (implementedOnPolicyReadiness . implementedSupervisedReadiness)
     ( plannedGovernedAuthorityCatalogue
         <> plannedPortablePathCatalogue
         <> plannedProcessAggregateCatalogue
@@ -13621,6 +13871,45 @@ implementedSupervisedReadiness original@(assignment, _)
                , "245.2.remaining.failures.3032"
                , "278.1.rem.supervised-row"
                , "278.1.rem.cifar-readiness"
+               ] =
+        JitmlIntegration
+    | otherwise = JitmlUnit
+
+-- Real on-policy rows remain distinct from hermetic numerical controls. The
+-- sprint gate independently requires unit, canonical, device and all-row scopes.
+implementedOnPolicyReadiness :: (AssertionAssignment, [Text]) -> (AssertionAssignment, [Text])
+implementedOnPolicyReadiness original@(assignment, _)
+  | assertionOwner assignment /= "304.1" = original
+  | otherwise = case [ scope
+                     | scope <- selectionScopes
+                     , selectionScopeSprint scope == "304.1"
+                     , selectionScopeGate scope == gate
+                     ] of
+      [scope] ->
+        ( assignment
+            { assertionClass =
+                if gate `elem` [JitmlIntegration, JitmlBackends] then LaneAssertion else HermeticAssertion
+            , assertionInputs =
+                if gate `elem` [JitmlIntegration, JitmlBackends]
+                  then [RuntimeInput LinuxCPU "on-policy:actual-readiness" "candidate"]
+                  else [FixtureInput "on-policy:independent-controls" "candidate"]
+            , assertionTranscript = SelectedAssertion gate LinuxCPU (selectionScopeOption scope)
+            }
+        , fmap (Text.intercalate ".") (selectionScopeCases scope)
+        )
+      _ -> original
+ where
+  gate
+    | assertionIdentity assignment `elem` ["278.1.trpo.fisher-cpu", "278.1.on-policy.evaluation-cpu"] =
+        JitmlBackends
+    | assertionIdentity assignment == "249.2.p1.v3.impact" = JitmlRlCanonicals
+    | assertionIdentity assignment
+        `elem` [ "249.2.v1.on-policy"
+               , "249.2.d1.on-policy"
+               , "249.2.p1.v2.cohorts"
+               , "249.2.p1.v4.rows"
+               , "249.2.cross.scoped.3041"
+               , "278.1.rem.rl-on-policy"
                ] =
         JitmlIntegration
     | otherwise = JitmlUnit
@@ -14006,7 +14295,8 @@ plannedSequenceReadinessCatalogue = fmap build rows
   build (identity, owner, kind, substrate, runtimes, (executable, arguments), statement) =
     let group = "Phase " <> owner <> " " <> identity
         implementedScope = case [ scope
-                                | owner `elem` ["303.1", "304.1", "304.2", "304.3"]
+                                | owner
+                                    `elem` ["303.1", "304.1", "304.2", "304.3", "305.1", "305.2", "306.1", "306.2", "306.3", "306.4"]
                                 , scope <- selectionScopes
                                 , selectionScopeSprint scope == owner
                                 ] of
@@ -20395,11 +20685,11 @@ plannedTransferInventoryProblems routes inventory =
   selectionProblems (assignment, names) = case assertionTranscript assignment of
     FullAssertion gate LinuxCPU -> compareCases gate id
     SelectedAssertion gate LinuxCPU _
-      | assertionOwner assignment == "303.2"
+      | requiresRegisteredReadinessScope assignment
       , Just scope <- registeredReadinessScope assignment
       , Just literals <- readinessScopeLiterals scope ->
           compareCases gate (filter (\name -> any (`Text.isInfixOf` name) literals))
-      | assertionOwner assignment == "303.2" ->
+      | requiresRegisteredReadinessScope assignment ->
           [assertionIdentity assignment <> ": readiness selector is not its registered literal scope"]
       | Just (_, patternText) <- plannedLiteralSelector assignment ->
           compareCases gate (filter (Text.isInfixOf patternText))
@@ -20475,14 +20765,14 @@ plannedTransferEntryProblems routes =
       | any (Text.null . Text.strip) names
       ]
     SelectedAssertion gate _ _
-      | assertionOwner assignment == "303.2"
+      | requiresRegisteredReadinessScope assignment
       , Just scope <- registeredReadinessScope assignment
       , Just literals <- readinessScopeLiterals scope ->
           [ assertionIdentity assignment <> ": readiness case set differs from its complete registered scope"
           | sort names /= sort (fmap (Text.intercalate ".") (selectionScopeCases scope))
           ]
             <> caseProblems gate (\name -> any (`Text.isInfixOf` name) literals)
-      | assertionOwner assignment == "303.2" ->
+      | requiresRegisteredReadinessScope assignment ->
           [assertionIdentity assignment <> ": readiness selector is not its registered literal scope"]
       | Just (literalGate, patternText) <- plannedLiteralSelector assignment ->
           caseProblems literalGate (Text.isInfixOf patternText)
@@ -20493,6 +20783,9 @@ plannedTransferEntryProblems routes =
       | name <- names
       , not ((renderValidationGate gate <> ".") `Text.isPrefixOf` name && matches name)
       ]
+
+requiresRegisteredReadinessScope :: AssertionAssignment -> Bool
+requiresRegisteredReadinessScope assignment = assertionOwner assignment `elem` ["303.2", "304.1"]
 
 registeredReadinessScope :: AssertionAssignment -> Maybe SelectionScope
 registeredReadinessScope assignment = case assertionTranscript assignment of
@@ -21293,6 +21586,12 @@ projectionBoundaryChain =
   , ("303.2", "304.1")
   , ("304.1", "304.2")
   , ("304.2", "304.3")
+  , ("304.3", "305.1")
+  , ("305.1", "305.2")
+  , ("305.2", "306.1")
+  , ("306.1", "306.2")
+  , ("306.2", "306.3")
+  , ("306.3", "306.4")
   ]
 
 -- | Duplicate or missing projections fail closed at the current boundary.

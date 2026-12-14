@@ -12,6 +12,7 @@ module JitML.RL.NativeReturnReferences
   , NativeReturnReferenceObservation (..)
   , NativeReturnReferenceSet (..)
   , nativeReturnReferenceContract
+  , keyDoorGridReturnTerminationContract
   , mkCanonicalNativeReturnSpec
   , canonicalNativeReturnSpec
   , allCanonicalNativeReturnSpecs
@@ -23,6 +24,8 @@ module JitML.RL.NativeReturnReferences
   , nativeReturnSpecSchedule
   , nativeReturnSpecEpisodeCount
   , nativeReturnSpecHorizon
+  , nativeReturnSpecEvaluationHorizon
+  , nativeReturnEpisodeComplete
   , nativeReturnSpecObservationSize
   , nativeReturnSpecDomain
   , nativeReturnControllerId
@@ -54,6 +57,9 @@ import JitML.Training.Budget
 
 nativeReturnReferenceContract :: Text
 nativeReturnReferenceContract = "native-return-fixed-action-references-v1"
+
+keyDoorGridReturnTerminationContract :: Text
+keyDoorGridReturnTerminationContract = "key-door-grid-physical-return-termination-v1"
 
 data NativeReturnDomain
   = NativeUnmaskedDiscrete !Int
@@ -208,6 +214,22 @@ nativeReturnSpecEpisodeCount :: NativeReturnReferenceSpec -> Int
 nativeReturnSpecEpisodeCount (NativeReturnReferenceSpec _ _ _ count _ _ _) = count
 nativeReturnSpecHorizon :: NativeReturnReferenceSpec -> Int
 nativeReturnSpecHorizon (NativeReturnReferenceSpec _ _ _ _ horizon _ _) = horizon
+
+-- The configured training horizon and the simulator's own stop are both
+-- binding. KeyDoorGrid ends at its simulator step limit inside the outer
+-- evaluation schedule.
+nativeReturnSpecEvaluationHorizon :: NativeReturnReferenceSpec -> Int
+nativeReturnSpecEvaluationHorizon spec
+  | nativeReturnSpecEnvironment spec == Sim.envName Sim.keyDoorGridEnvironment =
+      min (nativeReturnSpecHorizon spec) (Sim.envMaxEpisodeSteps Sim.keyDoorGridEnvironment)
+  | otherwise = nativeReturnSpecHorizon spec
+
+nativeReturnEpisodeComplete :: NativeReturnReferenceSpec -> Int -> Bool -> Bool
+nativeReturnEpisodeComplete spec steps terminated =
+  steps > 0 && steps <= horizon && (terminated || steps == horizon)
+ where
+  horizon = nativeReturnSpecEvaluationHorizon spec
+
 nativeReturnSpecObservationSize :: NativeReturnReferenceSpec -> Int
 nativeReturnSpecObservationSize (NativeReturnReferenceSpec _ _ _ _ _ width _) = width
 nativeReturnSpecDomain :: NativeReturnReferenceSpec -> NativeReturnDomain
@@ -305,7 +327,7 @@ evaluateDiscreteReference env count horizon controller = do
             (Sim.envObservationSize env)
             (Sim.renderObservation (Sim.envRenderFrame env (Sim.simStepState result)))
           if Sim.simStepDone result
-            then Right (NativeReturnEpisode index reward' steps' True)
+            then Right (NativeReturnEpisode index reward' steps' (Sim.simStepTerminated result))
             else loop (Sim.simStepState result) steps' reward'
 
 evaluateContinuousReference
@@ -362,7 +384,7 @@ evaluateCanonicalNativeReturnReferences spec = do
     "native return reference specification is not the current canonical descriptor"
   let environment = nativeReturnSpecEnvironment spec
       count = nativeReturnSpecEpisodeCount spec
-      horizon = nativeReturnSpecHorizon spec
+      horizon = nativeReturnSpecEvaluationHorizon spec
   references <- case nativeReturnSpecDomain spec of
     NativeContinuous {} -> do
       wrapped <-
