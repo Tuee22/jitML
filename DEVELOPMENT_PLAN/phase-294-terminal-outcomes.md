@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 295.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current candidate.** The prerequisite evidence is awaiting reissue on the changed executable source. Revalidate this phase in sprint order once its predecessor closes. The host repair belongs to [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 295.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 295.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -91,7 +93,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 294.1: Typed primary/cleanup outcomes
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Sub/TerminalOutcome.hs`, `test/unit/TerminalOutcomeControls.hs`.
 **Docs to update**: `phase-294-terminal-outcomes.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `293.2`.
@@ -125,11 +127,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 293.2, reissue the typed primary and cleanup outcome evidence on the current source.
 
 ## Sprint 294.2: Reader failure and terminal receipt controls
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Sub/TerminalOutcome.hs`, `test/unit/TerminalOutcomeControls.hs`.
 **Docs to update**: `phase-294-terminal-outcomes.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `294.1`.
@@ -163,7 +165,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 294.1, reissue reader failure and terminal-receipt controls before 295.1 opens.
 
 ## Planned independently listed controls
 

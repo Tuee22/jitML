@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 299.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** Generic dispatch consumes a reservation from the physical host. Recheck the generation and the actual bounded family before release to the workload.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 299.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 299.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -130,7 +133,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 298.1: Resource-aware generic dispatch
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Plan/NativeDispatch.hs` binds admitted placement, exact handles and resource enforcement; `test/unit/DispatchControls.hs` owns the four selectable controls.
 **Docs to update**: `phase-298-portable-workload-placement.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `297.2`.
@@ -164,11 +167,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Pass the current-source dispatch controls. Demonstrate that an admitted generation and family survive placement and a mismatched grant refuses dispatch.
 
 ## Sprint 298.2: Portable cancellation integration; apple real runtime deferred to apple engineering phase
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Plan/NativeDispatch.hs` routes cancellation through the exact owned-handle resolver and retains terminal identity; `test/unit/CancellationControls.hs` owns four real-process integration controls.
 **Docs to update**: `phase-298-portable-workload-placement.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `298.1`.
@@ -202,7 +205,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Revalidate portable cancellation against the admitted family and actual stop. The native Metal adapter remains with 319.1.
 
 ## Platform acceptance partition
 

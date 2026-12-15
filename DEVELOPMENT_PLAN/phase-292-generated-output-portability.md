@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 293.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current candidate.** The prerequisite evidence is awaiting reissue on the changed executable source. Revalidate this phase in sprint order once its predecessor closes. The host repair belongs to [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 293.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 293.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -99,7 +101,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 292.1: Complete generated producer and root inventory
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `JitML.Generated.Producers`, the observed variants of runtime-source, cache-manifest, checkpoint-object, validation/sidecar, filesystem-MinIO and generated-source writers, and `test/unit/GeneratedProducerControls.hs` through the existing selectable inventory controls.
 **Docs to update**: `phase-292-generated-output-portability.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `291.3`.
@@ -133,11 +135,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 291.3, reissue the existing producer and root inventory selection on the current source.
 
 ## Sprint 292.2: Portable layouts, budgets and early refusal
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `bootstrap/check-generated-paths.py`, `bootstrap/capture-path-controls.py`, `test/unit/generated_path_guard_test.py`, `test/unit/path_capture_test.py`, `test/unit/Main.hs`.
 **Docs to update**: `phase-292-generated-output-portability.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `292.1`.
@@ -171,11 +173,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 292.1, reissue the portable-path, budget and early-refusal evidence on the current source.
 
 ## Sprint 292.3: Portability boundary declaration and venue readiness
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Docs/Check.hs`, `test/unit/Main.hs`, `AGENTS.md`, `CLAUDE.md`.
 **Docs to update**: `phase-292-generated-output-portability.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `292.2`.
@@ -210,7 +212,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 292.2, reissue venue-readiness and portability-boundary evidence on the current source.
 
 ## Required inherited detail
 

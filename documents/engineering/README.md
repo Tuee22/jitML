@@ -51,9 +51,9 @@ contracts do not claim an implemented runner or replace supported CLI behavior.
 | [pulsar_ml_workflow.md](pulsar_ml_workflow.md) | Contract shared verbatim with the `infernix` sister project: the three-role split (Engine / Coordinator / Webapp), the derived topic algebra, the `Work*` envelope family covering training and inference, the artifact + `.ready` readiness contract, the websocket snapshot/patch surface, the coordination primitives, and its recorded phasing boundary; jitML execution order is owned by the development-plan standards |
 
 The formerly indexed `shared_host_resource_protocol.md` is absent and supplies
-no verified grant or lock contract. Resource coordination is specified in
-[execution resources](execution_resources.md) with its implementation boundary;
-recovery of a sibling protocol requires explicit ownership and validation.
+no verified grant or lock contract. The proposed host admission requires
+explicit ownership, a versioned installation and real participating launchers.
+[Shared host admission](execution_resources.md#shared-host-admission)
 
 Each doc carries the standard `**Status**` / `**Supersedes**` / `**Referenced
 by**` / `**Generated sections**:` / `> **Purpose**:` block per

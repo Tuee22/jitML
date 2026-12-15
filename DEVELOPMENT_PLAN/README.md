@@ -23,17 +23,25 @@ maintenance rules that govern this plan suite.
 **Implementation and qualification remain open.** The status-truth defect
 reopened [Sprint 43.1](phase-43-live-cluster-lifecycle-and-publication-truth.md#reopened-finding),
 which was corrected and revalidated on Linux CPU. Execute **290–338** in numerical
-order. **Current implementation work**: Sprint 304.1 implements separately typed A2C RMSProp with a fixed 0.5 mean-gradient norm bound. Source `7f065da1…` passed the all-component warning-as-error build, 25 owned controls, 142 shared controls, four canonical controls and actual A2C/LunarLander publication/physical replay (whole-five median and fixed served seed `259.2811`, floor `140`). Complete sprint and candidate-source inventory/status/quality acceptance remain open; the 290.3 source boundary requires fresh source-bound evidence. The next implementation separately versions the KeyDoorGrid first-visit/fade and mountain-car entropy trials, and registers the complete four-gate readiness conjunction. Its build and actual-row acceptance are pending. All prior results below retain their original source. No prototype is qualification or phase closure.
+order.
 
-**Current candidate validation**: Last validated candidate `2d24fcd3…` passed the full warning-as-error build and lossless inventory capture (7,500 actual cases across ten stanzas). Phases 290–303 passed owned controls, typed status, unchanged-source full quality and final documentation. The typed frontier is 304.1. Both affected supervised rows passed all five prescribed outcomes and exact Store/serving replay on this candidate; this is engineering readiness, not sealed qualification. Earlier failures and other-source receipts retain their actual scopes.
-[Sprint 304.1](phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort)
-retains direct Linux CPU publication passes for PPO and MaskablePPO KeyDoorGrid.
-Three unresolved on-policy rows and the full readiness gate remain open.
-The `c8853c51…` records retain nine passing Phase 305 controls and 24 passing
-Phase 306 controls at their original source and scope.
-The [ordered plan](ordered-execution-plan.md) defines the complete sequence and the
-[transfer register](ordered-plan-transfers.md) preserves original ownership.
-Earlier prefixes remain source-bound; current candidate validation resumes at the derived frontier.
+**First executable gate is 290.3.** On `0a8e4ba0…`, `jitml docs status`
+reports 2 Done, 1 Active and 138 Blocked. The bootstrap and numerical
+epochs at `4b68fc3d…` satisfy 290.1 and 290.2. The assertion inventory is
+stale. Reissue the inventory at 290.3 and the dependent evidence through 294. **The first host repair belongs to 295.1**, after 294.2.
+The Mac image-assembly incident
+reopened [host resource admission](phase-295-host-resource-admission.md).
+The 14 policy, 22 reader and five retirement controls remain evidence for their
+original Linux scopes. They cannot close shared-host admission. Implement the
+grant and its evidence gate, then the host reader (295.2) and actual two-project
+retirement (295.3). If implementation changes a source binding, reissue the
+affected prerequisite and downstream results in [numerical order](ordered-execution-plan.md).
+
+The retained `4b68fc3d…` projection reported 33 Done and first open 302.4;
+`2d24fcd3…` had reached 304.1. Neither projects the revised obligations.
+The approved RL schedule changed the source to `0a8e4ba0…`. Issue new
+`jitml docs status`, `jitml docs check` and `jitml check-code` results on
+the implementation candidate. [Evidence impact and consumers](ordered-plan-transfers.md#shared-host-admission-reopening)
 
 ## Validation Foundation Refactor
 
@@ -55,7 +63,7 @@ explicit source/reference-verified transfer completes.
 
 | Numerical phases | Stage | Closure boundary |
 |---|---|---|
-| 290–300 | Gate/catalogue, doctrine, portability, processes/resources and realness | Owned hermetic controls plus bounded real observations; no future campaign inputs |
+| 290–300 | Gate/catalogue, doctrine, portability, processes/resources and realness | Owned hermetic controls plus bounded real observations. Phase 295 also uses the Apple Silicon Mac for host arbitration; no future campaign inputs |
 | 301–305 | Prospective criteria, tuning, SL/RL and arena readiness | All known failures and affected shared paths; no threshold fitting or hidden retries |
 | 306–317 | Campaign, report/browser/issuer, adversarial and all final consumer machinery | Independent authenticated fixtures and actual observation producers; all schema/source edits before freeze |
 | 318 | NVIDIA engineering/readiness | Real NVIDIA Linux + CPU; a VirtualBox CPU VM cannot satisfy it |

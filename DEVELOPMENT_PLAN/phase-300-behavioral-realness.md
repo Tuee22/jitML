@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 301.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** The realness controls keep their original predicates. A resource refusal is an infrastructure outcome.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 301.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -120,7 +123,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 300.1: Renamed fake negatives and weight-dependent positives
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Product/Realness.hs` and `test/unit/RealnessControls.hs`, using the production Store, served-metric and device-witness boundaries.
 **Docs to update**: `phase-300-behavioral-realness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `299.3`.
@@ -154,11 +157,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue the renamed-negative and weight-dependent-positive controls on the candidate.
 
 ## Sprint 300.2: Indirection/alias/import and completion authority controls
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Product/Realness.hs` and `test/unit/RealnessControls.hs`, using the production Store, served-metric and device-witness boundaries.
 **Docs to update**: `phase-300-behavioral-realness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `300.1`.
@@ -195,7 +198,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue the alias, import and completion-authority controls on the candidate.
 
 ## Required inherited detail
 

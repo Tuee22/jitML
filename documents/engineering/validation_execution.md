@@ -81,6 +81,15 @@ owners. VM start and stop remain explicit operator actions.
 
 ## Target Owner and Observer Boundary
 
+**Shared-host target.** The execution manifest carries the host grant generation,
+policy, verified family and operation deadline through the existing supervisor.
+The host grant precedes explicit VM start or heavy dispatch. Nested observations
+and client reconnections consume the existing turn. On cancellation, reader loss
+or owner death, preserve both the primary failure and the verified cleanup result,
+including outstanding daemon work. Close the turn only after the host reconciles
+ownership. A guard refusal, timeout or interrupted run is an infrastructure
+outcome. [Host resource contract](execution_resources.md#shared-host-admission)
+
 One maintained implementation owns the campaign's validated process identities,
 launch, resource admission, cancellation, bounded capture, deadlines, terminal
 receipts and preservation. Attempt directories under ignored `.build/` hold

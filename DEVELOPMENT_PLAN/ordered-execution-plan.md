@@ -13,14 +13,19 @@ The status-truth defect reopened [Sprint 43.1](phase-43-live-cluster-lifecycle-a
 that owner has been corrected and revalidated. Resume phases **290–338**. Other
 phases **1–289** remain historical planning/evidence records with explicit
 ownership transfers. Supersession changes current ownership, not software
-completion. **Current implementation work**: Sprint 304.1 implements separately typed A2C RMSProp with a fixed 0.5 mean-gradient norm bound. Source `7f065da1…` passed the all-component warning-as-error build, 25 owned controls, 142 shared controls, four canonical controls and actual A2C/LunarLander publication/physical replay (whole-five median and fixed served seed `259.2811`, floor `140`). Complete sprint and candidate-source inventory/status/quality acceptance remain open; the 290.3 source boundary requires fresh source-bound evidence. The next implementation separately versions the KeyDoorGrid first-visit/fade and mountain-car entropy trials, and registers the complete four-gate readiness conjunction. Its build and actual-row acceptance are pending. All prior results below retain their original source. No prototype is qualification or phase closure.
+completion.
 
-**Current candidate validation**: Last validated candidate `2d24fcd3…` passed the full warning-as-error build and lossless inventory capture (7,500 actual cases across ten stanzas). Phases 290–303 passed owned controls, typed status, unchanged-source full quality and final documentation. The typed frontier is 304.1. Both affected supervised rows passed all five prescribed outcomes and exact Store/serving replay on this candidate; this is engineering readiness, not sealed qualification. Earlier failures and other-source receipts retain their actual scopes.
-[Sprint 304.1](phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort)
-retains direct Linux CPU publication passes for PPO and MaskablePPO KeyDoorGrid.
-Three unresolved on-policy rows and the full readiness gate remain open.
-The `c8853c51…` records retain nine passing Phase 305 controls and 24 passing
-Phase 306 controls at their original source and scope.
+**Revalidation starts at 290.3.** The executable accepts the existing 290.1
+and 290.2 receipt epochs. Recapture the assertion inventory and run the
+dependent gates through 294 against the current source. The first change to the resource contract belongs to 295.1
+after 294.2 closes. The resource foundation reopens at
+its three existing sprint IDs. 295.1 owns atomic pre-start admission and
+capacity accounting, 295.2 owns actual Darwin observations and shadow replay,
+and 295.3 owns real cross-project dispatch, retirement and policy activation.
+296.1 then consumes the closed foundation. No phase is renumbered. The
+earlier Linux results are retained at their original sources. The older typed
+frontiers at 302.4 and 304.1 cannot admit the expanded host obligation.
+[Revalidation order and evidence impact](ordered-plan-transfers.md#shared-host-admission-reopening)
 
 ## Validation contract
 
@@ -29,7 +34,7 @@ Phase 306 controls at their original source and scope.
 3. Later phases extend completed contracts and execute predeclared acceptance. They cannot undo an earlier promise or quietly change its schemas, CLI, evidence, criteria or semantics. A discovered defect reopens the earliest affected owner and explicitly invalidates dependent results before work resumes.
 4. Phases 290–319 implement all producers, consumer/issuer/browser/report/aggregate/closure/status machinery and fixture controls. Phase 320 freezes one common source/criterion/recipe/policy epoch with predeclared per-lane build/toolchain requirements and immutable lane executable seals. Phases 321–338 produce and admit evidence without executable-source/schema/recipe edits. A needed fix returns to its engineering owner and creates a new epoch; it cannot preserve stale lane qualifications.
 5. Each phase requires linux-cpu and at most one additional specific OS/device profile. CPU aggregation reads retained hardware records without launching either accelerator. Hardware-specific phases include their own CPU support, never the other device's tests.
-6. Linux CPU validation may run on native Linux, the admitted Linux container/VM, or a dedicated right-sized VirtualBox VM with Docker, Kind and needed Linux dependencies, the host repository shared into it, and no NVIDIA execution. The VirtualBox VM is an execution venue for linux-cpu, not a CUDA lane. No Windows host-filesystem portability proof is required (retired 2026-11-19); the first specific-host wall is the NVIDIA phase 318.
+6. Linux CPU validation may run on native Linux, the admitted Linux container/VM, or a dedicated right-sized VirtualBox VM with Docker, Kind and needed Linux dependencies, the host repository shared into it, and no NVIDIA execution. The VirtualBox VM is an execution venue for linux-cpu, not a CUDA lane. No Windows host-filesystem portability proof is required (retired 2026-11-19); Phase 295 requires the macOS Apple Silicon host for host arbitration. The first NVIDIA device gate remains 318 and the Metal device gate remains 319.
 7. Sprint packages target 2–4 engineer-days, separately budgeting compute. Scientific qualification uses fixed groups of at most four whole row cohorts in canonical order. Split excessive scope prospectively, never science or its assertions. Qualification preserves all 55 rows and all prescribed seeds.
 8. Phase 290 implements scoped gate projection and source-catalogue migration before any successor uses it. Current source checks still reflect the old catalogue. Documentation structural validation can establish this plan's consistency; it cannot claim software, full docs/check-code, CUDA, Metal or qualification passes.
 
@@ -42,7 +47,7 @@ Phase 306 controls at their original source and scope.
 | [292](phase-292-generated-output-portability.md) | Generated output portability | linux-cpu | 292.1–292.3 | Engineering |
 | [293](phase-293-owned-process-families.md) | Owned process families | linux-cpu | 293.1–293.2 | Engineering |
 | [294](phase-294-terminal-outcomes.md) | Terminal outcomes | linux-cpu | 294.1–294.2 | Engineering |
-| [295](phase-295-host-resource-admission.md) | Host resource admission | linux-cpu | 295.1–295.3 | Engineering |
+| [295](phase-295-host-resource-admission.md) | Host resource admission | macos+linux-cpu | 295.1–295.3 | Engineering |
 | [296](phase-296-lifecycle-preservation.md) | Lifecycle preservation | linux-cpu | 296.1–296.2 | Engineering |
 | [297](phase-297-node-pod-fit.md) | Node pod fit | linux-cpu | 297.1–297.2 | Engineering |
 | [298](phase-298-portable-workload-placement.md) | Portable workload placement | linux-cpu | 298.1–298.2 | Engineering |

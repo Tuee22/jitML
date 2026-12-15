@@ -24,6 +24,12 @@ do not constrain native Haskell/Metal processes, a separate image builder or an
 interactive terminal client. Personal host guards are external emergency tools,
 not repository qualification evidence.
 
+The common admission code observes Linux cgroups and procfs. On macOS, the
+maintained VM probes enforce their own reserves. Local operators also use
+absolute host swap occupancy. These paths do not exchange a host reservation
+with other projects. Darwin manages a single swap pool. Guest swap limits
+constrain guest processes and provide no per-project allowance on the Mac.
+
 The generic dispatch API in `JitML.Plan.NativeDispatch`, owned by
 [Phase 298](../../DEVELOPMENT_PLAN/phase-298-portable-workload-placement.md), binds
 the workload/device, source identity, admitted token, policy, exact owned family
@@ -46,7 +52,10 @@ be positive and no greater than the admitted row deadline; a shorter outer
 watch is refused. This runtime boundary is described in
 [validation execution](validation_execution.md#diagnostic-supervision-boundary).
 
-**Target.** The unified admission, whole-family supervision and failure controls
+**Target.** [Host resource admission](../../DEVELOPMENT_PLAN/phase-295-host-resource-admission.md)
+owns the shared grant, Darwin observations and witnessed retirement at the Mac
+operator boundary. Native device dispatch consumes that contract at its platform
+owner. The original unified admission, whole-family supervision and failure controls
 below are obligations of reopened [Phase 29](../../DEVELOPMENT_PLAN/phase-29-dhall-cluster-resource-profile-kind-node-cap-and-host-ram-pr.md),
 [Phase 43](../../DEVELOPMENT_PLAN/phase-43-live-cluster-lifecycle-and-publication-truth.md),
 [Phase 51](../../DEVELOPMENT_PLAN/phase-51-per-pod-resource-limits-and-right-sized-replicas-from-the-dh.md),
@@ -69,6 +78,44 @@ No absent shared protocol or unverified lock mechanism supplies admission.
 Cross-project coordination requires an implemented, versioned protocol with
 explicit participants and verified ownership; until then the operator refuses
 incompatible heavy work instead of assuming another project has reserved space.
+
+### Shared host admission
+
+**Target.** Participating launchers use one host-native arbiter, policy version
+and local state directory installed by the host operator. The shared implementation
+belongs in the HostBootstrap host layer. jitML owns its consumer, observations
+and admission evidence. Its operators and the HostBootstrap gate and publish
+launchers use the same installation. A returning
+participant registers before it can rely on a turn. The VM start remains an
+explicit operator action. Queries, queued requests and recovery have no start
+authority.
+
+Admission checks two budgets. At the host, the sum of running and starting VM
+ceilings, newly requested VM ceilings, native work, host-side overhead, and the
+OS and emergency reserve must fit physical RAM. Count each VM once. Inside it,
+fit nodes, daemon, builder, client and overlapping helpers into its ceiling.
+Sample host counters before querying guests. Reconcile named Colima profiles,
+standalone and alternate-home Lima guests, VZ instances and native families.
+Unknown ownership or unbounded demand refuses a grant. Charge a known
+nonparticipant in full and require its owner's handoff if the fit assumes it
+will stay light. Guest free memory and host CPU idleness release no reservation.
+
+Under a short lock on a stable host inode, reconcile capacity and publish the
+reservation before an explicit launch. Mark the lock descriptor close-on-exec
+and update separate state atomically. The manifest identifies project, operation,
+generation, boot, policy, VM/provider/context or native family, and ceilings.
+Verify actual identity and limits again before dispatch. A start request in
+Linux goes through its host launcher. Standing guest RAM stays charged after
+its launcher exits. On owner loss, partial start, reboot or failed cleanup,
+reconcile boot, PID and start identity, provider state and outstanding work.
+An uncertain release stays charged. Only an owner with verified identities
+may retire its family.
+
+Serve one finite heavy operation per turn in FIFO project order, with at most
+one pending ticket per project. Nested helpers use the parent's allowance.
+At a job boundary a waiting peer precedes the previous owner's next heavy job.
+Cancellation withdraws its ticket. A refusal identifies the holder, requested
+and available capacity, failing predicate or reader, and release condition.
 
 ## Target Admission Contract
 
@@ -96,6 +143,26 @@ must expose and apply its own runtime cap; the heap cap supplements whole-proces
 measurement rather than replacing it. Unbounded diagnostics are refused.
 
 ## Measurement Semantics
+
+**Darwin target.** Record boot identity, monotonic observation time, kernel
+pressure level, free indicator, compressor pages, page size and cumulative
+swap-ins/outs from the host, swap bytes used/total and free disk on the relevant
+volume. Gross write bytes equal the change in `vm_stat` Swapouts times its
+reported page size over a continuous same-boot interval. Occupancy can fall
+while writes rise. None of these counters identifies a page's project. Treat
+missing, reset, stale or malformed observations as incomplete. Run the fast
+host sampler independently of slow guest-disk probes.
+
+Pressure warnings, active paging, inadequate fit or disk reserve refuse a
+start. Measure compressor growth, uncertainty and maximum sample-plus-retire
+latency before admitting a burst-prone step. During a grant, new writes or
+pressure/reserve failure close admission and trigger bounded owned retirement.
+A distinct reader failure retains its own cause. The host incident record
+survives job boundaries. A quiet residual can clear the occupancy predicate
+only under a prospectively adopted policy with a measured emergency ceiling,
+continuous quiet window and all other reserves passing. Repeated trips require
+a revised fit or owner review. The existing absolute guard governs shadow
+evaluation and is the rollback policy. [Rollout and incident controls](../../DEVELOPMENT_PLAN/phase-295-host-resource-admission.md#host-swap-evidence-and-policy-trials)
 
 Measurements name the API/counter, units, timestamp, scope and uncertainty.
 RSS, live Haskell heap, physical footprint and compressed accounting are

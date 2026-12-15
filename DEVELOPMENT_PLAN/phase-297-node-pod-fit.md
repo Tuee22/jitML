@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 298.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** Keep the original cluster admission, node observations, cgroup verification and disk/swap reserve thresholds. Reuse retained probe evidence only if its producer and inputs still match.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 298.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 298.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -144,7 +147,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 297.1: Generated node/pod arithmetic
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `ResourceBudget`, `ResourceNodes`, `ResourcePods` and `ResourceRuntime` implement profile arithmetic and runtime admission; `NodePodFitControls` owns the arithmetic cases. `KindObservationReceipt`, `ClusterObservationControls` and the explicit `bootstrap/vm-cluster-probe.sh` producer own the live receipt contract. The current v2 normal and injected-node receipts passed the owned controls and the settled container quality gate. Final documentation alignment is checked before Phase 298.
 **Docs to update**: `phase-297-node-pod-fit.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `296.2`.
@@ -178,11 +181,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue the generated node/pod arithmetic selection on the candidate. Preserve all node, client and helper budgets.
 
 ## Sprint 297.2: Effective limits and overlap controls
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `ResourceBudget`, `ResourceNodes`, `ResourcePods` and `ResourceRuntime` implement profile arithmetic and runtime admission; `NodePodFitControls` owns the arithmetic cases. `KindObservationReceipt`, `ClusterObservationControls` and the explicit `bootstrap/vm-cluster-probe.sh` producer own the live receipt contract. The current v2 normal and injected-node receipts passed the owned controls and the settled container quality gate. Final documentation alignment is checked before Phase 298.
 **Docs to update**: `phase-297-node-pod-fit.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `297.1`.
@@ -202,6 +205,8 @@ Implement and verify effective limits and overlap controls, preserving all earli
 
 ### Validation
 
+Preserve the dedicated probe’s allocation-aware pre-start reserve, 1 GiB occupancy cutoff and effective node/guest limits. A valid outer grant cannot override a failed inner reserve. The Linux CPU acceptance still runs at an admitted Linux venue.
+
 **Required result:** Resource drift and failed/incomplete reserve observations block work; declared YAML alone cannot pass.
 
 1. Run the owned selectable hermetic controls and bounded real runtime observations on the declared hardware, after publishing their exact inventory and selectors in the existing command machinery.
@@ -216,7 +221,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Verify effective node, client and helper limits, their overlap and the original probe reserve failures on that candidate.
 
 ## Platform acceptance partition
 

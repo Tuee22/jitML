@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, the full warning-as-error build,
+**Current candidate.** On `0a8e4ba0…`, the executable accepts the internally consistent `4b68fc3d…` bootstrap and numerical receipt epochs. It projects 290.1 and 290.2 Done. Sprint 290.3 is Active because the assertion and foundation inventories are bound to the prior source. Reissue their existing selections and bindings on the candidate before 291.1. The host repair belongs to [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation**: On `2d24fcd3…`, the full warning-as-error build,
 targeted formatting/lint, actual 7,500-case inventory across ten stanzas, and all
 eight owned invocations (25 cases) passed. Twelve foundation/inventory artifacts
 are retained. Typed status derives 290.1–290.3 Done and the frontier at 291.1,
@@ -1160,7 +1162,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status and full current-source quality, including documentation validation, passed on `2d24fcd3…`.
+None. The five bootstrap invocations and their source-epoch binding satisfy this sprint in the current projection.
 
 ## Sprint 290.2: Numeric forward-edge and hardware checks
 
@@ -1216,11 +1218,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status and full current-source quality, including documentation validation, passed on `2d24fcd3…`.
+None. The numerical transcripts and their source-epoch binding satisfy this sprint in the current projection.
 
 ## Sprint 290.3: Scoped transcript obligations and baseline fixture classification
 
-**Status**: Done
+**Status**: Active
 **Blocked by**: Sprint `290.2`.
 **Implementation**: Planned targets: `src/JitML/Product/PlanDoc.hs`, `src/JitML/Product/PhaseStatus.hs`, `src/JitML/Docs/Check.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-290-ordered-plan-and-validation-foundation.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
@@ -2479,7 +2481,7 @@ sidecars. Phase 290.3 remains Active.
 
 ### Remaining Work
 
-None. Owned controls, typed status and full current-source quality, including documentation validation, passed on `2d24fcd3…`.
+After 290.2, recapture the exact current inventory, verify its existing ownership routes and publish the source-bound evidence.
 
 ### Retained scope and later owners
 

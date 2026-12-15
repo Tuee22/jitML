@@ -77,6 +77,13 @@ accounting. Helpers reserve space inside the client's existing slot; overlapping
 helpers cannot each claim the whole slot. Compiler scratch and archives use
 bounded disk-backed homes with separate disk-reserve checks.
 
+**Shared-host target.** The physical host reserves the full ceiling of each
+running or starting VM once. Nodes, clients, image builders and helpers must
+fit inside that VM. A completed client can release its heavy-work turn while a
+standing guest continues to consume its host reservation. The owner verifies
+the Docker endpoint, VM identity, and any outstanding daemon or helper work
+before release. [Host accounting and grant lifetime](execution_resources.md#shared-host-admission)
+
 The named VM is started and stopped as explicit operator steps. No implicit
 bootstrap/test/build VM start, boot/login activation or default-VM fallback is
 permitted. CPU quotas remain enforced; host idle percentage is diagnostic and

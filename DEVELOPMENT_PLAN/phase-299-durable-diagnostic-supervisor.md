@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 300.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** Preserve the primary failed sample and stop result when supervision crosses the host grant. An observer reconnect cannot extend the deadline or admit a second family.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 300.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -137,7 +140,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 299.1: Manifest and exclusive owner
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Sub/Supervisor.hs` and `test/unit/SupervisorControls.hs` implement the manifest, owner/handoff, independent watchdog, reconnect and controlled authority-loss boundary on top of `OwnedFamily`.
 **Docs to update**: `phase-299-durable-diagnostic-supervisor.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `298.2`.
@@ -171,11 +174,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Verify that a new observer or launcher cannot obtain a second owner or a fresh budget for admitted work.
 
 ## Sprint 299.2: Observer reconnect and bounded capture
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Sub/Supervisor.hs` and `test/unit/SupervisorControls.hs` implement the manifest, owner/handoff, independent watchdog, reconnect and controlled authority-loss boundary on top of `OwnedFamily`.
 **Docs to update**: `phase-299-durable-diagnostic-supervisor.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `299.1`.
@@ -209,11 +212,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue bounded capture and reconnect controls with the original task-specific deadline and host grant.
 
 ## Sprint 299.3: Safety-owner death and preservation
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Sub/Supervisor.hs` and `test/unit/SupervisorControls.hs` implement the manifest, owner/handoff, independent watchdog, reconnect and controlled authority-loss boundary on top of `OwnedFamily`.
 **Docs to update**: `phase-299-durable-diagnostic-supervisor.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `299.2`.
@@ -247,7 +250,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue safety-owner-death controls and preserve primary failure, incomplete readers and the actual terminal result.
 
 ## Platform acceptance partition
 

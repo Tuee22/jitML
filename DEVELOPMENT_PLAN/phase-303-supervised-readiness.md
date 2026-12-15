@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: Phases 290–302 passed their owned controls, typed status, full quality and final documentation on `2d24fcd3…` (661 source files; 7,500 observed cases across ten stanzas). Sprint 303.1 passed ten working-set controls, all seven fresh measurement reports and 104 shared-path regressions; held-out growth was 394,384,936 bytes against the unchanged 402,653,184-byte ceiling. Sprint 303.2 passed 114 unit controls in 1.24 seconds, five Tiny ImageNet ordering controls in 0.53 seconds, and both complete real affected-row integration cases in 28,766.00 seconds. Tiny ImageNet passed in 18,908.02 seconds and CIFAR-100 in 9,857.98 seconds. All ten prescribed outcomes, physical device artifacts, exact served-index-zero Store/qualification replay and detached-byte rejection were checked by the production integration tests and retained under ignored `.build/`. Current-source selection and artifact hashes were independently audited. Cleanup and explicit VM stop passed. Fresh typed status derives both sprints Done and frontier 304.1. Full quality passed on unchanged executable source. Final scoped documentation passed; Phase 303 is closed on this source. This is affected-row engineering readiness, not sealed campaign or full substrate qualification. The failed local image-pin preflight remains retained separately; it ran no training.
+**Current execution: Blocked.** Refresh the working-set and affected-row records on the final source, through the admitted launch path.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: Phases 290–302 passed their owned controls, typed status, full quality and final documentation on `2d24fcd3…` (661 source files; 7,500 observed cases across ten stanzas). Sprint 303.1 passed ten working-set controls, all seven fresh measurement reports and 104 shared-path regressions; held-out growth was 394,384,936 bytes against the unchanged 402,653,184-byte ceiling. Sprint 303.2 passed 114 unit controls in 1.24 seconds, five Tiny ImageNet ordering controls in 0.53 seconds, and both complete real affected-row integration cases in 28,766.00 seconds. Tiny ImageNet passed in 18,908.02 seconds and CIFAR-100 in 9,857.98 seconds. All ten prescribed outcomes, physical device artifacts, exact served-index-zero Store/qualification replay and detached-byte rejection were checked by the production integration tests and retained under ignored `.build/`. Current-source selection and artifact hashes were independently audited. Cleanup and explicit VM stop passed. Fresh typed status derives both sprints Done and frontier 304.1. Full quality passed on unchanged executable source. Final scoped documentation passed; Phase 303 is closed on this source. This is affected-row engineering readiness, not sealed campaign or full substrate qualification. The failed local image-pin preflight remains retained separately; it ran no training.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -53,7 +56,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 303.1: Working-set and allocation controls
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/SL/Architecture.hs`, `src/JitML/Product/ServedMetric.hs`, `src/JitML/Product/SupervisedQualification.hs`, `test/unit/SupervisedMemoryControls.hs`, `test/unit/SupervisedQualification.hs`, `src/JitML/Product/StatusLoader.hs`, `src/JitML/Product/ValidationRecord.hs`, and the existing scoped inventory/record machinery.
 **Docs to update**: `phase-303-supervised-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `302.4`.
@@ -84,11 +87,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. The ten owned controls, all seven measured reports, 104 affected shared-path regressions, typed status, unchanged-source full quality and scoped documentation gate passed on `2d24fcd3…`.
+Repeat the scoped working-set controls, seven measured reports and affected shared-path regressions under the candidate policy.
 
 ## Sprint 303.2: Targeted learning correction and affected-pass checks
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/SL/TrainingExecution.hs`, `src/JitML/Product/SupervisedQualification.hs`, `src/JitML/Product/SupervisedCohortPlan.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-303-supervised-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `303.1`.
@@ -119,7 +122,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. All three exact gates (114 unit controls, five ordering controls and two complete real affected-row cohorts), typed status, unchanged-source full quality and final scoped documentation passed on `2d24fcd3…`.
+Run the exact unit and ordering controls, both Tiny ImageNet and CIFAR-100 cohorts, all five prescribed outcomes per row and physical Store/serving replay on the final stamp.
 
 ## Required inherited detail
 

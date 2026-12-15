@@ -75,6 +75,11 @@ Implement and verify actual host Metal placement, admission and cancellation, pr
 
 ### Validation
 
+Launch native Metal work through the Phase 295 host grant, charging its native
+and GPU/unified-memory allowances beside standing guests. Exercise a valid
+dispatch, a missing/stale grant and an owned cancellation with unrelated work
+alive. Bind the actual device and bridge, independent of VM availability.
+
 **Required result:** A finite workload is placed on the actual Mac Metal host with observed native/VM aggregate admission and bounded owned cancellation; wrong residency, missing bridge/device or failed reserve readers refuses launch.
 
 1. Run the owned selectable hermetic controls and bounded real runtime observations on the declared hardware, after publishing their exact inventory and selectors in the existing command machinery.

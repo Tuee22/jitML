@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 302.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** The existing scientific criteria and seeds stay fixed. Record the operational policy version separately in candidate inputs.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 302.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -98,7 +101,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 301.1: Independent provenance and prospective policy
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Product/Prospective.hs` and `test/unit/ProspectiveControls.hs`, including the production criterion-file reader and independent review-method controls.
 **Docs to update**: `phase-301-prospective-criteria.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `300.2`.
@@ -134,11 +137,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue provenance and prospective-policy controls on the candidate with declared operational policy and unchanged scientific criteria.
 
 ## Sprint 301.2: Portable criterion-data/runtime layout
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Product/Prospective.hs` and `test/unit/ProspectiveControls.hs`, including the production criterion-file reader and independent review-method controls.
 **Docs to update**: `phase-301-prospective-criteria.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `301.1`.
@@ -172,11 +175,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Verify the existing portable criterion-data layout and runtime readers on the candidate.
 
 ## Sprint 301.3: Review method and tamper/source mismatch negatives
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Product/Prospective.hs` and `test/unit/ProspectiveControls.hs`, including the production criterion-file reader and independent review-method controls.
 **Docs to update**: `phase-301-prospective-criteria.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `301.2`.
@@ -210,7 +213,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue the existing review, tamper and source-mismatch controls on the candidate.
 
 ## Required inherited detail
 

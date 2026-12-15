@@ -7,9 +7,28 @@
 
 > **Purpose**: Preserve every reopened and unfinished legacy obligation while assigning engineering and actual-input acceptance to lower-first current owners.
 
-**Current implementation work**: Sprint 304.1 implements separately typed A2C RMSProp with a fixed 0.5 mean-gradient norm bound. Source `7f065da1…` passed the all-component warning-as-error build, 25 owned controls, 142 shared controls, four canonical controls and actual A2C/LunarLander publication/physical replay (whole-five median and fixed served seed `259.2811`, floor `140`). Complete sprint and candidate-source inventory/status/quality acceptance remain open; the 290.3 source boundary requires fresh source-bound evidence. The next implementation separately versions the KeyDoorGrid first-visit/fade and mountain-car entropy trials, and registers the complete four-gate readiness conjunction. Its build and actual-row acceptance are pending. All prior results below retain their original source. No prototype is qualification or phase closure.
+## Shared host admission reopening
 
-**Current candidate validation**: Last validated candidate `2d24fcd3…` passed the full warning-as-error build and lossless inventory capture (7,500 actual cases across ten stanzas). Phases 290–303 passed owned controls, typed status, unchanged-source full quality and final documentation. The typed frontier is 304.1. Both affected supervised rows passed all five prescribed outcomes and exact Store/serving replay on this candidate; this is engineering readiness, not sealed qualification. Earlier failures and other-source receipts retain their actual scopes.
+The outer pre-start and retirement duties inherited from 29.2 belong to
+[Phase 295](phase-295-host-resource-admission.md). December's incident disproved
+the inference from a local Linux policy pass to exclusive physical-host
+admission. The Linux controls themselves retain their results. These transfers
+make the new gates explicit before another current-source closure claim.
+
+| Owner | Required evidence or use | What can be reused |
+|---|---|---|
+| 290–294 | The current projection accepts the bootstrap and numerical epochs at 290.1–290.2. Recapture the assertion inventory at 290.3 and reissue dependent evidence under the existing source-binding rules. | Historical passes stay bound to their original candidate. An earlier owner never waits for the new Mac integration. |
+| 295.1 → 295.2 → 295.3 | First extend policy and status admission; then add Mac reader/replay evidence; then prove real mutual exclusion, fair handoff, retirement and rollback with jitML and HostBootstrap. Each owner registers its own new controls and producer-bound record before it can close. | Preserve `scoped-295-{1,2,3}-selection` and the manifest/readers/retirement records as evidence for the original fourteen, twenty-two and five controls. None witnesses the new outer grant. |
+| 296–297 | Preserve the original helper, restore, node-limit, disk and absolute-swap probe predicates. Run their owned selections against the repaired source in order. | Unchanged producer-bound receipts remain eligible only under existing digest and input checks. A changed producer or policy requires a fresh observation. |
+| 298–301 | Dispatch and diagnostic supervision carry the admitted generation, family, deadline and stop outcome. Realness and criteria keep their own exit predicates. | Prior local results retain scope. Refresh affected source-bound selections; never relabel a host refusal as a scientific result. |
+| 302.1–303.2 | Re-freeze the source-bound prefix in order. 302.4 proves the exact candidate image, full grid, restarts and readback. 303.2 reruns the two affected supervised cohorts and serving checks. | The live records on `2d24fcd3…` and the incomplete `4b68fc3d…` assembly cannot close the new candidate. Keep failure evidence and original row identities. |
+| 304.1 | Reconcile the approved one-row schedule, then apply the existing four-gate cohort rule to the final source. | Check the other nine rows against their actual source/recipe/criteria. Reissue wherever bindings differ; no automatic retry or promotion. |
+| 319.1 → 320 | Native Metal dispatch consumes the host grant. Freeze the tested adapter, policy and participant version with the common epoch. | A Linux-hosted fixture or a Mac VM orchestration proof cannot satisfy real Metal execution. Earlier hosts do not require the later device proof. |
+
+The fixed probes keep their safety contract. Under the installed legacy rule
+a fresh, passing swap value permits another admission check. Until the new
+protocol passes, obtain a compatible owner-coordinated window, use all existing
+reserves and keep VM starts explicit. No threshold waiter may start a job.
 
 ## Transfer semantics
 

@@ -102,6 +102,11 @@ Implement and verify close engineering inputs and seal the immutable candidate, 
 
 ### Deliverables
 
+- Seal the tested host policy version, participant/adapter identities, emergency
+  ceiling, observation/retirement bounds and grant-receipt schema with the
+  applicable execution profile. A policy change affecting admission reopens
+  its engineering owner and requires a new qualifying epoch.
+
 - Freeze the common source/criteria/build recipes/toolchain requirements and authorized immutable lane executable-seal slots.
 - Boundary: Common source epoch and lane slots.
 - Verify all earlier engineering, hardware-readiness and consumer/schema obligations are closed; bind exact common source, per-lane build recipes/toolchain requirements and authorized executable-seal slots, criterion reviews, row order, datasets and finite execution policy.

@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 297.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** Keep the original helper-only and dedicated probe reserve floors, exit handling and restored-data readback. A revised host grant is an outer precondition for a Mac launch.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 297.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 297.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -115,7 +118,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 296.1: Bounded image/snapshot helpers
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Cluster/HelperAdmission.hs`, `src/JitML/Cluster/VmLifecycleReceipt.hs`, `bootstrap/vm-lifecycle-probe.py`, and `test/unit/HelperAdmissionControls.hs`; the explicit operator wrapper is `bootstrap/vm-lifecycle-probe.sh`.
 **Docs to update**: `phase-296-lifecycle-preservation.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `295.3`.
@@ -149,11 +152,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Recheck the bounded image and snapshot helper inside the parent reservation and issue the candidate selection.
 
 ## Sprint 296.2: Controlled interruption and original-data readback
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Cluster/VmLifecycleReceipt.hs`, `bootstrap/vm-lifecycle-probe.py`, `bootstrap/test-vm-lifecycle-probe.py`, and `test/unit/VmLifecycleControls.hs`.
 **Docs to update**: `phase-296-lifecycle-preservation.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `296.1`.
@@ -173,6 +176,8 @@ Implement and verify controlled interruption and original-data readback, preserv
 
 ### Validation
 
+On a Mac-hosted run, verify the outer grant at the explicit operator boundary and retain the probe’s original 1 GiB occupancy cutoff, host/disk budget, helper identity and verified stop. A residual-swap exception cannot pass a failing probe.
+
 **Required result:** Original application data reads back after restore; partial/unproven preservation prevents destructive deletion and retains recovery data.
 
 1. Run the owned selectable hermetic controls and bounded real runtime observations on the declared hardware, after publishing their exact inventory and selectors in the existing command machinery.
@@ -187,7 +192,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Verify interruption, terminal cleanup and original-data readback; check retained receipts against the producer and inputs.
 
 ## Platform acceptance partition
 

@@ -11,14 +11,15 @@
 > drivers, the SL/RL/AlphaZero/tuning surfaces, the checkpoint format, the PureScript
 > frontend, and the Cabal test stanzas.
 
-**Current implementation work**: Sprint 304.1 implements separately typed A2C RMSProp with a fixed 0.5 mean-gradient norm bound. Source `7f065da1…` passed the all-component warning-as-error build, 25 owned controls, 142 shared controls, four canonical controls and actual A2C/LunarLander publication/physical replay (whole-five median and fixed served seed `259.2811`, floor `140`). Complete sprint and candidate-source inventory/status/quality acceptance remain open; the 290.3 source boundary requires fresh source-bound evidence. The next implementation separately versions the KeyDoorGrid first-visit/fade and mountain-car entropy trials, and registers the complete four-gate readiness conjunction. Its build and actual-row acceptance are pending. All prior results below retain their original source. No prototype is qualification or phase closure.
+## Shared host resource components
 
-**Current candidate validation**: Last validated candidate `2d24fcd3…` passed the full warning-as-error build and lossless inventory capture (7,500 actual cases across ten stanzas). Phases 290–303 passed owned controls, typed status, unchanged-source full quality and final documentation. The typed frontier is 304.1. Both affected supervised rows passed all five prescribed outcomes and exact Store/serving replay on this candidate; this is engineering readiness, not sealed qualification. Earlier failures and other-source receipts retain their actual scopes.
-[Sprint 304.1](phase-304-rl-readiness.md#sprint-3041-on-policy-failure-cohort)
-retains direct Linux CPU publication passes for PPO and MaskablePPO KeyDoorGrid.
-Three unresolved on-policy rows and the full readiness gate remain open.
-The `c8853c51…` records retain nine passing Phase 305 controls and 24 passing
-Phase 306 controls at their original source and scope.
+| Component | Implemented boundary | Target and owner |
+|---|---|---|
+| Admission policy and launch adapters | `JitML.Resources.Admission` and named VM operators validate local inputs. Guest schedulers have separate scopes. | A versioned host arbiter reserves physical capacity before an explicit start. A single queue serves registered projects. 295.1 owns policy and grant accounting. |
+| Host observer | Linux procfs/cgroup readers and finite Mac VM probes observe selected limits. | 295.2 owns continuous Darwin pressure, paging and compressor observations, separate guest reserves, and prospective shadow verdicts. |
+| Safety owner and consumers | Linux owned-family cleanup is verified for its selected cases. | 295.3 owns host-side two-client contention and verified release. 302.4 consumes the grant for image assembly and 319.1 consumes it for native Metal dispatch. |
+
+[Resource contract](../documents/engineering/execution_resources.md#shared-host-admission) · [Ordered ownership](ordered-plan-transfers.md#shared-host-admission-reopening)
 
 ## Current execution authority
 

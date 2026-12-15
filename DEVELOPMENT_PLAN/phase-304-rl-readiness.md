@@ -9,6 +9,11 @@
 
 ## Phase State
 
+**Current execution: Blocked by 303.2.** The Phase 295 reopening precedes
+further row work. The December host recovery clears one operational predicate.
+The approved schedule and the outstanding row proofs remain at their original
+owner and source. See [ordered evidence impact](ordered-plan-transfers.md#shared-host-admission-reopening).
+
 **Last validated prefix**: Phases 290–303 passed owned acceptance, typed status, unchanged-source full quality and final documentation on `2d24fcd3…`. Fresh status derives 304.1 Active and later RL sprints Blocked. Sprint 304.1 now requires its complete exact scoped controls, affected canonical/device paths and passing owned production cohorts. The exact 18-case registered gate, 143 affected shared-path controls, four canonical controls and four actual oneDNN backend paths passed on this source. Selection/source/binary bindings were independently audited and the VM stopped cleanly. The four retained unresolved on-policy rows remain open; earlier other-source publications do not close this candidate.
 
 **Retained projection failure**: The earlier status projection blocked 304.1 during 290.3 revalidation. The retained hermetic passes established the
@@ -97,7 +102,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 304.1: On-policy failure cohort
 
-**Status**: Active
+**Status**: Blocked
 **Implementation**: Planned targets: `src/JitML/RL/TrainerExecution.hs`, `src/JitML/Product/NativeRlCohortPlan.hs`, `src/JitML/Product/NativeRlProducer.hs`, with this sprint's selectable controls in `test/`; changes stay within its declared work package.
 **Docs to update**: `phase-304-rl-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `303.2`.
@@ -148,9 +153,10 @@ ignored local retention manifests rather than being copied into this plan.
 | Same row, RMSProp plus norm 0.5 | Prototype and actual `7f065da1…` production median/served `259.2811` | Actual publication and physical replay passed; complete cohort retained, including two failed seeds |
 | A2C/key-door-grid, `7f065da1…` production | Median and served `-3.16`; all five retained 1,228,800 transitions and 19,200 updates; 1,569 seconds production plus 12.44 seconds replay | Publication refused for learning; optimizer repair alone is insufficient; guards passed and VM stopped |
 
-- Resolve `MaskablePPO/mountain-car`, `A2C/key-door-grid` and
-  `RecurrentPPO/key-door-grid`. Run one bounded production row at a time and
-  preserve the prescribed cohort, serving index, budgets and floors.
+- Rerun `MaskablePPO/mountain-car` under its owner-approved 2,457,600-transition
+  schedule; `A2C/key-door-grid` and `RecurrentPPO/key-door-grid` were admitted
+  in the final single-source rerun. Run one bounded production row at a time and
+  preserve the prescribed cohort, serving index, approved budgets and floors.
 - Validate the registered four-gate readiness conjunction on the actual new
   source. Control receipts alone must never close this sprint. Capture the
   actual inventory and finish the source-bound status, quality and documentation gates.
@@ -437,10 +443,13 @@ ignored local retention manifests rather than being copied into this plan.
     seconds.
   - PPO/mountain-car carries a row-specific schedule of 2,457,600 transitions,
     approved by the owner on 2026-10-28 for that row alone (see the overview).
-    MaskablePPO/mountain-car keeps 1,228,800 and refuses one point below the
-    floor. That approval does not extend to it, and no budget was added: the
-    owner must approve a matching schedule, or another repair, before the row
-    can be admitted.
+    MaskablePPO/mountain-car kept 1,228,800 and refused one point below the
+    floor, because that approval did not extend to it. On 2026-12-13 the owner
+    approved the same 2,457,600-transition schedule for MaskablePPO/mountain-car.
+    `ProductBudget.hs` now applies it to both rows, the unit control asserts
+    both, and the row's wall-clock deadline is 10,800 seconds. Seeds, floors and
+    the serving index are unchanged. The row has not yet been rerun under the
+    approved schedule.
   - Final single-source rerun on the unchanged source stamp: fourmolu and the
     `-Werror` builds were clean, the 75 targeted and 200 shared unit controls
     passed, and nine of the ten rows were admitted (A2C cartpole 203 s,
@@ -454,6 +463,30 @@ ignored local retention manifests rather than being copied into this plan.
     disagreements, and `web/src/Generated/Contracts.purs` drifts from the
     source; both clear only with `jitml docs generate` after the final source
     and a fresh evidence freeze.
+  - A fresh evidence freeze on source `4b68fc3d…`, after the stale
+    assertion-inventory pins in `test/unit/JournalDerivedStatus.hs` were
+    updated, reissued the scoped records for 290–306. Typed status then read 33
+    Done, and `jitml docs check` and `jitml check-code` reported no
+    code-quality findings and four status-projection disagreements: 302.4,
+    303.1, 303.2 and 304.1. 302.4 and 303.2 still carry live evidence from
+    `2d24fcd3…`, so their live tuning grid and supervised rows must be rerun on
+    the final source.
+  - The 12 December host incident blocked launches until 14 December, when
+    occupancy fell to 70.75 MiB during Repertoire inventory and retirement.
+    The approved schedule moved the 664-file stamp to `0a8e4ba0…` (owner
+    commit `074b37f`). On this source, `jitml docs status` accepts 290.1 and
+    290.2 and stops at the stale 290.3 inventory. At review the generated web
+    contract still listed 1,228,800 steps for MaskablePPO/mountain-car on all
+    three substrates. The current renderer issues 2,457,600 steps and a new
+    plan ID for each. Refresh that projection with the approved schedule before
+    binding a qualifying row. The prepared
+    attempt30 had no launch receipt, named an older workload and allowed
+    259,200 s in the guard for a row with a 10,800 s deadline. On the next
+    authorized run, reconcile the row, setup and cleanup deadlines and owned
+    identity. Use a fresh attempt and freeze the actual resulting source.
+    Reconcile the other nine cohort rows with their exact bindings before
+    reuse. The historical serial estimate was 20–24 h, or 33–37 h if all nine
+    need reruns; it excludes the new Phase 295 engineering work.
   - RecurrentPPO/key-door-grid and MaskablePPO/key-door-grid with `fa0b45d7…`
     reached their 6-hour and 5-hour deadlines without a learning verdict.
     Another local VM was busy during part of the run, so these timings do not

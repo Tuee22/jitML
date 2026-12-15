@@ -9,7 +9,9 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 292.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current candidate.** The prerequisite evidence is awaiting reissue on the changed executable source. Revalidate this phase in sprint order once its predecessor closes. The host repair belongs to [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 292.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 292.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -236,7 +238,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 291.1: Canonical owner registry and root transfers
 
-**Status**: Done
+**Status**: Blocked
 **Blocked by**: Sprint `290.3`.
 **Implementation**: `src/JitML/Docs/Check.hs`, `src/JitML/Product/ValidationRecord.hs`, `src/JitML/Test/ValidationEvidence.hs`, `src/JitML/Product/StatusLoader.hs`, `test/unit/Main.hs`.
 **Docs to update**: `phase-291-governed-authority.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
@@ -270,7 +272,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. The owned source-bound evidence passed on `58e9bcad…`. Earlier results retain their original source scope.
+After 290.3, verify the canonical owners, root-reference inventory and governed anchors, then issue a current source and review binding.
 
 ### Initial ownership inspection
 
@@ -682,7 +684,7 @@ the container documentation check passed after the redirect.
 
 ## Sprint 291.2: Metadata and current/target boundaries
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Docs/Check.hs`, `src/JitML/Product/ValidationRecord.hs`, `src/JitML/Test/ValidationEvidence.hs`, `src/JitML/Product/StatusLoader.hs`, `test/unit/Main.hs`.
 **Docs to update**: `phase-291-governed-authority.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `291.1`.
@@ -716,11 +718,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 291.1, rerun the metadata and current/target boundary selection on the revised documents.
 
 ## Sprint 291.3: Link/anchor/generated-region controls
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Docs/Check.hs`, `src/JitML/Product/ValidationRecord.hs`, `src/JitML/Test/ValidationEvidence.hs`, `src/JitML/Product/StatusLoader.hs`, `test/unit/Main.hs`.
 **Docs to update**: `phase-291-governed-authority.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `291.2`.
@@ -754,7 +756,7 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+After 291.2, rerun the link, anchor and generated-section controls and bind the evidence to this candidate.
 
 ## Cleanup ledger acceptance
 

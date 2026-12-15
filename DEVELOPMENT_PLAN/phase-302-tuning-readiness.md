@@ -9,7 +9,10 @@
 
 ## Phase State
 
-**Current validation**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 303.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
+**Current execution: Blocked.** The revised host policy must identify the image-assembly operation as well as the cluster client. Sprint 302.4 owns the source-bound application image and the live grid.
+Numerical revalidation follows [Phase 295](phase-295-host-resource-admission.md).
+
+**Retained validation on the previous policy**: On `2d24fcd3…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,500 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 303.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
 **Retained validation**: On `01056c9e…`, All owned selections passed and their exact source-bound records are retained. The actual inventory contains 7,463 cases across ten stanzas. Fresh typed status derives this phase Done and the frontier at 305.1. Full quality passed on this unchanged executable source. Final documentation passed; this phase is closed on this source. Earlier evidence retains its original source scope.
 
@@ -197,7 +200,7 @@ seed counts, assertions or acceptance bars to meet an effort estimate.
 
 ## Sprint 302.1: Feature-materialization and concurrency regression
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Tune/Catalog.hs`, `test/unit/TuningMemoryControls.hs`, and `test/shared/TuningFixture.hs`.
 **Docs to update**: `phase-302-tuning-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `301.3`.
@@ -228,11 +231,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Recheck feature materialization and measured bounded concurrency on the candidate.
 
 ## Sprint 302.2: Bounded complete single-row tuning readiness
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Tune/Provenance.hs`, `src/JitML/Product/ChangeImpact.hs`, `test/unit/TuningRowControls.hs`, and the full `test/hyperparameter/Main.hs` stanza.
 **Docs to update**: `phase-302-tuning-readiness.md`, `ordered-execution-plan.md`, `ordered-plan-transfers.md`, and the governed owners listed in this phase's Documentation Requirements.
 **Blocked by**: Sprint `302.1`.
@@ -264,11 +267,11 @@ owner in the transfer register, rather than a skip, allowlist or deleted case.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue the bounded row and its required unfiltered CPU tuning stanza under the declared resource envelope.
 
 ## Sprint 302.3: Canonical tuning event replay
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: `src/JitML/Tune/`, tuning event and storage consumers, and independently selectable controls in `test/`.
 **Docs to update**: `phase-302-tuning-readiness.md`, `ordered-plan-transfers.md`, `documents/engineering/training_workloads.md`, and affected root references.
 **Blocked by**: Sprint `302.2`.
@@ -307,11 +310,11 @@ weakening the earlier single-row readiness gate.
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Reissue canonical event replay and its missing, corrupt, conflicting and stale-input controls.
 
 ## Sprint 302.4: Live full-grid tuning restart
 
-**Status**: Done
+**Status**: Blocked
 **Implementation**: Existing tuning CLI, daemon, cluster and persisted replay paths; selectable live integration controls.
 **Docs to update**: `phase-302-tuning-readiness.md` and `ordered-plan-transfers.md`.
 **Blocked by**: Sprint `302.3`.
@@ -335,6 +338,21 @@ Linux CPU cluster, without substituting fixture round-trips or lowering the grid
 
 ### Validation
 
+Before the grid, compare the existing filesystem commit with a minimal payload layer
+in an explicitly bounded Linux CPU builder. On a Mac-hosted VM, consume the
+host policy qualified at 295. Native Linux is also a valid venue for this gate.
+Use the same intended source, cached base and
+payload with the cluster stopped. Bind the actual Docker endpoint, base, builder,
+daemon operation, host/guest budgets and task deadline. Keep the old protection in
+force during comparison. Measure peaks and worst detection/stop delay, then verify
+contents, configuration, digest, application readback and cleanup of each candidate.
+Only the verified candidate is eligible for canonical tagging. A guard trip must
+retire owned daemon work before releasing the grant. On 14 December the named
+jitML Docker endpoint still contained the stopped `jitml-4b68-image-assembly`
+container (`8debd1417d55…`). Its exit 0 belongs to the container process.
+The interrupted daemon commit still lacks a finished-image proof. Use a fresh
+attempt and preserve the original receipts. [Builder resource controls](https://docs.docker.com/build/builders/drivers/docker-container/)
+
 1. Run `jitml test jitml-integration --linux-cpu --test-options='-p "/Phase 302.4/"'`
    against the real Linux CPU cluster. Require refusals for absent publication,
    a partial grid, stale or corrupt transcripts, and mismatched ranking.
@@ -345,7 +363,7 @@ Linux CPU cluster, without substituting fixture round-trips or lowering the grid
 
 ### Remaining Work
 
-None. Owned controls, typed status, full unchanged-source quality and final documentation validation passed on `2d24fcd3…`.
+Qualify the candidate image assembly and run the complete live grid, persisted restarts, restoration and application readback. Retain the December abort as failed evidence.
 
 ## Required inherited detail
 
